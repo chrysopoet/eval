@@ -1,0 +1,13 @@
+# ledgerbook-consumer
+
+A stand-in for a product that depends on ledgerbook, such as `weighhouse`, or a program that uses it through a port. It has no code: its tests are the code. They use the library crates only, never the command, so anything that only the command knows shows up as a test that cannot be written ([ADR 0011](../../docs/adr/0011-reusable-logic-in-libraries.md)).
+
+The organisation's product principle says a product must be usable "without a shim", and that if it is not, the interface is wrong. This crate is that rule, run.
+
+## What the test does
+
+1. Creates a workspace for a project with workroom, and finds its store from a directory below it with `locate_store` of [`ledgerbook-sqlite`](../ledgerbook-sqlite/README.md) ([ADR 0012](../../docs/adr/0012-workspaces-from-workroom.md)).
+2. Writes a measurement spec and runs it. The runner is composed from the adapters a product would choose: [`ledgerbook-run`](../ledgerbook-run/README.md) for processes, [`ledgerbook-http`](../ledgerbook-http/README.md) for requests, [`ledgerbook-sqlite`](../ledgerbook-sqlite/README.md) for the store, and [`ledgerbook-runner`](../ledgerbook-runner/README.md) with [`ledgerbook-spec`](../ledgerbook-spec/README.md).
+3. Reads the runs back through the core, summarises them by group, and compares two groups ([`ledgerbook`](../ledgerbook/README.md)).
+
+It is also the shortest example of how to run a spec from Rust: read `tests/consumer.rs`. The test runs on Unix, because its command is a shell script.

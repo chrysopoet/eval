@@ -2,7 +2,7 @@
 number: 0001
 title: "ledgerbook: a product for measurements"
 type: decision
-status: Proposed
+status: Approved
 date: 2026-12-03
 amends: []
 needs: []
@@ -11,7 +11,7 @@ needs: []
 
 ## Context
 
-Measurements are a large part of the work on chrysopoet and cr8. Today each is a standalone script: `src/measurements/tools/` here, `tools/models/measure.py` and `tools/eval/runstats.py` in cr8. Each writes its own shape of JSON or JSONL, and each is written from scratch for one occasion.
+Measurements are a large part of the work on chrysopoet. Today each is a standalone script. Each writes its own shape of JSON or JSONL, and each is written from scratch for one occasion.
 
 - A re-run overwrites or duplicates earlier results, so results are hard to compare over time.
 - Machine, engine version and settings are recorded in some files and missing from others.
@@ -19,23 +19,24 @@ Measurements are a large part of the work on chrysopoet and cr8. Today each is a
 - Repeated runs of one measurement give different numbers. No file says how much, or under what conditions.
 - The same loop is rewritten each time: run a grid of conditions, repeat each cell, time it, parse the output, save it.
 
-organisation 0007-product-development.md says new functionality is a product that cr8 uses through a port. A measurement store and runner have value outside cr8, and their interface is narrow: define, run, record, compare.
+organisation 0007-product-development.md says new functionality is a product that other programs use through a port. A measurement store and runner have value on their own, and their interface is narrow: define, run, record, compare.
 
 ## Decision
 
 **Stage:** incubating (2026-12-03).
 
 - **Name and language:** `ledgerbook`, in Rust. Crates follow organisation ADR 0001.
+- **Storage:** SQLite behind the store port, decided in [ledgerbook ADR 0002](0002-storage-and-layout.md). Specs are TOML files, decided with the spec layer.
+- **Repositories:** a product that uses ledgerbook depends on it through a path dependency while both develop side by side. A git tag is used once ledgerbook is stable.
 - **What it is:** a store, a runner and a reader for measurements. It records every result with its conditions, runs measurements from declarative specs, and summarises them with their spread.
-- **It replaces in cr8:** the recording and reading half of `tools/models/measure.py` (`eval/models/measurements.jsonl`, `show`, and the reading in `choose`), and the file handling of `tools/eval/runstats.py`. Running a model and the choice rule stay in cr8.
-- **It stands alone** because nothing in it depends on models, engines or cr8. Its domain is measurements.
-- **The product owns its types.** cr8 adapts to them through a port in its core.
+- **It stands alone** because nothing in it depends on models or engines. Its domain is measurements.
+- **The product owns its types.** A program that uses it adapts to them through a port in its own core.
 
 ### Layers
 
 Built in this order. Each layer works without the ones after it.
 
-1. **Record.** `ledgerbook record` takes one result as JSON on stdin or from a file: kind, values, unit and tags. The machine, engine version and timestamp are filled in automatically. Any script can record without its own storage code.
+1. **Record.** `ledgerbook record` takes one result as JSON on stdin or from a file: the measurement, an optional group, its observations (kind, value and unit) and its conditions. The operating system, the architecture, the ledgerbook version and the timestamp are filled in automatically. Anything else that can change the result, such as the engine and its version, is given by the caller as a condition (`--condition KEY=VALUE`), because ledgerbook cannot know what ran. Any script can record without its own storage code.
 2. **Command adapter.** A measurement is a command plus how to read its output. The command's stdout is parsed into observations, so an existing script works unchanged.
 3. **Spec.** A declarative file names the command, a grid of parameters, the number of repetitions and warm-up runs, and which observers read which values. The runner executes every grid cell, repeats it, records each run with its conditions, and reports the spread. The spec is what a measurement is; scripts are only needed for what a spec cannot say.
 
@@ -67,21 +68,16 @@ The layers are separate components, so the runner can move to another product, s
 
 ### Every run is kept
 
-- A run is never overwritten. It records when it ran, what ran it, the spec and its version, the machine, and free-form tags.
+- A run is never overwritten. It records when it ran and its conditions: the machine, and whatever the caller or the spec adds. A run made from a spec also records the spec and its version.
 - Charts and reports read the store. How they are drawn is not decided here.
 
 ### Criteria
 
-Set before the work, as organisation 0007-product-development.md requires.
+Set before the work, as organisation 0007-product-development.md requires. The criteria for another program to adopt ledgerbook in place of its own code are set by that program, not here.
 
-- **Replacement:**
-  - Contract tests for record, list, run and compare pass against both cr8's current JSONL code and ledgerbook.
-  - All 25 lines of `eval/models/measurements.jsonl` import, and `measure.py choose` gives the same choice from ledgerbook as from the file, for every context length cr8 uses.
-  - The long-thread runs' `runstats.py` tables match when read from ledgerbook.
-  - It meets organisation 0006-compatibility.md.
 - **Publish:**
   - It still meets organisation 0006-compatibility.md.
-  - Its API has not changed while cr8 and chrysopoet's `measurements` were its only users.
+  - Its API has not changed while other products and the project's own measurement scripts were its only users.
   - The repository is checked for secrets and internal paths, and the name is re-checked on crates.io, Homebrew and `chrysopoet/`.
 
 ## Consequences
@@ -90,7 +86,7 @@ Set before the work, as organisation 0007-product-development.md requires.
 - One place for results, comparable across runs, machines and kinds.
 - Noise is part of every result, so a difference is not mistaken for a change.
 - Most one-off measurement scripts are replaced by a spec, so the same work is not written again.
-- cr8's flat files go away once the criteria are met.
+- The flat result files of a program can go away once it adopts ledgerbook.
 - The spec and runner can move to another product, such as `weighhouse`, without changing the store.
 
 **Negative**
@@ -102,16 +98,11 @@ Set before the work, as organisation 0007-product-development.md requires.
 ## Alternatives considered
 
 - **Record only, scripts keep their own loops.** Smaller, but every measurement still rewrites the grid, repetition and timing code. Rejected.
-- **A Python and SQLite helper inside `src/measurements`.** Fast, but it stays in this repository and cannot replace cr8's code through a port. It would be thrown away when the product starts. Rejected.
+- **A Python and SQLite helper kept with the scripts.** Fast, but it stays in this repository and cannot be used by another product through a port. It would be thrown away when the product starts. Rejected.
 - **Build the runner in `weighhouse`.** Keeps ledgerbook to storage, and fits "weighs models against a standard". Rejected for now, because the runner needs the store from the start and the scope is not yet settled; see open questions.
 - **MLflow, Weights & Biases, Bencher, Datasette.** They fit training runs or benchmarks of code, not mixed kinds and noise recorded the same way for every kind. Not adopted. They may still read exported data.
 
 ## Open questions
 
 - **Relation to `weighhouse`.** Its planned role ("weighs models against a standard") is close to layers 2 and 3. Deferred: ledgerbook is designed on its own now, and the split is decided when `weighhouse` is started. The user decides then.
-- **How the repositories work together** (path or git dependency, or a Cargo `[patch]`): decided before the first code, as organisation 0007-product-development.md says. The user decides.
-- **Storage engine** (for example SQLite behind a port), and the spec format (TOML is the proposal). Each is a piece ADR, after this one.
-- **Glossary terms** (measurement, kind, run, observation, condition, spec, observer) are added to the organisation glossary before they appear in code. The user and the AI model decide the words together.
-- **Naming doc:** `ledgerbook` is not in the family table of organisation anvil_naming_decision.md yet.
-- **The organisation's family list** ("a family of 14 products") and `README.md` change to 15 once this is approved.
-- **Script-to-tool rule:** the measurement scripts I write one-off stay scripts until you decide whether a repeated kind of work becomes a spec or an observer.
+- **One-off scripts.** Which repeated kinds of measurement work become a spec or an observer, and which stay scripts. Decided case by case, as they come up.

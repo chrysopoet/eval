@@ -1,0 +1,870 @@
+{
+  "$defs": {
+    "error": {
+      "additionalProperties": false,
+      "properties": {
+        "error": {
+          "additionalProperties": false,
+          "properties": {
+            "code": {
+              "description": "Stable. Scripts match this, never the message.",
+              "enum": [
+                "usage",
+                "io",
+                "data_dir",
+                "clock",
+                "malformed_run",
+                "unknown_kind",
+                "unknown_direction",
+                "run_not_found",
+                "store_unreachable",
+                "store_corrupt",
+                "store_schema_unsupported",
+                "invalid_name",
+                "no_observations",
+                "duplicate_observation",
+                "non_finite_number",
+                "missing_unit",
+                "mixed_kinds",
+                "mixed_units",
+                "out_of_range",
+                "no_such_group",
+                "not_numeric",
+                "spec_invalid",
+                "spec_placeholder",
+                "spec_too_large",
+                "spec_name_clash",
+                "spec_unreadable",
+                "service_not_started",
+                "interrupted",
+                "no_command",
+                "command_not_started",
+                "command_failed",
+                "command_output_invalid",
+                "no_home",
+                "no_workspace",
+                "no_such_directory",
+                "workspaces_unusable",
+                "workspace_refused"
+              ]
+            },
+            "message": {
+              "description": "For people; its wording may change.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "error"
+      ],
+      "type": "object"
+    },
+    "group": {
+      "additionalProperties": false,
+      "properties": {
+        "flags": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "passed": {
+                  "type": "integer"
+                },
+                "total": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "passed",
+                "total"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "group": {
+          "type": "string"
+        },
+        "number": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "better": {
+                  "enum": [
+                    "lower",
+                    "higher",
+                    "none"
+                  ]
+                },
+                "count": {
+                  "type": "integer"
+                },
+                "max": {
+                  "type": "number"
+                },
+                "median": {
+                  "type": "number"
+                },
+                "min": {
+                  "type": "number"
+                },
+                "unit": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "unit",
+                "better",
+                "count",
+                "min",
+                "median",
+                "max"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "runs": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "group",
+        "runs",
+        "number",
+        "flags"
+      ],
+      "type": "object"
+    },
+    "observation": {
+      "description": "A stored observation. Numbers always carry their direction.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "better": {
+              "enum": [
+                "lower",
+                "higher",
+                "none"
+              ]
+            },
+            "kind": {
+              "const": "number"
+            },
+            "name": {
+              "type": "string"
+            },
+            "unit": {
+              "type": "string"
+            },
+            "value": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "name",
+            "kind",
+            "value",
+            "unit",
+            "better"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "flag"
+            },
+            "name": {
+              "type": "string"
+            },
+            "value": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "text"
+            },
+            "name": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "predicted"
+            },
+            "measured": {
+              "type": "number"
+            },
+            "name": {
+              "type": "string"
+            },
+            "predicted": {
+              "type": "number"
+            },
+            "unit": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "kind",
+            "predicted",
+            "measured",
+            "unit"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "recorded": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "run": {
+      "additionalProperties": false,
+      "properties": {
+        "conditions": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "group": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "id": {
+          "type": "integer"
+        },
+        "measurement": {
+          "type": "string"
+        },
+        "observations": {
+          "items": {
+            "$ref": "#/$defs/observation"
+          },
+          "type": "array"
+        },
+        "recorded_at_ms": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "measurement",
+        "group",
+        "recorded_at_ms",
+        "conditions",
+        "observations"
+      ],
+      "type": "object"
+    },
+    "spec_checked": {
+      "additionalProperties": false,
+      "properties": {
+        "cells": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "command": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "group": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              },
+              "params": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "service": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "params",
+              "group",
+              "command",
+              "service"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "measurement": {
+          "type": "string"
+        },
+        "recorded_runs": {
+          "type": "integer"
+        },
+        "repeat": {
+          "type": "integer"
+        },
+        "warmup": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "measurement",
+        "warmup",
+        "repeat",
+        "recorded_runs",
+        "cells"
+      ],
+      "type": "object"
+    },
+    "spec_run": {
+      "additionalProperties": false,
+      "properties": {
+        "not_passed": {
+          "type": "integer"
+        },
+        "passed": {
+          "type": "integer"
+        },
+        "runs": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "cell": {
+                "type": "integer"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "passed": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "cell",
+              "passed"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "runs",
+        "passed",
+        "not_passed"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Every --json output, the run input and the spec. Each output schema lives under outputs; its definitions are in $defs. observations lists what a spec run records with every run.",
+  "input": {
+    "$defs": {
+      "observation": {
+        "description": "One value the run produced. `kind` says what the value means.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "better": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "enum": [
+                      "lower",
+                      "higher",
+                      "none"
+                    ]
+                  }
+                ]
+              },
+              "kind": {
+                "const": "number"
+              },
+              "name": {
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+                "type": "string"
+              },
+              "unit": {
+                "pattern": "\\S",
+                "type": "string"
+              },
+              "value": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "name",
+              "kind",
+              "value",
+              "unit"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "flag"
+              },
+              "name": {
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+                "type": "string"
+              },
+              "value": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "kind",
+              "value"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "text"
+              },
+              "name": {
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "kind",
+              "value"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "predicted"
+              },
+              "measured": {
+                "type": "number"
+              },
+              "name": {
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+                "type": "string"
+              },
+              "predicted": {
+                "type": "number"
+              },
+              "unit": {
+                "pattern": "\\S",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "kind",
+              "predicted",
+              "measured",
+              "unit"
+            ],
+            "type": "object"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "One measurement run. `record` reads it from a file or standard input; `run` reads it from the command's standard output.",
+    "properties": {
+      "conditions": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Facts that can change the result, such as the cache state. Values are strings.",
+            "propertyNames": {
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+            },
+            "type": "object"
+          }
+        ]
+      },
+      "group": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "description": "Runs that repeat one measurement under the same conditions. Omit for none.",
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+            "type": "string"
+          }
+        ]
+      },
+      "measurement": {
+        "description": "What was measured. Letters, digits, '_', '-' and '.', up to MAX_NAME_LEN characters.",
+        "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+        "type": "string"
+      },
+      "observations": {
+        "items": {
+          "$ref": "#/$defs/observation"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "measurement",
+      "observations"
+    ],
+    "title": "ledgerbook run",
+    "type": "object"
+  },
+  "observations": {
+    "description": "What `spec run` records with every run, besides what the command prints. Read one back with `summary` or `compare`, as --observation NAME. A command may not use these names.",
+    "recorded": [
+      {
+        "better": "lower",
+        "kind": "number",
+        "name": "wall_time",
+        "recorded": "Whenever the command ran: the time from starting it until it ended.",
+        "unit": "ms"
+      },
+      {
+        "better": "lower",
+        "kind": "number",
+        "name": "peak_memory",
+        "recorded": "Whenever the command ran: the largest resident memory it used.",
+        "unit": "MiB"
+      },
+      {
+        "better": "none",
+        "kind": "flag",
+        "name": "passed",
+        "recorded": "Always: true when the command exited 0 in time, printed a run, and the spec's http request, if any, answered 2xx.",
+        "unit": null
+      },
+      {
+        "better": "lower",
+        "kind": "number",
+        "name": "service_ready",
+        "recorded": "When the spec's service has lifetime run: the time from starting the service until its ready URL answered 2xx.",
+        "unit": "ms"
+      },
+      {
+        "better": "lower",
+        "kind": "number",
+        "name": "http_first_byte",
+        "recorded": "When the spec has http and the run passed: the time from sending the request until the response headers arrived.",
+        "unit": "ms"
+      },
+      {
+        "better": "lower",
+        "kind": "number",
+        "name": "http_total",
+        "recorded": "When the spec has http and the run passed: the time from sending the request until the whole body was read.",
+        "unit": "ms"
+      }
+    ]
+  },
+  "outputs": {
+    "compare": {
+      "additionalProperties": false,
+      "properties": {
+        "a": {
+          "$ref": "#/$defs/group"
+        },
+        "b": {
+          "$ref": "#/$defs/group"
+        },
+        "better": {
+          "description": "The group that is better, or null when no direction is set or the spreads overlap.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "difference": {
+          "type": "number"
+        },
+        "observation": {
+          "type": "string"
+        },
+        "within_spread": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "observation",
+        "a",
+        "b",
+        "difference",
+        "within_spread",
+        "better"
+      ],
+      "type": "object"
+    },
+    "error": {
+      "$ref": "#/$defs/error"
+    },
+    "list": {
+      "additionalProperties": false,
+      "properties": {
+        "runs": {
+          "items": {
+            "$ref": "#/$defs/run"
+          },
+          "type": "array"
+        },
+        "truncated": {
+          "description": "True when more runs matched than are listed: the oldest were left out. Pass --limit or --all.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "runs",
+        "truncated"
+      ],
+      "type": "object"
+    },
+    "record": {
+      "$ref": "#/$defs/recorded"
+    },
+    "run": {
+      "$ref": "#/$defs/recorded"
+    },
+    "show": {
+      "$ref": "#/$defs/run"
+    },
+    "spec_check": {
+      "$ref": "#/$defs/spec_checked"
+    },
+    "spec_run": {
+      "$ref": "#/$defs/spec_run"
+    },
+    "summary": {
+      "additionalProperties": false,
+      "properties": {
+        "groups": {
+          "items": {
+            "$ref": "#/$defs/group"
+          },
+          "type": "array"
+        },
+        "observation": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "observation",
+        "groups"
+      ],
+      "type": "object"
+    }
+  },
+  "spec": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "A TOML file. `ledgerbook spec run FILE` runs it over its grid; each run is recorded.",
+    "properties": {
+      "command": {
+        "description": "The program and its arguments; no shell. `{name}` is replaced by the cell's value of grid parameter `name`.",
+        "items": {
+          "type": "string"
+        },
+        "minItems": 1,
+        "type": "array"
+      },
+      "conditions": {
+        "additionalProperties": {
+          "type": "string"
+        },
+        "description": "Facts that hold for every run.",
+        "propertyNames": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+        },
+        "type": "object"
+      },
+      "grid": {
+        "additionalProperties": {
+          "items": {
+            "type": [
+              "string",
+              "integer",
+              "number",
+              "boolean"
+            ]
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "description": "The parameters. The runner runs every combination; at most 1000 cells.",
+        "propertyNames": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+        },
+        "type": "object"
+      },
+      "group": {
+        "description": "The group of the runs; placeholders allowed. Default: the grid values joined by `_`.",
+        "pattern": "^([A-Za-z0-9_.-]|\\{[A-Za-z0-9_.-]+\\})+$",
+        "type": "string"
+      },
+      "http": {
+        "description": "A URL the runner requests with a GET after each command that passes; its timings are recorded (ADR 0007).",
+        "pattern": "^https?://\\S+$",
+        "type": "string"
+      },
+      "measurement": {
+        "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+        "type": "string"
+      },
+      "repeat": {
+        "description": "Recorded runs per cell.",
+        "minimum": 1,
+        "type": "integer"
+      },
+      "service": {
+        "additionalProperties": false,
+        "description": "A service the runner starts before the command and stops after it (ADR 0008). It must stay in the foreground.",
+        "properties": {
+          "command": {
+            "description": "The program and its arguments; no shell. Placeholders as in the spec's command.",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "lifetime": {
+            "description": "cell (default): one service per cell. run: a service per run, with the observation service_ready.",
+            "enum": [
+              "cell",
+              "run"
+            ]
+          },
+          "ready": {
+            "description": "A URL polled with GET until it answers 2xx.",
+            "pattern": "^https?://\\S+$",
+            "type": "string"
+          },
+          "ready_timeout": {
+            "description": "How long the service may take to be ready, such as \"5m\".",
+            "pattern": "^[0-9]*[1-9][0-9]*(ms|s|m|h)$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "ready",
+          "ready_timeout"
+        ],
+        "type": "object"
+      },
+      "spec": {
+        "const": 1,
+        "description": "The format version."
+      },
+      "timeout": {
+        "description": "The time limit of each run, such as \"10m\". Must be more than zero.",
+        "pattern": "^[0-9]*[1-9][0-9]*(ms|s|m|h)$",
+        "type": "string"
+      },
+      "warmup": {
+        "description": "Runs per cell that are not recorded.",
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "spec",
+      "measurement",
+      "command",
+      "timeout",
+      "repeat"
+    ],
+    "title": "ledgerbook measurement spec",
+    "type": "object"
+  },
+  "title": "ledgerbook JSON interface"
+}

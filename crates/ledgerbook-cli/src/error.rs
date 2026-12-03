@@ -1,0 +1,284 @@
+//! CLI errors. Each has a stable code, for `--json`, and an exit code: 2 when the request was wrong
+//! or refused, 1 when something outside the request failed (principle 0005).
+
+use std::fmt;
+use std::io;
+
+use ledgerbook::error::{RecordError, StoreError, SummaryError, ValidationError};
+use ledgerbook_json::JsonError;
+use ledgerbook_run::MeasureError;
+use ledgerbook_spec::SpecError;
+use workroom::Error as WorkspaceError;
+
+/// The table of error codes: one row per outcome a caller can match. It generates `code()`, the
+/// list `CODES` and the examples the tests use. Its match is exhaustive, so a variant without a row
+/// does not compile, and a row cannot be added without its example.
+macro_rules! error_codes {
+    ($( $($pat:pat_param)|+ => $code:literal, $example:expr; )*) => {
+        impl CliError {
+            /// The error's identity, as `--json` reports it. Scripts match it; it does not change.
+            pub fn code(&self) -> &'static str {
+                match self {
+                    $( $($pat)|+ => $code, )*
+                }
+            }
+        }
+
+        /// Every code `code()` returns. `ledgerbook schema` lists them.
+        pub const CODES: &[&str] = &[$($code),*];
+
+        #[cfg(test)]
+        fn examples() -> Vec<(CliError, &'static str)> {
+            vec![$( ($example, $code) ),*]
+        }
+    };
+}
+
+#[derive(Debug)]
+pub enum CliError {
+    Usage(String),
+    Io(io::Error),
+    DataDir(io::Error),
+    /// The workspace of this directory could not give its store.
+    Workspace(WorkspaceError),
+    Clock,
+    Json(JsonError),
+    Store(StoreError),
+    Record(RecordError),
+    Summary(SummaryError),
+    Measure(MeasureError),
+    /// The service program of a spec could not be started.
+    ServiceNotStarted(io::Error),
+    Spec(SpecError),
+    /// A spec file cannot be read: its path, and the reason.
+    SpecUnreadable(String, io::Error),
+    NoSuchGroup(String),
+    NotNumeric(String),
+}
+
+impl CliError {
+    pub fn exit_code(&self) -> u8 {
+        match self {
+            // A run the caller named that does not exist is a refused request, however it arrived.
+            Self::Store(StoreError::NotFound(_))
+            | Self::Record(RecordError::Store(StoreError::NotFound(_))) => 2,
+            Self::Io(_)
+            | Self::DataDir(_)
+            | Self::Clock
+            | Self::Workspace(WorkspaceError::NoHome | WorkspaceError::Unusable { .. })
+            | Self::Record(RecordError::Store(_))
+            | Self::Store(_)
+            | Self::ServiceNotStarted(_)
+            | Self::Measure(
+                MeasureError::NotStarted(_) | MeasureError::Failed { .. } | MeasureError::Output(_),
+            ) => 1,
+            // Interrupted (Ctrl-C), as every product's CLI reports it (principle 0005).
+            Self::Measure(MeasureError::Interrupted) => 130,
+            Self::Usage(_)
+            | Self::Workspace(_)
+            | Self::Json(_)
+            | Self::Record(RecordError::Invalid(_))
+            | Self::Summary(_)
+            | Self::Spec(_)
+            | Self::SpecUnreadable(..)
+            | Self::Measure(MeasureError::NoCommand)
+            | Self::NoSuchGroup(_)
+            | Self::NotNumeric(_) => 2,
+        }
+    }
+}
+
+error_codes! {
+    CliError::Usage(_) => "usage", CliError::Usage("x".into());
+    CliError::Io(_) => "io", CliError::Io(io::Error::other("x"));
+    CliError::DataDir(_) => "data_dir", CliError::DataDir(io::Error::other("x"));
+    CliError::Clock => "clock", CliError::Clock;
+    CliError::Json(JsonError::Malformed(_)) => "malformed_run", CliError::Json(JsonError::Malformed("x".into()));
+    CliError::Json(JsonError::UnknownKind(_)) => "unknown_kind", CliError::Json(JsonError::UnknownKind("x".into()));
+    CliError::Json(JsonError::UnknownDirection(_)) => "unknown_direction", CliError::Json(JsonError::UnknownDirection("x".into()));
+    CliError::Store(StoreError::NotFound(_)) | CliError::Record(RecordError::Store(StoreError::NotFound(_))) => "run_not_found", CliError::Store(StoreError::NotFound(ledgerbook::domain::RunId(1)));
+    CliError::Store(StoreError::Unreachable(_)) | CliError::Record(RecordError::Store(StoreError::Unreachable(_))) => "store_unreachable", CliError::Store(StoreError::Unreachable("x".into()));
+    CliError::Store(StoreError::CorruptData(_)) | CliError::Record(RecordError::Store(StoreError::CorruptData(_))) => "store_corrupt", CliError::Store(StoreError::CorruptData("x".into()));
+    CliError::Store(StoreError::UnsupportedSchema { .. }) | CliError::Record(RecordError::Store(StoreError::UnsupportedSchema { .. })) => "store_schema_unsupported", CliError::Store(StoreError::UnsupportedSchema { found: 2, supported: 1 });
+    CliError::Record(RecordError::Invalid(ValidationError::InvalidName(_))) => "invalid_name", CliError::Record(RecordError::Invalid(ValidationError::InvalidName("x".into())));
+    CliError::Record(RecordError::Invalid(ValidationError::NoObservations)) => "no_observations", CliError::Record(RecordError::Invalid(ValidationError::NoObservations));
+    CliError::Record(RecordError::Invalid(ValidationError::DuplicateObservation(_))) => "duplicate_observation", CliError::Record(RecordError::Invalid(ValidationError::DuplicateObservation("x".into())));
+    CliError::Record(RecordError::Invalid(ValidationError::NonFiniteNumber(_))) => "non_finite_number", CliError::Record(RecordError::Invalid(ValidationError::NonFiniteNumber("x".into())));
+    CliError::Record(RecordError::Invalid(ValidationError::MissingUnit(_))) => "missing_unit", CliError::Record(RecordError::Invalid(ValidationError::MissingUnit("x".into())));
+    CliError::Summary(SummaryError::MixedKinds(_)) => "mixed_kinds", CliError::Summary(SummaryError::MixedKinds("x".into()));
+    CliError::Summary(SummaryError::MixedUnits(_)) => "mixed_units", CliError::Summary(SummaryError::MixedUnits("x".into()));
+    CliError::Summary(SummaryError::OutOfRange(_)) => "out_of_range", CliError::Summary(SummaryError::OutOfRange("x".into()));
+    CliError::NoSuchGroup(_) => "no_such_group", CliError::NoSuchGroup("x".into());
+    CliError::NotNumeric(_) => "not_numeric", CliError::NotNumeric("x".into());
+    CliError::Spec(SpecError::Invalid(_)) => "spec_invalid", CliError::Spec(SpecError::Invalid("x".into()));
+    CliError::Spec(SpecError::Placeholder(_)) => "spec_placeholder", CliError::Spec(SpecError::Placeholder("x".into()));
+    CliError::Spec(SpecError::TooLarge(_)) => "spec_too_large", CliError::Spec(SpecError::TooLarge(1001));
+    CliError::Spec(SpecError::NameClash(_)) => "spec_name_clash", CliError::Spec(SpecError::NameClash("x".into()));
+    CliError::SpecUnreadable(..) => "spec_unreadable", CliError::SpecUnreadable("x".into(), io::Error::other("x"));
+    CliError::ServiceNotStarted(_) => "service_not_started", CliError::ServiceNotStarted(io::Error::other("x"));
+    CliError::Measure(MeasureError::Interrupted) => "interrupted", CliError::Measure(MeasureError::Interrupted);
+    CliError::Measure(MeasureError::NoCommand) => "no_command", CliError::Measure(MeasureError::NoCommand);
+    CliError::Measure(MeasureError::NotStarted(_)) => "command_not_started", CliError::Measure(MeasureError::NotStarted(io::Error::other("x")));
+    CliError::Measure(MeasureError::Failed { .. }) => "command_failed", CliError::Measure(MeasureError::Failed { code: Some(1) });
+    CliError::Measure(MeasureError::Output(_)) => "command_output_invalid", CliError::Measure(MeasureError::Output(JsonError::Malformed("x".into())));
+    CliError::Workspace(WorkspaceError::NoHome) => "no_home", CliError::Workspace(WorkspaceError::NoHome);
+    CliError::Workspace(WorkspaceError::NoWorkspace) => "no_workspace", CliError::Workspace(WorkspaceError::NoWorkspace);
+    CliError::Workspace(WorkspaceError::NoSuchDirectory(_)) => "no_such_directory", CliError::Workspace(WorkspaceError::NoSuchDirectory("x".into()));
+    CliError::Workspace(WorkspaceError::Unusable { .. }) => "workspaces_unusable", CliError::Workspace(WorkspaceError::unusable("x", &io::Error::other("x")));
+    // Only the cases above can come from finding a store. Any other case gets this one code, so a
+    // new case cannot go unreported.
+    CliError::Workspace(_) => "workspace_refused", CliError::Workspace(WorkspaceError::NoSuchWorkspace("x".into()));
+}
+
+impl fmt::Display for CliError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Usage(detail) => write!(f, "{detail}"),
+            Self::Io(error) => write!(f, "could not read input: {error}"),
+            Self::DataDir(error) => write!(f, "could not create the data directory: {error}"),
+            Self::Workspace(error) => write!(f, "{}", workspace_message(error)),
+            Self::Clock => write!(f, "the system clock is set before 1970"),
+            Self::Json(error) => write!(f, "{error}"),
+            Self::Store(error) => write!(f, "{error}"),
+            Self::Record(error) => write!(f, "{error}"),
+            Self::Summary(error) => write!(f, "{error}"),
+            Self::Spec(error) => write!(f, "{error}"),
+            Self::SpecUnreadable(path, error) => {
+                write!(f, "could not read the spec {path}: {error}")
+            }
+            Self::Measure(error) => write!(f, "{error}"),
+            Self::ServiceNotStarted(error) => {
+                write!(f, "the service could not be started: {error}")
+            }
+            Self::NoSuchGroup(name) => write!(f, "no group named '{name}' has that observation"),
+            Self::NotNumeric(name) => {
+                write!(f, "group '{name}' has no numbers for that observation")
+            }
+        }
+    }
+}
+
+/// The message for a workspace error, with what to do next in the words of this command.
+fn workspace_message(error: &WorkspaceError) -> String {
+    let next = match error {
+        WorkspaceError::NoHome => "; use --db to say where the store is",
+        WorkspaceError::NoWorkspace => "; run `workroom init` to create one, or use --db",
+        _ => "",
+    };
+    format!("{error}{next}")
+}
+
+impl From<io::Error> for CliError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl From<WorkspaceError> for CliError {
+    fn from(error: WorkspaceError) -> Self {
+        Self::Workspace(error)
+    }
+}
+
+impl From<JsonError> for CliError {
+    fn from(error: JsonError) -> Self {
+        Self::Json(error)
+    }
+}
+
+impl From<StoreError> for CliError {
+    fn from(error: StoreError) -> Self {
+        Self::Store(error)
+    }
+}
+
+impl From<RecordError> for CliError {
+    fn from(error: RecordError) -> Self {
+        Self::Record(error)
+    }
+}
+
+impl From<MeasureError> for CliError {
+    fn from(error: MeasureError) -> Self {
+        Self::Measure(error)
+    }
+}
+
+impl From<SpecError> for CliError {
+    fn from(error: SpecError) -> Self {
+        Self::Spec(error)
+    }
+}
+
+impl From<SummaryError> for CliError {
+    fn from(error: SummaryError) -> Self {
+        Self::Summary(error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_example_returns_its_row_code() {
+        for (error, code) in examples() {
+            assert_eq!(error.code(), code);
+        }
+    }
+
+    #[test]
+    fn the_listed_codes_are_unique_and_are_the_rows() {
+        let mut sorted = CODES.to_vec();
+        sorted.sort_unstable();
+        let before = sorted.len();
+        sorted.dedup();
+        assert_eq!(sorted.len(), before, "a code appears twice");
+        let mut rows: Vec<&str> = examples().into_iter().map(|(_, code)| code).collect();
+        rows.sort_unstable();
+        assert_eq!(rows, {
+            let mut all = CODES.to_vec();
+            all.sort_unstable();
+            all
+        });
+    }
+
+    #[test]
+    fn codes_are_lower_snake_case() {
+        for code in CODES {
+            assert!(
+                !code.is_empty() && code.chars().all(|c| c.is_ascii_lowercase() || c == '_'),
+                "{code}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_refused_request_exits_2_and_an_outside_failure_exits_1() {
+        assert_eq!(
+            CliError::Workspace(WorkspaceError::NoWorkspace).exit_code(),
+            2
+        );
+        assert_eq!(
+            CliError::Store(StoreError::NotFound(ledgerbook::domain::RunId(1))).exit_code(),
+            2
+        );
+        assert_eq!(
+            CliError::Record(RecordError::Store(StoreError::NotFound(
+                ledgerbook::domain::RunId(1)
+            )))
+            .exit_code(),
+            2
+        );
+        assert_eq!(
+            CliError::Store(StoreError::Unreachable("disk".into())).exit_code(),
+            1
+        );
+        assert_eq!(
+            CliError::Workspace(WorkspaceError::unusable("x", &io::Error::other("disk")))
+                .exit_code(),
+            1
+        );
+        assert_eq!(CliError::Workspace(WorkspaceError::NoHome).exit_code(), 1);
+    }
+}

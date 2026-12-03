@@ -1,0 +1,27 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/ledgerbook",
+    "crates/ledgerbook-consumer",
+    "crates/ledgerbook-http",
+    "crates/ledgerbook-json",
+    "crates/ledgerbook-run",
+    "crates/ledgerbook-runner",
+    "crates/ledgerbook-spec",
+    "crates/ledgerbook-sqlite",
+    "crates/ledgerbook-testkit",
+    "crates/ledgerbook-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace.dependencies]
+clap = { version = "4", features = ["derive", "env"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde_json = "1"
+# workroom is another product, developed side by side; a git tag replaces the path once it is stable.
+workroom = { path = "../../workroom/src/crates/workroom" }
+workroom-fs = { path = "../../workroom/src/crates/workroom-fs" }

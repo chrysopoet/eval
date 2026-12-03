@@ -1,0 +1,11 @@
+[package]
+name = "ledgerbook"
+description = "Measurements: record, keep and compare runs with their conditions and spread."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+ledgerbook-testkit = { path = "../ledgerbook-testkit" }
