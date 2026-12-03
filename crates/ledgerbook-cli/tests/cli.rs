@@ -283,7 +283,7 @@ fn the_default_store_is_in_the_home_under_the_workspace_name() {
     );
 
     let file = home
-        .join("chrysopoet")
+        .join(".chrysopoet")
         .join("ledgerbook")
         .join("anvil")
         .join("ledgerbook.db");

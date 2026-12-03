@@ -26,7 +26,7 @@ use error::CliError;
     about = "Record, keep and compare measurements"
 )]
 struct Cli {
-    /// The store file. By default: ~/chrysopoet/ledgerbook/<workspace>/ledgerbook.db, where the
+    /// The store file. By default: ~/.chrysopoet/ledgerbook/<workspace>/ledgerbook.db, where the
     /// workspace is the name of the directory the command is run from.
     #[arg(long, global = true, env = "LEDGERBOOK_DB")]
     db: Option<PathBuf>,

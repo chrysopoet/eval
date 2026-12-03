@@ -15,8 +15,9 @@ needs: [0002]
 
 ## Decision
 
-- **Data files live in `~/chrysopoet/ledgerbook/<workspace>/`.** The workspace is the directory the command is run from, and `<workspace>` is that directory's name (its last path component).
-- **The store is `~/chrysopoet/ledgerbook/<workspace>/ledgerbook.db.** Other data files go in the same directory.
+- **Data files live in `~/.chrysopoet/ledgerbook/<workspace>/`.** The workspace is the directory the command is run from, and `<workspace>` is that directory's name (its last path component).
+- **The store is `~/.chrysopoet/ledgerbook/<workspace>/ledgerbook.db`.** Other data files go in the same directory.
+- **`.chrysopoet` is a hidden directory** in the home directory, shared by the chrysopoet products, so it does not clutter the home folder.
 - **The directory is created when needed.** Nothing is written in the workspace itself.
 - **The home directory** is the user's home on every system (`HOME` on macOS and Linux, `USERPROFILE` on Windows), as the standard library resolves it.
 - **An explicit location overrides the default:** `--db FILE`, or the `LEDGERBOOK_DB` environment variable. The flag wins over the variable.
@@ -37,7 +38,7 @@ needs: [0002]
 ## Alternatives considered
 
 - **A file in the current directory.** Simple, but it is mixed with source, is easy to commit, and has no common place to find data. Rejected.
-- **The platform's data directory** (`~/Library/Application Support`, `~/.local/share`, `%APPDATA%`). Standard, but different on each system and hidden. The chosen path is the same everywhere and easy to find. Rejected by the user's choice.
+- **The platform's data directory** (`~/Library/Application Support`, `~/.local/share`, `%APPDATA%`). Standard, but different on each system and hidden. The chosen path is the same on every system. Rejected by the user's choice.
 - **A hash of the full path as the directory name.** No collisions, but unreadable. Rejected for now.
 
 ## Open questions

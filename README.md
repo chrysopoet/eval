@@ -16,7 +16,7 @@ echo '{"measurement":"cold-load","group":"devstral-q3ks","observations":[{"name"
 target/debug/ledgerbook summary --measurement cold-load --observation prompt_ms
 ```
 
-Data is stored in `~/chrysopoet/ledgerbook/<workspace>/ledgerbook.db`, where the workspace is the name of the directory you run the command from. Use `--db FILE` or `$LEDGERBOOK_DB` to choose another file. See [ADR 0003](docs/adr/0003-data-location.md).
+Data is stored in `~/.chrysopoet/ledgerbook/<workspace>/ledgerbook.db`, where the workspace is the name of the directory you run the command from. Use `--db FILE` or `$LEDGERBOOK_DB` to choose another file. See [ADR 0003](docs/adr/0003-data-location.md).
 
 ## Test
 

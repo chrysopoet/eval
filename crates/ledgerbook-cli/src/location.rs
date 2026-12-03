@@ -1,4 +1,4 @@
-//! Where the data files live: `~/chrysopoet/ledgerbook/<workspace>/`, where the workspace is the
+//! Where the data files live: `~/.chrysopoet/ledgerbook/<workspace>/`, where the workspace is the
 //! directory the command was run from.
 
 use std::fmt;
@@ -29,12 +29,12 @@ impl fmt::Display for LocationError {
 
 impl std::error::Error for LocationError {}
 
-/// The data directory of a workspace: `<home>/chrysopoet/ledgerbook/<workspace name>`.
+/// The data directory of a workspace: `<home>/.chrysopoet/ledgerbook/<workspace name>`.
 pub fn data_dir(home: &Path, workspace: &Path) -> Result<PathBuf, LocationError> {
     let name = workspace
         .file_name()
         .ok_or(LocationError::NoWorkspaceName)?;
-    Ok(home.join("chrysopoet").join("ledgerbook").join(name))
+    Ok(home.join(".chrysopoet").join("ledgerbook").join(name))
 }
 
 /// The default store file for a workspace.
@@ -58,7 +58,7 @@ mod tests {
         let path = store_path(Path::new("/home/ada"), Path::new("/work/projects/anvil")).unwrap();
         assert_eq!(
             path,
-            Path::new("/home/ada/chrysopoet/ledgerbook/anvil/ledgerbook.db")
+            Path::new("/home/ada/.chrysopoet/ledgerbook/anvil/ledgerbook.db")
         );
     }
 
