@@ -2,7 +2,7 @@
 number: 0012
 title: "Workspaces come from workroom"
 type: decision
-status: Proposed
+status: Approved
 date: 2026-12-03
 amends: [0003, 0004, 0011]
 needs: [0003, 0004, 0011]
