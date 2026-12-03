@@ -92,6 +92,16 @@ fn show_prints_the_run_with_machine_conditions() {
 }
 
 #[test]
+fn a_run_measured_earlier_is_recorded_with_its_own_time() {
+    let store = Store::new("own-time");
+    let run = r#"{"measurement":"m","recorded_at_ms":1764433831000,"observations":[{"name":"ok","kind":"flag","value":true}]}"#;
+    assert_eq!(code(&store.run(&["record"], run)), Some(0));
+    let shown = store.run(&["--json", "show", "1"], "");
+    let json: serde_json::Value = serde_json::from_str(&stdout(&shown)).unwrap();
+    assert_eq!(json["recorded_at_ms"], 1_764_433_831_000_i64, "{json}");
+}
+
+#[test]
 fn a_condition_flag_is_recorded_and_filters_the_list() {
     let store = Store::new("conditions");
     let input = r#"{"measurement":"m","observations":[{"name":"x","kind":"flag","value":true}]}"#;

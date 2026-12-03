@@ -592,6 +592,19 @@
           "$ref": "#/$defs/observation"
         },
         "type": "array"
+      },
+      "recorded_at_ms": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "description": "When the run was measured, in milliseconds since 1970, for a run recorded later, such as an import. Omit for the time it is recorded.",
+            "maximum": 9223372036854775807,
+            "minimum": 0,
+            "type": "integer"
+          }
+        ]
       }
     },
     "required": [
