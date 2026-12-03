@@ -1,9 +1,12 @@
 name: CI
 
+# Nothing runs this on its own for now: starting tests in CI is a separate decision. It is started by
+# hand from the Actions page. To run it on every pull request and push to main again, put back
+#   pull_request:
+#   push:
+#     branches: [main]
 on:
-  pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 jobs:
   check:

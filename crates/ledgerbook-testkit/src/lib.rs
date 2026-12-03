@@ -1,11 +1,38 @@
 //! Test support for ledgerbook: an in-memory store, run fixtures, and the contract that every store
 //! passes. Each store runs the contract on a fresh, empty store.
 
+// Every public item is documented: a product that depends on ledgerbook reads this API in rustdoc.
+#![warn(missing_docs)]
+
+pub mod generate;
+pub mod mutate;
+
+pub use proptest;
+use proptest::strategy::Strategy;
+use proptest::test_runner::{Config, RngAlgorithm, TestCaseError, TestRng, TestRunner};
+
+/// Checks a property over generated values. It is deterministic: the values are the same on every
+/// run, so a failure is replayed by running the test again, and no file of past failures is kept
+/// (principle 0003: no test depends on chance).
+pub fn property<S: Strategy>(strategy: S, test: impl Fn(S::Value) -> Result<(), TestCaseError>) {
+    let config = Config {
+        cases: 512,
+        failure_persistence: None,
+        ..Config::default()
+    };
+    let rng = TestRng::deterministic_rng(RngAlgorithm::ChaCha);
+    let mut runner = TestRunner::new_with_rng(config, rng);
+    if let Err(failure) = runner.run(&strategy, test) {
+        panic!("{failure}");
+    }
+}
+
 use ledgerbook::domain::{Conditions, Direction, Observation, Run, RunData, RunId, Value};
 use ledgerbook::error::StoreError;
 use ledgerbook::store::{Filter, RunStore};
 
 #[derive(Default)]
+/// A store that keeps its runs in memory. It passes the same contract as the SQLite store.
 pub struct InMemoryStore {
     runs: Vec<Run>,
 }
@@ -26,12 +53,11 @@ impl RunStore for InMemoryStore {
     }
 
     fn list(&self, filter: &Filter) -> Result<Vec<Run>, StoreError> {
-        Ok(self
-            .runs
-            .iter()
-            .filter(|run| filter.matches(run))
-            .cloned()
-            .collect())
+        let matching: Vec<&Run> = self.runs.iter().filter(|run| filter.matches(run)).collect();
+        let skipped = filter
+            .limit
+            .map_or(0, |limit| matching.len().saturating_sub(limit));
+        Ok(matching.into_iter().skip(skipped).cloned().collect())
     }
 }
 
@@ -166,6 +192,26 @@ pub fn run_store_contract<S: RunStore>(store: &mut S) {
         ..Filter::default()
     };
     assert_eq!(ids(store.list(&by_both).expect("list")), vec![id_a, id_b]);
+
+    // A limit keeps the newest runs that match, still oldest first.
+    let newest = |limit: usize, filter: &Filter| Filter {
+        limit: Some(limit),
+        ..filter.clone()
+    };
+    let list = |filter: Filter| ids(store.list(&filter).expect("list"));
+    assert_eq!(list(newest(2, &Filter::default())), vec![id_b, id_c]);
+    assert_eq!(list(newest(1, &Filter::default())), vec![id_c]);
+    assert_eq!(list(newest(1, &by_measurement)), vec![id_b]);
+    assert_eq!(list(newest(1, &by_both)), vec![id_b]);
+    assert_eq!(
+        list(newest(99, &Filter::default())),
+        vec![full_id, id_a, id_b, id_c],
+        "a limit above the count changes nothing"
+    );
+    assert!(
+        list(newest(0, &Filter::default())).is_empty(),
+        "a limit of none returns none"
+    );
 }
 
 #[cfg(test)]

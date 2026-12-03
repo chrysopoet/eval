@@ -1,17 +1,40 @@
-//! Text for people. The machine-readable form is JSON, from `show`.
+//! What commands print: text for people, and the same answer as JSON for scripts (principle 0005).
+//! The JSON shapes are part of ledgerbook's interface: a change that breaks one is a breaking change.
 
 use std::fmt::Write;
 
-use ledgerbook::domain::{Direction, Observation, Run, Value};
-use ledgerbook::summary::{self, Comparison, GroupSummary, NumberSummary};
+use ledgerbook::domain::{Direction, Observation, Run, RunId, Value};
+use ledgerbook::summary::{Comparison, GroupSummary, Side};
+use ledgerbook_json as run_json;
+use ledgerbook_runner::RecordedRun;
+use serde_json::{json, Value as Json};
 
-pub fn list(runs: &[Run]) -> String {
-    let mut out = String::new();
+/// A command's answer, in both forms. `main` prints one of them.
+pub struct Answer {
+    pub text: String,
+    pub json: Json,
+}
+
+pub fn json_text(value: &Json) -> String {
+    let text = serde_json::to_string_pretty(value).expect("a JSON value always serialises");
+    format!("{text}\n")
+}
+
+pub fn recorded(id: RunId) -> Answer {
+    Answer {
+        text: format!("recorded run {}\n", id.0),
+        json: json!({ "id": id.0 }),
+    }
+}
+
+/// The runs listed, and whether more matched than are shown.
+pub fn runs(runs: &[Run], truncated: bool) -> Answer {
+    let mut text = String::new();
     for run in runs {
         let group = run.data.group.as_deref().unwrap_or("-");
         let observations: Vec<String> = run.data.observations.iter().map(describe).collect();
         let _ = writeln!(
-            out,
+            text,
             "{}\t{}\t{}\t{}",
             run.id.0,
             run.data.measurement,
@@ -19,56 +42,152 @@ pub fn list(runs: &[Run]) -> String {
             observations.join("  ")
         );
     }
-    out
+    let all: Vec<Json> = runs.iter().map(run_json::run_to_json).collect();
+    Answer {
+        text,
+        json: json!({ "runs": all, "truncated": truncated }),
+    }
 }
 
-pub fn summary(groups: &[GroupSummary]) -> String {
-    if groups.is_empty() {
-        return "no runs carry that observation\n".to_string();
+pub fn run(run: &Run) -> Answer {
+    let data = &run.data;
+    let mut text = String::new();
+    let _ = writeln!(text, "run {}", run.id.0);
+    let _ = writeln!(text, "measurement: {}", data.measurement);
+    let _ = writeln!(text, "group: {}", data.group.as_deref().unwrap_or("-"));
+    let _ = writeln!(text, "recorded at: {} ms since 1970", data.recorded_at_ms);
+    let _ = writeln!(text, "conditions:");
+    for (key, value) in &data.conditions {
+        let _ = writeln!(text, "  {key}={value}");
     }
-    groups.iter().map(group_line).collect()
+    let _ = writeln!(text, "observations:");
+    for observation in &data.observations {
+        let _ = writeln!(text, "  {}", describe(observation));
+    }
+    Answer {
+        text,
+        json: run_json::run_to_json(run),
+    }
+}
+
+pub fn summary(observation: &str, groups: &[GroupSummary]) -> Answer {
+    let text = if groups.is_empty() {
+        "no runs carry that observation\n".to_string()
+    } else {
+        groups.iter().map(group_line).collect()
+    };
+    let all: Vec<Json> = groups.iter().map(group_json).collect();
+    Answer {
+        text,
+        json: json!({ "observation": observation, "groups": all }),
+    }
 }
 
 /// The comparison of two groups. `a` is the baseline; the difference is `b` minus `a`.
-pub fn compare(
+pub fn comparison(
+    observation: &str,
     a: &GroupSummary,
     b: &GroupSummary,
-    number_a: &NumberSummary,
-    number_b: &NumberSummary,
-) -> String {
-    let comparison = summary::compare(&number_a.spread, &number_b.spread);
-    let mut out = String::new();
-    let _ = write!(out, "{}", group_line(a));
-    let _ = write!(out, "{}", group_line(b));
-    let _ = writeln!(
-        out,
-        "difference of medians (b - a): {}",
-        comparison.difference
-    );
-    let _ = writeln!(out, "verdict: {}", verdict(a, b, number_a, &comparison));
-    out
-}
-
-fn verdict(
-    a: &GroupSummary,
-    b: &GroupSummary,
-    number: &NumberSummary,
     comparison: &Comparison,
-) -> String {
-    if comparison.within_spread {
-        return "within the noise: the spreads overlap".to_string();
-    }
-    match number.better {
-        Direction::NoPreference => {
+    better: Option<Side>,
+) -> Answer {
+    let winner = better.map(|side| match side {
+        Side::A => a.key.as_str(),
+        Side::B => b.key.as_str(),
+    });
+    let verdict = match (comparison.within_spread, winner) {
+        (true, _) => "within the noise: the spreads overlap".to_string(),
+        (false, Some(key)) => format!("{key} is better, and the spreads do not overlap"),
+        (false, None) => {
             "the spreads do not overlap; no direction is set for this observation".to_string()
         }
-        Direction::LowerIsBetter | Direction::HigherIsBetter => {
-            let b_moved_up = comparison.difference > 0.0;
-            let b_is_better = b_moved_up == (number.better == Direction::HigherIsBetter);
-            let winner = if b_is_better { &b.key } else { &a.key };
-            format!("{winner} is better, and the spreads do not overlap")
-        }
+    };
+    let mut text = String::new();
+    let _ = write!(text, "{}{}", group_line(a), group_line(b));
+    let _ = writeln!(
+        text,
+        "difference of medians (b - a): {}",
+        number_text(comparison.difference)
+    );
+    let _ = writeln!(text, "verdict: {verdict}");
+    let json = json!({
+        "observation": observation,
+        "a": group_json(a),
+        "b": group_json(b),
+        "difference": comparison.difference,
+        "within_spread": comparison.within_spread,
+        "better": winner,
+    });
+    Answer { text, json }
+}
+
+/// A spec, checked: its measurement, its runs per cell, and each cell as JSON.
+pub fn spec_checked(measurement: &str, warmup: u32, repeat: u32, cells: Vec<Json>) -> Answer {
+    let mut text = format!(
+        "{measurement}: {} cells, {warmup} warm-up and {repeat} recorded runs each\n",
+        cells.len()
+    );
+    for (index, cell) in cells.iter().enumerate() {
+        let params: Vec<String> = cell["params"]
+            .as_object()
+            .map(|map| {
+                map.iter()
+                    .map(|(name, value)| format!("{name}={}", value.as_str().unwrap_or("")))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let group = cell["group"].as_str().unwrap_or("-");
+        let _ = writeln!(
+            text,
+            "cell {}: {}\tgroup {group}",
+            index + 1,
+            params.join(" ")
+        );
     }
+    let recorded = u64::from(repeat) * cells.len() as u64;
+    Answer {
+        text,
+        json: json!({
+            "measurement": measurement,
+            "warmup": warmup,
+            "repeat": repeat,
+            "recorded_runs": recorded,
+            "cells": cells,
+        }),
+    }
+}
+
+/// The runs a spec recorded, with how many passed.
+pub fn spec_run(recorded: &[RecordedRun]) -> Answer {
+    let passed = recorded.iter().filter(|run| run.passed).count();
+    let not_passed = recorded.len() - passed;
+    let runs: Vec<Json> = recorded
+        .iter()
+        .map(|run| json!({ "id": run.id.0, "cell": run.cell, "passed": run.passed }))
+        .collect();
+    Answer {
+        text: format!(
+            "recorded {} runs: {passed} passed, {not_passed} not passed\n",
+            recorded.len()
+        ),
+        json: json!({ "runs": runs, "passed": passed, "not_passed": not_passed }),
+    }
+}
+
+fn group_json(group: &GroupSummary) -> Json {
+    json!({
+        "group": group.key,
+        "runs": group.runs,
+        "number": group.number.as_ref().map(|n| json!({
+            "unit": n.unit,
+            "better": direction_name(n.better),
+            "count": n.spread.count,
+            "min": n.spread.min,
+            "median": n.spread.median,
+            "max": n.spread.max,
+        })),
+        "flags": group.flags.as_ref().map(|f| json!({ "passed": f.passed, "total": f.total })),
+    })
 }
 
 fn group_line(group: &GroupSummary) -> String {
@@ -76,15 +195,23 @@ fn group_line(group: &GroupSummary) -> String {
     if let Some(number) = &group.number {
         let spread = &number.spread;
         parts.push(format!("n={}", spread.count));
-        parts.push(format!("min={}", spread.min));
-        parts.push(format!("median={}", spread.median));
-        parts.push(format!("max={}", spread.max));
+        parts.push(format!("min={}", number_text(spread.min)));
+        parts.push(format!("median={}", number_text(spread.median)));
+        parts.push(format!("max={}", number_text(spread.max)));
         parts.push(format!("{} ({})", number.unit, better_text(number.better)));
     }
     if let Some(flags) = &group.flags {
         parts.push(format!("passed={}/{}", flags.passed, flags.total));
     }
     format!("{}\n", parts.join("\t"))
+}
+
+fn direction_name(direction: Direction) -> &'static str {
+    match direction {
+        Direction::LowerIsBetter => "lower",
+        Direction::HigherIsBetter => "higher",
+        Direction::NoPreference => "none",
+    }
 }
 
 fn better_text(direction: Direction) -> &'static str {
@@ -95,10 +222,22 @@ fn better_text(direction: Direction) -> &'static str {
     }
 }
 
+/// A number for people: at most three decimals, without trailing zeros. The stored value is kept as
+/// it is; only the text rounds it. Three decimals is a microsecond for a time in milliseconds.
+pub fn number_text(value: f64) -> String {
+    let text = format!("{value:.3}");
+    let trimmed = text.trim_end_matches('0').trim_end_matches('.');
+    if trimmed == "-0" {
+        "0".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 fn describe(observation: &Observation) -> String {
     let name = &observation.name;
     match &observation.value {
-        Value::Number { value, unit, .. } => format!("{name}={value} {unit}"),
+        Value::Number { value, unit, .. } => format!("{name}={} {unit}", number_text(*value)),
         Value::Flag(true) => format!("{name}=pass"),
         Value::Flag(false) => format!("{name}=fail"),
         Value::Text(text) => format!("{name}={text:?}"),
@@ -109,5 +248,20 @@ fn describe(observation: &Observation) -> String {
         } => {
             format!("{name}=predicted {predicted} measured {measured} {unit}")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::number_text;
+
+    #[test]
+    fn numbers_read_well_for_people() {
+        assert_eq!(number_text(8944.0), "8944");
+        assert_eq!(number_text(16.242_583_500_000_002), "16.243");
+        assert_eq!(number_text(12.5), "12.5");
+        assert_eq!(number_text(0.0001), "0");
+        assert_eq!(number_text(-0.0001), "0");
+        assert_eq!(number_text(-3.25), "-3.25");
     }
 }

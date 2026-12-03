@@ -1,0 +1,10 @@
+[package]
+name = "ledgerbook-http"
+description = "HTTP adapter of ledgerbook: times a GET request for the runner's HTTP observers."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ledgerbook-runner = { path = "../ledgerbook-runner" }
+ureq = "3"

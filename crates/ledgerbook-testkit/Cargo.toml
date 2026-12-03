@@ -7,3 +7,5 @@ publish.workspace = true
 
 [dependencies]
 ledgerbook = { path = "../ledgerbook" }
+serde_json.workspace = true
+proptest = "1"

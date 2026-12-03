@@ -1,0 +1,142 @@
+//! A product that depends on ledgerbook, as `weighhouse` or any program that adopts it will: it finds the store of
+//! its project through workroom, runs a measurement spec, and reads the results back. Every step
+//! uses a library crate.
+//! The organisation's product principle says a product must be usable "without a shim"; this test is
+//! that rule, run.
+#![cfg(unix)]
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use ledgerbook::store::{Filter, RunStore};
+use ledgerbook::summary::{compare_numbers, summarise};
+use ledgerbook_run::{machine_conditions, System};
+use ledgerbook_runner::Runner;
+use ledgerbook_spec::{sha256_hex, Spec};
+use ledgerbook_sqlite::SqliteStore;
+use workroom_fs::Place;
+
+/// A machine for one test: a home, a project below it, and a command that prints a run.
+struct Machine {
+    home: PathBuf,
+    project: PathBuf,
+    script: PathBuf,
+}
+
+impl Machine {
+    fn new(name: &str) -> Machine {
+        let base =
+            std::env::temp_dir().join(format!("ledgerbook-consumer-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let (home, project) = (base.join("home"), base.join("home/project"));
+        fs::create_dir_all(project.join("src")).unwrap();
+        let script = project.join("bench.sh");
+        fs::write(
+            &script,
+            "#!/bin/sh\nprintf '%s' '{\"measurement\":\"cold-load\",\"observations\":[{\"name\":\"prompt_ms\",\"kind\":\"number\",\"value\":8944,\"unit\":\"ms\",\"better\":\"lower\"}]}'\n",
+        )
+        .unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        Machine {
+            home: fs::canonicalize(&home).unwrap(),
+            project: fs::canonicalize(&project).unwrap(),
+            script,
+        }
+    }
+}
+
+impl Machine {
+    /// Where the product runs: this machine's home, from the project's directory.
+    fn place(&self) -> Place {
+        Place {
+            home: self.home.clone(),
+            real_home: self.home.clone(),
+            working_dir: self.project.clone(),
+        }
+    }
+}
+
+impl Drop for Machine {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(self.home.parent().unwrap());
+    }
+}
+
+#[test]
+fn a_product_finds_the_store_of_its_project_runs_a_spec_and_reads_the_results() {
+    let machine = Machine::new("full");
+
+    // The project has a workspace, made once with workroom. Any directory below it finds the store,
+    // and the workspace is held while the store is used.
+    let room = workroom_fs::workroom(&machine.place());
+    room.create("bench", &machine.project, false)
+        .expect("create the workspace");
+    let found = ledgerbook_sqlite::locate_store(&room, &machine.project.join("src"))
+        .expect("find the store");
+    let store_file = found.file.clone();
+    assert!(
+        store_file.starts_with(workroom_fs::data_root(&machine.home)),
+        "{store_file:?}"
+    );
+
+    // A measurement is a spec. The product composes the runner from the adapters it wants.
+    let text = format!(
+        "spec = 1\nmeasurement = \"cold-load\"\ncommand = ['sh', '{}', '{{model}}']\ntimeout = \"1m\"\nrepeat = 2\n\n[grid]\nmodel = [\"devstral\", \"qwen\"]\n",
+        machine.script.display()
+    );
+    let spec = Spec::parse(&text).expect("a valid spec");
+    let mut store = SqliteStore::open(&store_file).expect("open the store");
+    let program = System::default();
+    let http = ledgerbook_http::System;
+    let clock = || 1_700_000_000_000;
+    let never = || false;
+    let runner = Runner {
+        program: &program,
+        clock: &clock,
+        machine: machine_conditions(),
+        spec_sha256: sha256_hex(text.as_bytes()),
+        http: &http,
+        poll: Duration::from_millis(50),
+        interrupted: &never,
+    };
+    let recorded = runner
+        .run(&spec, &mut store, &mut |_| {})
+        .expect("run the spec");
+    assert_eq!(recorded.len(), 4);
+    assert!(recorded.iter().all(|run| run.passed));
+
+    // The results are read back through the core, from the same store.
+    let filter = Filter {
+        measurement: Some("cold-load".into()),
+        ..Filter::default()
+    };
+    let runs = store.list(&filter).expect("list the runs");
+    assert_eq!(runs.len(), 4);
+    assert!(
+        runs.iter()
+            .all(|run| run.data.conditions.get("os").map(String::as_str)
+                == Some(std::env::consts::OS)),
+        "every run says which machine it ran on"
+    );
+    let groups = summarise(&runs, "wall_time").expect("summarise");
+    let keys: Vec<&str> = groups.iter().map(|g| g.key.as_str()).collect();
+    assert_eq!(keys, ["devstral", "qwen"]);
+    let (a, b) = (
+        groups[0].number.as_ref().unwrap(),
+        groups[1].number.as_ref().unwrap(),
+    );
+    compare_numbers("wall_time", a, b).expect("the two groups compare");
+}
+
+#[test]
+fn a_directory_without_a_workspace_has_no_store_and_says_so_without_naming_a_command() {
+    let machine = Machine::new("none");
+    let room = workroom_fs::workroom(&machine.place());
+    let error = ledgerbook_sqlite::locate_store(&room, &machine.project).unwrap_err();
+    assert_eq!(error, workroom::Error::NoWorkspace);
+    // The library's words are its own: they do not tell a caller to run a command it may not have.
+    let text = error.to_string();
+    assert!(!text.contains("init") && !text.contains("--db"), "{text}");
+}

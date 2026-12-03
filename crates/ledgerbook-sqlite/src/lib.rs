@@ -1,4 +1,12 @@
-//! SQLite adapter of the store port. One file holds every run. Nothing is overwritten.
+//! SQLite adapter of the store port. One file holds every run. Nothing is overwritten. [`locate_store`]
+//! finds the store of a project in its workspace.
+
+// Every public item is documented: a product that depends on ledgerbook reads this API in rustdoc.
+#![warn(missing_docs)]
+
+mod workspace;
+
+pub use workspace::{locate_store, WorkspaceStore, FILE_NAME, PRODUCT};
 
 use std::fmt::Display;
 use std::path::Path;
@@ -28,6 +36,21 @@ const SCHEMA: &str = "
 
 const COLUMNS: &str = "id, measurement, grp, recorded_at_ms, conditions, observations, raw";
 
+/// A file that ledgerbook creates is readable by its owner only (ADR 0009), on systems that have
+/// such a mode. A file that already existed keeps its mode: it is not ledgerbook's to change.
+#[cfg(unix)]
+fn make_private(path: &Path) -> Result<(), StoreError> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+        .map_err(|error| StoreError::Unreachable(error.to_string()))
+}
+
+#[cfg(not(unix))]
+fn make_private(_: &Path) -> Result<(), StoreError> {
+    Ok(())
+}
+
+/// A store in one SQLite file.
 pub struct SqliteStore {
     conn: Connection,
 }
@@ -35,9 +58,15 @@ pub struct SqliteStore {
 impl SqliteStore {
     /// Opens the file, creating it and its schema when it does not exist.
     pub fn open(path: &Path) -> Result<Self, StoreError> {
-        Self::with_connection(Connection::open(path).map_err(unreachable)?)
+        let is_new = !path.exists();
+        let store = Self::with_connection(Connection::open(path).map_err(unreachable)?)?;
+        if is_new {
+            make_private(path)?;
+        }
+        Ok(store)
     }
 
+    /// A store that lives in memory and is gone when it is dropped. For tests.
     pub fn in_memory() -> Result<Self, StoreError> {
         Self::with_connection(Connection::open_in_memory().map_err(unreachable)?)
     }
@@ -148,12 +177,19 @@ impl RunStore for SqliteStore {
     }
 
     fn list(&self, filter: &Filter) -> Result<Vec<Run>, StoreError> {
+        // With a limit the newest are read first and reading stops at the limit, so no more runs
+        // are held than are returned. They are put back in time order at the end.
+        let order = if filter.limit.is_some() {
+            "DESC"
+        } else {
+            "ASC"
+        };
         let mut statement = self
             .conn
             .prepare(&format!(
                 "SELECT {COLUMNS} FROM runs
                  WHERE (?1 IS NULL OR measurement = ?1) AND (?2 IS NULL OR grp = ?2)
-                 ORDER BY id"
+                 ORDER BY id {order}"
             ))
             .map_err(unreachable)?;
         let rows = statement
@@ -161,10 +197,16 @@ impl RunStore for SqliteStore {
             .map_err(unreachable)?;
         let mut runs = Vec::new();
         for row in rows {
+            if filter.limit.is_some_and(|limit| runs.len() >= limit) {
+                break;
+            }
             let run = to_run(row.map_err(unreachable)?)?;
             if filter.matches(&run) {
                 runs.push(run);
             }
+        }
+        if filter.limit.is_some() {
+            runs.reverse();
         }
         Ok(runs)
     }
@@ -214,6 +256,39 @@ mod tests {
                 supported: 1
             })
         ));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[cfg(unix)]
+    fn mode(path: &std::path::Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    /// A store file that ledgerbook creates is for its owner only (ADR 0009).
+    #[cfg(unix)]
+    #[test]
+    fn a_new_store_file_is_readable_by_its_owner_only() {
+        let path =
+            std::env::temp_dir().join(format!("ledgerbook-mode-new-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        drop(SqliteStore::open(&path).unwrap());
+        assert_eq!(mode(&path), 0o600);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// A file that was there before is not ledgerbook's to change.
+    #[cfg(unix)]
+    #[test]
+    fn an_existing_store_file_keeps_its_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let path =
+            std::env::temp_dir().join(format!("ledgerbook-mode-old-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        drop(SqliteStore::open(&path).unwrap());
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        drop(SqliteStore::open(&path).unwrap());
+        assert_eq!(mode(&path), 0o644);
         let _ = std::fs::remove_file(&path);
     }
 }

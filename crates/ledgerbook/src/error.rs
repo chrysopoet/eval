@@ -7,10 +7,15 @@ use crate::domain::RunId;
 /// A run that breaks a rule of the format. Nothing is stored.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ValidationError {
+    /// A name that is not 1 to 128 characters of letters, digits, `_`, `-` and `.`. Holds the name.
     InvalidName(String),
+    /// The run has no observation.
     NoObservations,
+    /// Two observations of the run have this name.
     DuplicateObservation(String),
+    /// This observation holds a number that is not finite.
     NonFiniteNumber(String),
+    /// This observation has a unit that is blank.
     MissingUnit(String),
 }
 
@@ -31,6 +36,7 @@ impl std::error::Error for ValidationError {}
 /// A store that could not do what was asked.
 #[derive(Debug, Clone, PartialEq)]
 pub enum StoreError {
+    /// There is no run with this id.
     NotFound(RunId),
     /// The store could not be reached or written. The detail is for people.
     Unreachable(String),
@@ -38,7 +44,9 @@ pub enum StoreError {
     CorruptData(String),
     /// The store was written by a newer version of ledgerbook.
     UnsupportedSchema {
+        /// The schema version of the file.
         found: i64,
+        /// The newest schema version this build reads.
         supported: i64,
     },
 }
@@ -62,7 +70,9 @@ impl std::error::Error for StoreError {}
 /// Recording a run failed: either the run is invalid or the store refused it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RecordError {
+    /// The run broke a rule, so it was not stored.
     Invalid(ValidationError),
+    /// The store failed.
     Store(StoreError),
 }
 
@@ -92,8 +102,12 @@ impl From<StoreError> for RecordError {
 /// Summarising failed because the runs do not agree on what an observation is.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SummaryError {
+    /// A group holds both numbers and flags of this observation.
     MixedKinds(String),
+    /// A group holds numbers of this observation with different units or directions.
     MixedUnits(String),
+    /// The groups are so far apart that the difference of their medians is not a number.
+    OutOfRange(String),
 }
 
 impl fmt::Display for SummaryError {
@@ -106,6 +120,10 @@ impl fmt::Display for SummaryError {
             Self::MixedUnits(name) => write!(
                 f,
                 "observation '{name}' has different units or directions in the same group"
+            ),
+            Self::OutOfRange(name) => write!(
+                f,
+                "observation '{name}': the groups are so far apart that the difference is not a number"
             ),
         }
     }

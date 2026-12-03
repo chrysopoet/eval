@@ -1,0 +1,18 @@
+[package]
+name = "ledgerbook-consumer"
+description = "A stand-in for a product that depends on ledgerbook. Its tests use the library crates, never the CLI, to prove that they are enough."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+ledgerbook = { path = "../ledgerbook" }
+ledgerbook-http = { path = "../ledgerbook-http" }
+ledgerbook-run = { path = "../ledgerbook-run" }
+ledgerbook-runner = { path = "../ledgerbook-runner" }
+ledgerbook-spec = { path = "../ledgerbook-spec" }
+ledgerbook-sqlite = { path = "../ledgerbook-sqlite" }
+workroom.workspace = true
+workroom-fs.workspace = true

@@ -15,7 +15,7 @@ needs: [0001]
 
 ## Decision
 
-**Storage: SQLite, behind the store port.** One file holds every run. The core defines the `RunStore` port (`insert`, `get`, `list`) and the rule for recording (`record`, which validates before it stores). The SQLite adapter is `ledgerbook-sqlite`. Runs are never updated or deleted.
+**Storage: SQLite, behind the store port.** One file holds every run. The core defines the `RunStore` port (`insert`, `get`, `list`) and the rule for recording (`record`, which validates before it stores). The SQLite adapter is `ledgerbook-sqlite`. A run is never updated, and no single run is deleted.
 
 - **Schema version.** The file records its schema version in `PRAGMA user_version`. A file with a newer version is refused, never changed.
 - **Observations and conditions** are stored as JSON text in the same format as the input, so the stored form and the input form cannot drift.
@@ -32,9 +32,11 @@ needs: [0001]
 | `ledgerbook-testkit` | in-memory store, fixtures, the store contract | `ledgerbook` |
 | `ledgerbook-cli` | the `ledgerbook` binary | `ledgerbook`, `ledgerbook-json`, `ledgerbook-sqlite` |
 
+This is the layout this ADR decides. Later ADRs add crates, each listed in the ADR that adds it, and the binary depends on them as well. The dependency rule below covers every crate.
+
 - **Contract tests.** The store contract lives in the test kit. Every store runs it on an empty store, so the in-memory and SQLite stores must behave the same.
 - **Dependency rule.** A test in `ledgerbook-cli` reads each crate's manifest and fails when a crate depends on one it must not. A new crate needs a rule there first.
-- **Spec and runner** (layer 3) are not in this ADR. They come as their own piece, with the spec format (TOML, as proposed in ADR 0001). They will be separate crates, so the runner can move later.
+- **Spec and runner** (layer 3) are not in this ADR. They come as their own piece, with the spec format (TOML, as proposed in ADR 0001). They are separate crates, so the runner can move later; the ADR that decides them lists them.
 
 ## Consequences
 

@@ -1,0 +1,40 @@
+# ledgerbook-cli
+
+The `ledgerbook` command. It parses arguments, calls the other components and prints the answer; it holds no logic another caller would need. It depends on every library component, and on none of the test crates. It follows the command-line rules of the organisation's principle 0005. The exact options of each command are printed by `ledgerbook <command> --help`, and `ledgerbook --help` ends with how to start.
+
+## Commands
+
+| Command | Does |
+|---|---|
+| `record` | Stores one run from JSON, from standard input or `--file`. `--condition KEY=VALUE` adds a condition |
+| `run -- COMMAND` | Runs the command, which prints one run as JSON, and records it, with the program but not its arguments. Nothing is recorded if it fails ([ADR 0005](../../docs/adr/0005-command-adapter.md), [ADR 0009](../../docs/adr/0009-secrets-and-private-data.md)) |
+| `spec check FILE` | Checks a spec and lists its cells. Runs nothing |
+| `spec run FILE` | Runs every cell of a spec and records each run. Progress goes to standard error ([ADR 0006](../../docs/adr/0006-spec-and-runner.md)) |
+| `list`, `show ID` | Reads runs. `list` shows the newest 1000 that match, in time order; `--limit N` and `--all` change that, and a cut is said on standard error and by `truncated` in the JSON ([ADR 0010](../../docs/adr/0010-scale.md)) |
+| `summary`, `compare` | The spread of each group of one observation, or the comparison of two groups (`--a`, `--b`) |
+| `schema` | Prints the JSON Schema of the run input, the spec, and every `--json` output, and the observations every spec run records |
+
+The spec format is in [`ledgerbook-spec`](../ledgerbook-spec/README.md), the observations a spec run records are in [`ledgerbook-runner`](../ledgerbook-runner/README.md), and the run format is in [`ledgerbook-json`](../ledgerbook-json/README.md).
+
+`list`, `summary` and `compare` take the filters `--measurement`, `--group` and `--condition KEY=VALUE` (which can be repeated). ledgerbook adds the conditions `os`, `arch` and `ledgerbook_version` to every run it records; the run's own conditions override them, and `--condition` overrides both. The machine's conditions are `machine_conditions` of [`ledgerbook-run`](../ledgerbook-run/README.md), and the order is `layer_conditions` of the core, so every program that records gives the same answer.
+
+## Data and workspaces
+
+The data of one project is in `~/.chrysopoet/workspaces/<workspace>/ledgerbook/ledgerbook.db`. The workspace is [workroom](https://github.com/chrysopoet/workroom)'s, and is created and managed with the `workroom` command ([ADR 0012](../../docs/adr/0012-workspaces-from-workroom.md)). The store of a directory is found by `locate_store` of [`ledgerbook-sqlite`](../ledgerbook-sqlite/README.md).
+
+- **A command that reads or writes runs** finds its workspace from the working directory, and holds it until it ends. Without one it stops and says to run `workroom init`, or to use `--db`. It never asks.
+- **`--db FILE` or `LEDGERBOOK_DB`** choose another file and skip the workspace.
+- **The messages** add what to do next, in the words of the command line. The libraries' errors do not.
+
+## Behaviour
+
+- **`--json`** is on every command that prints data. Text is for people and may change; numbers are rounded to three decimals in text and exact in JSON. `ledgerbook schema` is the reference for the JSON.
+- **Streams:** results go to standard output; prompts, progress and errors to standard error.
+- **An error** is one line, `ledgerbook: <message>`, or with `--json` an object with a stable `code` and a `message`. Callers match the `code`. The codes are listed by `ledgerbook schema`.
+- **Exit codes:** 0 done; 1 failed for a reason outside the request (a disk, a program it started); 2 the request was wrong or refused; 130 interrupted; 141 output closed. There are no product-specific codes.
+- **No command asks a question,** so a command behaves the same in a terminal and in a script.
+- **Ctrl-C** during `run` or `spec run` stops the programs they started, keeps the runs already recorded, and exits 130. Killing `ledgerbook` outright cannot clean up.
+
+## Test
+
+End-to-end tests run the real binary against real files. They check the exit codes, the standard output and the `--json` shape of each command, check every JSON output against the schema, check that each command in the `--help` start-here text parses, and compare the whole `schema` document with a stored snapshot (`UPDATE_SNAPSHOTS=1` writes it after an intended change). A test reads each component's manifest and fails when a component depends on one it must not. Security tests pass a secret as an argument and check that no output and no byte of the database holds it, and check the modes of the data directories and the store file. Tests of `list` check its limit. A test runs the golden path of the main README; its `workroom init` line is done through workroom's library, because workroom's command is not built here. A test checks that a running `spec run` holds its workspace.

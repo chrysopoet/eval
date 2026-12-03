@@ -8,9 +8,13 @@ use crate::error::SummaryError;
 /// The count, minimum, median and maximum of a group's values.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Spread {
+    /// How many numbers there are.
     pub count: usize,
+    /// The smallest number.
     pub min: f64,
+    /// The middle number, or the mean of the two middle ones.
     pub median: f64,
+    /// The largest number.
     pub max: f64,
 }
 
@@ -25,7 +29,8 @@ pub fn spread(values: &[f64]) -> Option<Spread> {
     let median = if n % 2 == 1 {
         sorted[n / 2]
     } else {
-        (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0
+        // Halved first, so two numbers near the largest a float holds do not overflow.
+        sorted[n / 2 - 1] / 2.0 + sorted[n / 2] / 2.0
     };
     Some(Spread {
         count: n,
@@ -39,10 +44,13 @@ pub fn spread(values: &[f64]) -> Option<Spread> {
 /// mean the difference is within the noise.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Comparison {
+    /// The median of `b` minus the median of `a`.
     pub difference: f64,
+    /// Whether the ranges of the two groups overlap, so the difference may be noise.
     pub within_spread: bool,
 }
 
+/// Compares `b` against `a`, the baseline.
 pub fn compare(a: &Spread, b: &Spread) -> Comparison {
     Comparison {
         difference: b.median - a.median,
@@ -50,16 +58,64 @@ pub fn compare(a: &Spread, b: &Spread) -> Comparison {
     }
 }
 
+/// A side of a comparison: `A` is the baseline, `B` the group compared with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    /// The first group, the baseline.
+    A,
+    /// The second group.
+    B,
+}
+
+/// The better side of a comparison: only when the spreads do not overlap and the observation has a
+/// direction. Otherwise the difference may be noise, or "better" has no meaning.
+pub fn better(comparison: &Comparison, direction: Direction) -> Option<Side> {
+    if comparison.within_spread || comparison.difference == 0.0 {
+        return None;
+    }
+    let b_is_higher = comparison.difference > 0.0;
+    match direction {
+        Direction::NoPreference => None,
+        Direction::HigherIsBetter => Some(if b_is_higher { Side::B } else { Side::A }),
+        Direction::LowerIsBetter => Some(if b_is_higher { Side::A } else { Side::B }),
+    }
+}
+
+/// Compares two groups' numbers. They must have the same unit and direction: comparing milliseconds
+/// with seconds would give a wrong answer, not a failure.
+pub fn compare_numbers(
+    observation: &str,
+    a: &NumberSummary,
+    b: &NumberSummary,
+) -> Result<Comparison, SummaryError> {
+    if a.unit != b.unit || a.better != b.better {
+        return Err(SummaryError::MixedUnits(observation.to_string()));
+    }
+    let comparison = compare(&a.spread, &b.spread);
+    // Two groups so far apart that the difference is not a number: refused, not printed as null.
+    if !comparison.difference.is_finite() {
+        return Err(SummaryError::OutOfRange(observation.to_string()));
+    }
+    Ok(comparison)
+}
+
 #[derive(Debug, Clone, PartialEq)]
+/// The numbers of one observation in a group.
 pub struct NumberSummary {
+    /// The unit that all the numbers share.
     pub unit: String,
+    /// Which way is better, the same for all the numbers.
     pub better: Direction,
+    /// The spread of the numbers.
     pub spread: Spread,
 }
 
 #[derive(Debug, Clone, PartialEq)]
+/// The flags of one observation in a group.
 pub struct FlagSummary {
+    /// How many are true.
     pub passed: usize,
+    /// How many there are.
     pub total: usize,
 }
 
@@ -68,8 +124,11 @@ pub struct FlagSummary {
 pub struct GroupSummary {
     /// The group's name, or `run N` for a run that has no group.
     pub key: String,
+    /// How many runs are in the group.
     pub runs: usize,
+    /// The numbers, when the observation is a number.
     pub number: Option<NumberSummary>,
+    /// The flags, when the observation is a flag.
     pub flags: Option<FlagSummary>,
 }
 
@@ -177,6 +236,28 @@ mod tests {
         assert_eq!(spread(&[]), None);
     }
 
+    /// Found by a property test: the middle two of these overflowed to -inf when they were added.
+    #[test]
+    fn the_median_of_numbers_near_the_largest_float_is_a_number() {
+        let big = f64::MAX;
+        let s = spread(&[-big, 0.0, -big, 0.0, -big, 0.0]).unwrap();
+        assert_eq!((s.min, s.max), (-big, 0.0));
+        assert_eq!(s.median, -big / 2.0);
+        assert_eq!(spread(&[big, big]).unwrap().median, big);
+    }
+
+    #[test]
+    fn groups_so_far_apart_that_their_difference_is_not_a_number_are_refused() {
+        let group = |value: f64| NumberSummary {
+            unit: "ms".into(),
+            better: Direction::LowerIsBetter,
+            spread: spread(&[value]).unwrap(),
+        };
+        let error = compare_numbers("t", &group(-f64::MAX), &group(f64::MAX)).unwrap_err();
+        assert_eq!(error, SummaryError::OutOfRange("t".into()));
+        assert!(compare_numbers("t", &group(-1.0), &group(1.0)).is_ok());
+    }
+
     #[test]
     fn overlapping_spreads_are_within_the_noise() {
         let a = spread(&[1.0, 2.0, 3.0]).unwrap();
@@ -277,6 +358,55 @@ mod tests {
             summarise(&runs, "prompt_ms"),
             Err(SummaryError::MixedUnits("prompt_ms".into()))
         );
+    }
+
+    fn spread_of(values: &[f64]) -> Spread {
+        spread(values).unwrap()
+    }
+
+    #[test]
+    fn the_better_side_follows_the_direction() {
+        let low = spread_of(&[1.0, 2.0, 3.0]);
+        let high = spread_of(&[10.0, 11.0, 12.0]);
+        let up = compare(&low, &high);
+        assert_eq!(better(&up, Direction::LowerIsBetter), Some(Side::A));
+        assert_eq!(better(&up, Direction::HigherIsBetter), Some(Side::B));
+        let down = compare(&high, &low);
+        assert_eq!(better(&down, Direction::LowerIsBetter), Some(Side::B));
+        assert_eq!(better(&down, Direction::HigherIsBetter), Some(Side::A));
+    }
+
+    #[test]
+    fn nothing_is_better_within_the_noise_or_without_a_direction() {
+        let a = spread_of(&[1.0, 2.0, 3.0]);
+        let overlapping = compare(&a, &spread_of(&[2.5, 3.5, 4.5]));
+        assert_eq!(better(&overlapping, Direction::LowerIsBetter), None);
+        let apart = compare(&a, &spread_of(&[10.0, 11.0, 12.0]));
+        assert_eq!(better(&apart, Direction::NoPreference), None);
+    }
+
+    fn numbers(unit: &str, better: Direction, values: &[f64]) -> NumberSummary {
+        NumberSummary {
+            unit: unit.into(),
+            better,
+            spread: spread_of(values),
+        }
+    }
+
+    #[test]
+    fn groups_with_different_units_or_directions_are_not_compared() {
+        let ms = numbers("ms", Direction::LowerIsBetter, &[1.0]);
+        let s = numbers("s", Direction::LowerIsBetter, &[1.0]);
+        let ms_up = numbers("ms", Direction::HigherIsBetter, &[1.0]);
+        assert_eq!(
+            compare_numbers("t", &ms, &s),
+            Err(SummaryError::MixedUnits("t".into()))
+        );
+        assert_eq!(
+            compare_numbers("t", &ms, &ms_up),
+            Err(SummaryError::MixedUnits("t".into()))
+        );
+        assert!(compare_numbers("t", &ms, &ms).is_ok());
     }
 
     #[test]

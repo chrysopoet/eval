@@ -1,16 +1,24 @@
 //! The JSON form of ledgerbook: the input of `record`, the output of `show`, and the stored form of
 //! observations and conditions. Field names are part of the format. An unknown field is an error.
 
+// Every public item is documented: a product that depends on ledgerbook reads this API in rustdoc.
+#![warn(missing_docs)]
+
 use std::fmt;
+
+use ledgerbook::domain::MAX_NAME_LEN;
 
 use ledgerbook::domain::{Conditions, Direction, Observation, Run, RunData, Value};
 use serde_json::{json, Map, Value as Json};
 
 #[derive(Debug, Clone, PartialEq)]
+/// Why a run could not be read from JSON.
 pub enum JsonError {
     /// The text is not a valid run. The detail is for people.
     Malformed(String),
+    /// The kind is not one the format has. Holds the kind as written.
     UnknownKind(String),
+    /// `better` is not `lower`, `higher` or `none`. Holds it as written.
     UnknownDirection(String),
 }
 
@@ -32,15 +40,22 @@ impl fmt::Display for JsonError {
 
 impl std::error::Error for JsonError {}
 
+/// The kinds a run's observations may have, as their JSON names.
+pub const KINDS: &[&str] = &["number", "flag", "text", "predicted"];
+/// The values of `better`, as their JSON names.
+pub const DIRECTIONS: &[&str] = &["lower", "higher", "none"];
+
+const RUN_FIELDS: &[&str] = &["measurement", "group", "conditions", "observations"];
+const NUMBER_FIELDS: &[&str] = &["name", "kind", "value", "unit", "better"];
+const FLAG_FIELDS: &[&str] = &["name", "kind", "value"];
+const TEXT_FIELDS: &[&str] = &["name", "kind", "value"];
+const PREDICTED_FIELDS: &[&str] = &["name", "kind", "predicted", "measured", "unit"];
+
 /// Reads a run from its JSON form. The text is kept as the run's raw input.
 pub fn run_data_from_json(text: &str, recorded_at_ms: i64) -> Result<RunData, JsonError> {
     let root: Json = serde_json::from_str(text).map_err(|e| JsonError::Malformed(e.to_string()))?;
     let object = as_object(&root, "the run")?;
-    reject_unknown(
-        object,
-        &["measurement", "group", "conditions", "observations"],
-        "the run",
-    )?;
+    reject_unknown(object, RUN_FIELDS, "the run")?;
     let measurement = string(object, "measurement", "the run")?;
     let group = match object.get("group") {
         None | Some(Json::Null) => None,
@@ -70,6 +85,7 @@ pub fn run_to_json(run: &Run) -> Json {
     })
 }
 
+/// The conditions as a JSON object of strings.
 pub fn conditions_to_json(conditions: &Conditions) -> Json {
     Json::Object(
         conditions
@@ -91,10 +107,12 @@ pub fn conditions_from_json(value: &Json) -> Result<Conditions, JsonError> {
     }
 }
 
+/// The observations as a JSON list, in the form the input reads.
 pub fn observations_to_json(observations: &[Observation]) -> Json {
     Json::Array(observations.iter().map(observation_to_json).collect())
 }
 
+/// Reads a JSON list of observations. An unknown field, kind or direction is an error.
 pub fn observations_from_json(value: &Json) -> Result<Vec<Observation>, JsonError> {
     let items = value
         .as_array()
@@ -131,7 +149,7 @@ fn observation_from_json(value: &Json) -> Result<Observation, JsonError> {
     let kind = string(object, "kind", &what)?;
     let value = match kind.as_str() {
         "number" => {
-            reject_unknown(object, &["name", "kind", "value", "unit", "better"], &what)?;
+            reject_unknown(object, NUMBER_FIELDS, &what)?;
             Value::Number {
                 value: number(object, "value", &what)?,
                 unit: string(object, "unit", &what)?,
@@ -139,22 +157,18 @@ fn observation_from_json(value: &Json) -> Result<Observation, JsonError> {
             }
         }
         "flag" => {
-            reject_unknown(object, &["name", "kind", "value"], &what)?;
+            reject_unknown(object, FLAG_FIELDS, &what)?;
             let flag = required(object, "value", &what)?
                 .as_bool()
                 .ok_or_else(|| malformed(format!("{what}: value must be true or false")))?;
             Value::Flag(flag)
         }
         "text" => {
-            reject_unknown(object, &["name", "kind", "value"], &what)?;
+            reject_unknown(object, TEXT_FIELDS, &what)?;
             Value::Text(string(object, "value", &what)?)
         }
         "predicted" => {
-            reject_unknown(
-                object,
-                &["name", "kind", "predicted", "measured", "unit"],
-                &what,
-            )?;
+            reject_unknown(object, PREDICTED_FIELDS, &what)?;
             Value::Predicted {
                 predicted: number(object, "predicted", &what)?,
                 measured: number(object, "measured", &what)?,
@@ -235,6 +249,81 @@ fn number(object: &Map<String, Json>, key: &str, what: &str) -> Result<f64, Json
         .ok_or_else(|| malformed(format!("{what}: '{key}' must be a number")))
 }
 
+/// The JSON Schema (draft 2020-12) of a run as `record` and `run` read it. It is generated from the
+/// same field lists and kinds the parser checks, so the two cannot disagree (see the tests).
+pub fn input_schema() -> Json {
+    let nullable = |schema: Json| json!({ "anyOf": [{ "type": "null" }, schema] });
+    let directions = json!({ "enum": DIRECTIONS });
+    let observation_fields = |kind: &str, required: Json, extra: Json| {
+        let mut properties = json!({
+            "name": { "type": "string", "pattern": name_pattern() },
+            "kind": { "const": kind },
+        });
+        if let (Json::Object(props), Json::Object(more)) = (&mut properties, extra) {
+            props.extend(more);
+        }
+        json!({
+            "type": "object",
+            "properties": properties,
+            "required": required,
+            "additionalProperties": false,
+        })
+    };
+    json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "ledgerbook run",
+        "description": "One measurement run. `record` reads it from a file or standard input; `run` reads it from the command's standard output.",
+        "type": "object",
+        "required": ["measurement", "observations"],
+        "additionalProperties": false,
+        "properties": {
+            "measurement": { "type": "string", "pattern": name_pattern(), "description": "What was measured. Letters, digits, '_', '-' and '.', up to MAX_NAME_LEN characters." },
+            "group": nullable(json!({ "type": "string", "pattern": name_pattern(), "description": "Runs that repeat one measurement under the same conditions. Omit for none." })),
+            "conditions": nullable(json!({
+                "type": "object",
+                "propertyNames": { "pattern": name_pattern() },
+                "additionalProperties": { "type": "string" },
+                "description": "Facts that can change the result, such as the cache state. Values are strings.",
+            })),
+            "observations": {
+                "type": "array",
+                "items": { "$ref": "#/$defs/observation" },
+            },
+        },
+        "$defs": {
+            "observation": {
+                "description": "One value the run produced. `kind` says what the value means.",
+                "oneOf": [
+                    observation_fields("number",
+                        json!(["name", "kind", "value", "unit"]),
+                        json!({
+                            "value": { "type": "number" },
+                            "unit": { "type": "string", "pattern": "\\S" },
+                            "better": nullable(directions),
+                        })),
+                    observation_fields("flag",
+                        json!(["name", "kind", "value"]),
+                        json!({ "value": { "type": "boolean" } })),
+                    observation_fields("text",
+                        json!(["name", "kind", "value"]),
+                        json!({ "value": { "type": "string" } })),
+                    observation_fields("predicted",
+                        json!(["name", "kind", "predicted", "measured", "unit"]),
+                        json!({
+                            "predicted": { "type": "number" },
+                            "measured": { "type": "number" },
+                            "unit": { "type": "string", "pattern": "\\S" },
+                        })),
+                ],
+            },
+        },
+    })
+}
+
+fn name_pattern() -> String {
+    format!("^[A-Za-z0-9_.-]{{1,{MAX_NAME_LEN}}}$")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,5 +395,105 @@ mod tests {
             run_data_from_json(text, 0),
             Err(JsonError::Malformed(_))
         ));
+    }
+}
+
+#[cfg(test)]
+mod schema_tests {
+    use super::*;
+    use ledgerbook_testkit::mutate::each_change;
+    use serde_json::Value as Json;
+
+    const RUN: &str = r#"{
+        "measurement": "cold-load",
+        "group": "devstral",
+        "conditions": {"cache": "warm"},
+        "observations": [
+            {"name": "prompt_ms", "kind": "number", "value": 8944, "unit": "ms", "better": "lower"},
+            {"name": "passed", "kind": "flag", "value": true},
+            {"name": "answer", "kind": "text", "value": "ok"},
+            {"name": "cold_ready", "kind": "predicted", "predicted": 2.0, "measured": 2.3, "unit": "s"}
+        ]
+    }"#;
+
+    /// Whether a run is accepted: the parser reads it and the store's rules hold.
+    fn accepted_by_parser(text: &str) -> bool {
+        match run_data_from_json(text, 0) {
+            Ok(data) => data.validate().is_ok(),
+            Err(_) => false,
+        }
+    }
+
+    fn accepted_by_schema(validator: &jsonschema::Validator, text: &str) -> bool {
+        match serde_json::from_str::<Json>(text) {
+            Ok(value) => validator.is_valid(&value),
+            Err(_) => false,
+        }
+    }
+
+    fn validator() -> jsonschema::Validator {
+        jsonschema::validator_for(&input_schema()).expect("the input schema is valid")
+    }
+
+    #[test]
+    fn the_example_run_is_accepted_by_both() {
+        assert!(accepted_by_parser(RUN));
+        assert!(accepted_by_schema(&validator(), RUN));
+    }
+
+    #[test]
+    fn the_schema_lists_exactly_the_kinds_and_directions_the_parser_reads() {
+        let schema = input_schema().to_string();
+        for kind in KINDS {
+            assert!(schema.contains(&format!("\"{kind}\"")), "{kind}");
+        }
+        for direction in DIRECTIONS {
+            assert!(schema.contains(&format!("\"{direction}\"")), "{direction}");
+        }
+    }
+
+    /// Every one-field change of the example (removed, replaced, or an extra field) must be accepted
+    /// by both the schema and the parser, or refused by both.
+    #[test]
+    fn schema_and_parser_agree_on_every_one_field_change() {
+        let validator = validator();
+        let base: Json = serde_json::from_str(RUN).unwrap();
+        let checked = each_change(&base, |value, path, how| {
+            let text = value.to_string();
+            let parser = accepted_by_parser(&text);
+            let schema = validator.is_valid(value);
+            assert_eq!(
+                parser, schema,
+                "{how} {path:?}: parser accepts {parser}, schema accepts {schema}: {text}"
+            );
+            Some(())
+        });
+        assert!(checked > 100, "only {checked} changes checked");
+    }
+
+    /// The parser must survive any prefix of a valid run and any byte-level corruption of it:
+    /// it returns an answer, never panics. Deterministic, so a failure can be replayed.
+    #[test]
+    fn the_parser_survives_truncated_and_corrupted_input() {
+        for end in 0..=RUN.len() {
+            if RUN.is_char_boundary(end) {
+                let _ = run_data_from_json(&RUN[..end], 0);
+            }
+        }
+        let bytes = RUN.as_bytes();
+        let noise = b"{}[]\":,\\0 \x00\xff-e.9truefalsenull";
+        let mut state: u64 = 0x2545_f491_4f6c_dd1d;
+        for _ in 0..5000 {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            let at = (state >> 33) as usize % bytes.len();
+            let with = noise[(state >> 17) as usize % noise.len()];
+            let mut corrupted = bytes.to_vec();
+            corrupted[at] = with;
+            if let Ok(text) = String::from_utf8(corrupted) {
+                let _ = run_data_from_json(&text, 0);
+            }
+        }
     }
 }

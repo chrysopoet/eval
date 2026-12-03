@@ -10,38 +10,56 @@ pub const MAX_NAME_LEN: usize = 128;
 /// Which way a number is better.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
+    /// A smaller number is better, as for a time.
     LowerIsBetter,
+    /// A larger number is better, as for a speed.
     HigherIsBetter,
+    /// Neither is better: the number only describes.
     NoPreference,
 }
 
 /// The kind of an observation. It follows from the value, so it is never stored separately.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
+    /// A number with a unit.
     Number,
+    /// Pass or fail.
     Flag,
+    /// Free text.
     Text,
+    /// A predicted and a measured number, with a unit.
     Predicted,
 }
 
 /// One value a run produced.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
+    /// A number with a unit, and which way is better.
     Number {
+        /// The number. It must be finite.
         value: f64,
+        /// What the number counts, such as `ms`. It must not be blank.
         unit: String,
+        /// Which way is better.
         better: Direction,
     },
+    /// Pass (`true`) or fail (`false`).
     Flag(bool),
+    /// Free text.
     Text(String),
+    /// A prediction, and what was measured against it.
     Predicted {
+        /// The number that was predicted. It must be finite.
         predicted: f64,
+        /// The number that was measured. It must be finite.
         measured: f64,
+        /// The unit of both numbers. It must not be blank.
         unit: String,
     },
 }
 
 impl Value {
+    /// The kind of the value.
     pub fn kind(&self) -> Kind {
         match self {
             Value::Number { .. } => Kind::Number,
@@ -53,25 +71,46 @@ impl Value {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+/// One value a run produced, under a name.
 pub struct Observation {
+    /// The name of the observation, unique within its run.
     pub name: String,
+    /// The value.
     pub value: Value,
 }
 
 /// Facts that can change a run's values, such as the machine or the cache state. Ordered by key.
 pub type Conditions = BTreeMap<String, String>;
 
+/// The conditions of a run from three layers. A later layer overrides an earlier one: the machine's
+/// own, then the run's, then the caller's, such as the flags of a command. One rule, so every
+/// program that records runs gives the same answer.
+pub fn layer_conditions(
+    mut machine: Conditions,
+    from_run: Conditions,
+    from_caller: Conditions,
+) -> Conditions {
+    machine.extend(from_run);
+    machine.extend(from_caller);
+    machine
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// The identity of a stored run, as the store gave it.
 pub struct RunId(pub i64);
 
 /// A run before it is stored.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunData {
+    /// What was measured: a name.
     pub measurement: String,
     /// Runs that repeat one measurement under the same conditions share a group.
     pub group: Option<String>,
+    /// When the run was recorded, in milliseconds since 1970.
     pub recorded_at_ms: i64,
+    /// Facts that can change the values, such as the machine or the cache.
     pub conditions: Conditions,
+    /// What the run produced. There is at least one.
     pub observations: Vec<Observation>,
     /// The input as it was given, kept so no information is lost when a kind is added.
     pub raw: Option<String>,
@@ -80,7 +119,9 @@ pub struct RunData {
 /// A stored run.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Run {
+    /// The identity the store gave the run.
     pub id: RunId,
+    /// The run itself.
     pub data: RunData,
 }
 
@@ -163,6 +204,31 @@ fn check_unit(name: &str, unit: &str) -> Result<(), ValidationError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn conditions(pairs: &[(&str, &str)]) -> Conditions {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn a_later_layer_of_conditions_overrides_an_earlier_one() {
+        let layered = layer_conditions(
+            conditions(&[("os", "machine"), ("cache", "machine"), ("keep", "machine")]),
+            conditions(&[("cache", "run"), ("engine", "run")]),
+            conditions(&[("engine", "caller")]),
+        );
+        assert_eq!(
+            layered,
+            conditions(&[
+                ("os", "machine"),
+                ("cache", "run"),
+                ("keep", "machine"),
+                ("engine", "caller")
+            ])
+        );
+    }
 
     fn number(name: &str, value: f64) -> Observation {
         Observation {

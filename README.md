@@ -2,28 +2,54 @@
 
 Measurements. Records what was measured, under which conditions, and how much the result varies, so results can be compared and charted later.
 
-Part of the [chrysopoet](https://github.com/chrysopoet) family. Status: incubating; see [ADR 0001](docs/adr/0001-ledgerbook-product.md).
+Part of the [chrysopoet](https://github.com/chrysopoet) family. Stage: incubating ([ADR 0001](docs/adr/0001-ledgerbook-product.md)).
 
-## Status
+## Golden path
 
-Milestone 1 (ledgerbook ADR 0001, layer 1 and the reader): `record`, `list`, `show`, `summary` and `compare`, on a SQLite store. The command adapter and the spec runner (layers 2 and 3) are not built yet.
-
-## Use
+A measurement is a spec: a command, a grid of parameters, and how often to run each cell. The command prints one run as JSON; `ledgerbook schema` shows the format. Each project's runs are kept in its workspace, which [workroom](https://github.com/chrysopoet/workroom) makes.
 
 ```sh
-cargo build --workspace
-echo '{"measurement":"cold-load","group":"devstral-q3ks","observations":[{"name":"prompt_ms","kind":"number","value":8944,"unit":"ms","better":"lower"}]}' | target/debug/ledgerbook record
-target/debug/ledgerbook summary --measurement cold-load --observation prompt_ms
+workroom init --name anvil            # one workspace for each project
+cat > bench.toml <<'EOF'
+spec = 1
+measurement = "cold-load"
+command = ["./bench.sh", "{model}"]
+timeout = "10m"
+repeat = 5
+
+[grid]
+model = ["devstral", "qwen"]
+EOF
+ledgerbook spec run bench.toml        # runs every cell and records every run
+ledgerbook compare --measurement cold-load --observation wall_time --a devstral --b qwen
 ```
 
-Data is stored in `~/.chrysopoet/ledgerbook/<workspace>/ledgerbook.db`, where the workspace is the name of the directory you run the command from. Use `--db FILE` or `$LEDGERBOOK_DB` to choose another file. See [ADR 0003](docs/adr/0003-data-location.md).
+Every run is kept with its conditions. `compare` shows the spread of each group, and says when the difference is within the noise.
 
-## Test
+## Parts
+
+| Component | Is |
+|---|---|
+| [`ledgerbook`](crates/ledgerbook/README.md) | The core: runs, observations, and the rules for recording and comparing |
+| [`ledgerbook-cli`](crates/ledgerbook-cli/README.md) | The `ledgerbook` command |
+| [`ledgerbook-spec`](crates/ledgerbook-spec/README.md) | The spec format |
+| [`ledgerbook-runner`](crates/ledgerbook-runner/README.md) | Runs a spec and records each run |
+| [`ledgerbook-run`](crates/ledgerbook-run/README.md) | Starts commands and services |
+| [`ledgerbook-http`](crates/ledgerbook-http/README.md) | Times an HTTP request |
+| [`ledgerbook-json`](crates/ledgerbook-json/README.md) | The JSON form of a run |
+| [`ledgerbook-sqlite`](crates/ledgerbook-sqlite/README.md) | The SQLite store, and where a project's store is |
+| [`ledgerbook-testkit`](crates/ledgerbook-testkit/README.md) | Test support |
+| [`ledgerbook-consumer`](crates/ledgerbook-consumer/README.md) | A test of using ledgerbook as another product would |
+
+## Decisions
+
+The design is recorded in [`docs/adr/`](docs/adr/). Start with [ADR 0001](docs/adr/0001-ledgerbook-product.md).
+
+## Build and test
 
 ```sh
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo install --path crates/ledgerbook-cli    # puts `ledgerbook` on your PATH
+cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 ```
 
-The design is in [ADR 0001](docs/adr/0001-ledgerbook-product.md), [ADR 0002](docs/adr/0002-storage-and-layout.md) and [ADR 0003](docs/adr/0003-data-location.md).
+Every test runs in CI (Linux and Windows) and in the local 5-minute group on macOS. None needs a model or the internet.

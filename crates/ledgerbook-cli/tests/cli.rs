@@ -83,11 +83,12 @@ fn show_prints_the_run_with_machine_conditions() {
     let shown = store.run(&["show", "1"], "");
     let text = stdout(&shown);
     assert_eq!(code(&shown), Some(0));
-    assert!(text.contains("\"measurement\": \"cold-load\""), "{text}");
+    assert!(text.contains("measurement: cold-load"), "{text}");
     assert!(
-        text.contains("\"os\""),
+        text.contains("  os="),
         "machine condition is recorded: {text}"
     );
+    assert!(text.contains("  prompt_ms=1 ms"), "{text}");
 }
 
 #[test]
@@ -238,87 +239,1621 @@ fn compare_names_a_missing_group() {
     assert!(String::from_utf8_lossy(&refused.stderr).contains("no group named 'nope'"));
 }
 
-/// Runs ledgerbook with no `--db`, from `workspace`, with `home` as the user's home directory.
-fn run_in_workspace(
-    home: &std::path::Path,
-    workspace: &std::path::Path,
-    args: &[&str],
-    stdin: &str,
-) -> Output {
+/// A user's machine for the workspace tests: a home directory, and folders to work in.
+struct Machine {
+    root: PathBuf,
+    home: PathBuf,
+}
+
+impl Machine {
+    fn new(name: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("ledgerbook-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let home = root.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let root = std::fs::canonicalize(&root).unwrap();
+        Machine {
+            home: root.join("home"),
+            root,
+        }
+    }
+
+    /// A folder under the machine's root, created. Not under home, so no `.git` of home applies.
+    fn folder(&self, path: &str) -> PathBuf {
+        let dir = self.root.join(path);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Runs ledgerbook with no `--db`, from `folder`, with this machine's home directory.
+    fn run(&self, folder: &std::path::Path, args: &[&str], stdin: &str) -> Output {
+        let mut child = self
+            .command(folder, args)
+            .spawn()
+            .expect("start ledgerbook");
+        child
+            .stdin
+            .take()
+            .expect("stdin")
+            .write_all(stdin.as_bytes())
+            .expect("write stdin");
+        child.wait_with_output().expect("wait for ledgerbook")
+    }
+
+    fn command(&self, folder: &std::path::Path, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ledgerbook"));
+        command
+            .args(args)
+            .current_dir(folder)
+            .env("HOME", &self.home)
+            .env("USERPROFILE", &self.home)
+            .env_remove("LEDGERBOOK_DB")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        command
+    }
+
+    /// The workspaces of this machine, as workroom keeps them.
+    fn room(&self) -> workroom::Workroom<workroom_fs::FsRegistry, workroom_fs::FsDirectories> {
+        workroom_fs::workroom(&workroom_fs::Place {
+            home: self.home.clone(),
+            real_home: self.home.clone(),
+            working_dir: self.root.clone(),
+        })
+    }
+
+    /// Creates the workspace `name` for `folder`, as `workroom init` does.
+    fn init(&self, folder: &std::path::Path, name: &str) {
+        self.room()
+            .create(name, folder, false)
+            .expect("create the workspace");
+    }
+
+    /// The names of the workspace folders.
+    fn workspaces(&self) -> Vec<String> {
+        let root = self.home.join(".chrysopoet").join("workspaces");
+        let mut names: Vec<String> = match std::fs::read_dir(root) {
+            Ok(listing) => listing
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+        names.sort();
+        names
+    }
+}
+
+impl Drop for Machine {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+const FLAG_RUN: &str =
+    r#"{"measurement":"m","group":"g","observations":[{"name":"x","kind":"flag","value":true}]}"#;
+
+#[test]
+fn a_workspace_stores_its_data_in_the_home_directory_under_its_name() {
+    let machine = Machine::new("home-store");
+    let folder = machine.folder("projects/anvil");
+    machine.init(&folder, "anvil");
+
+    let recorded = machine.run(&folder, &["record"], FLAG_RUN);
+    assert_eq!(code(&recorded), Some(0), "{}", stderr(&recorded));
+    let file = machine
+        .home
+        .join(".chrysopoet/workspaces/anvil/ledgerbook/ledgerbook.db");
+    assert!(file.is_file(), "no store at {}", file.display());
+    assert!(
+        !folder.join("ledgerbook.db").exists(),
+        "nothing is written in the workspace"
+    );
+    let below = machine.folder("projects/anvil/src");
+    assert!(stdout(&machine.run(&below, &["list"], "")).contains("x=pass"));
+}
+
+#[test]
+fn without_a_workspace_commands_say_to_run_workroom_init_and_create_nothing() {
+    let machine = Machine::new("no-workspace");
+    let folder = machine.folder("projects/anvil");
+    for args in [&["record"][..], &["list"], &["show", "1"]] {
+        let refused = machine.run(&folder, args, "y\nmine\n");
+        assert_eq!(code(&refused), Some(2), "{args:?}");
+        assert!(
+            stderr(&refused).contains("run `workroom init` to create one, or use --db"),
+            "{}",
+            stderr(&refused)
+        );
+        assert_eq!(stderr(&refused).lines().count(), 1, "nothing is asked");
+    }
+    assert!(machine.workspaces().is_empty());
+    assert!(
+        !machine.home.join(".chrysopoet").exists(),
+        "a refused command creates nothing"
+    );
+    let as_json = machine.run(&folder, &["--json", "list"], "");
+    assert_eq!(json_of(&stderr(&as_json))["error"]["code"], "no_workspace");
+}
+
+#[test]
+fn db_still_overrides_the_workspace_without_one() {
+    let machine = Machine::new("db-override");
+    let folder = machine.folder("projects/anvil");
+    let file = machine.root.join("elsewhere").join("my.db");
+    let file_arg = file.to_string_lossy().into_owned();
+    let recorded = machine.run(&folder, &["--db", &file_arg, "record"], FLAG_RUN);
+    assert_eq!(code(&recorded), Some(0), "{}", stderr(&recorded));
+    assert!(file.is_file());
+    assert!(machine.workspaces().is_empty());
+}
+
+#[test]
+fn a_workspace_renamed_with_workroom_keeps_ledgerbooks_data() {
+    let machine = Machine::new("renamed");
+    let folder = machine.folder("projects/anvil");
+    machine.init(&folder, "anvil");
+    assert_eq!(code(&machine.run(&folder, &["record"], FLAG_RUN)), Some(0));
+    machine.room().rename("anvil", "forge").unwrap();
+    assert_eq!(machine.workspaces(), ["forge"]);
+    assert!(stdout(&machine.run(&folder, &["list"], "")).contains("x=pass"));
+}
+
+/// A command holds its workspace while it uses the store, so workroom does not rename or delete it
+/// under the command.
+#[cfg(unix)]
+#[test]
+fn a_running_spec_holds_its_workspace() {
+    let machine = Machine::new("held");
+    let folder = machine.folder("projects/anvil");
+    machine.init(&folder, "anvil");
+    let (started, go) = (machine.root.join("started"), machine.root.join("go"));
+    let script = folder.join("wait.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "touch '{}'\nwhile [ ! -f '{}' ]; do sleep 0.01; done\nprintf '%s' '{FLAG_RUN}'\n",
+            started.display(),
+            go.display()
+        ),
+    )
+    .unwrap();
+    let spec = write_spec(&folder, "held", &script, "");
+    let child = machine
+        .command(&folder, &["spec", "run", spec.to_str().unwrap()])
+        .stdin(Stdio::null())
+        .spawn()
+        .unwrap();
+    let waited = std::time::Instant::now();
+    while !started.exists() {
+        assert!(
+            waited.elapsed() < std::time::Duration::from_secs(30),
+            "the spec never started its command"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let refused = machine.room().delete("anvil");
+    std::fs::write(&go, "").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(
+        refused.map(|_| ()),
+        Err(workroom::Error::InUse {
+            workspace: workroom::Name::parse("anvil").unwrap(),
+            product: "ledgerbook".into()
+        })
+    );
+    assert_eq!(code(&output), Some(0), "{}", stderr(&output));
+    assert!(
+        machine.room().delete("anvil").is_ok(),
+        "the hold ends with the command"
+    );
+}
+
+// ---- Principle 0005: command-line rules ----
+
+fn json_of(text: &str) -> serde_json::Value {
+    serde_json::from_str(text).unwrap_or_else(|e| panic!("not JSON ({e}): {text:?}"))
+}
+
+#[test]
+fn every_data_command_prints_json_with_a_fixed_shape() {
+    let store = Store::new("json");
+    for (group, value) in [
+        ("fast", 1.0),
+        ("fast", 2.0),
+        ("fast", 3.0),
+        ("slow", 10.0),
+        ("slow", 12.0),
+    ] {
+        store.record_ms("cold-load", group, value);
+    }
+
+    let recorded = store.run(
+        &["--json", "record"],
+        r#"{"measurement":"other","observations":[{"name":"ok","kind":"flag","value":true}]}"#,
+    );
+    assert_eq!(code(&recorded), Some(0));
+    assert_eq!(json_of(&stdout(&recorded)), serde_json::json!({ "id": 6 }));
+
+    let listed = json_of(&stdout(
+        &store.run(&["list", "--measurement", "other", "--json"], ""),
+    ));
+    let runs = listed["runs"].as_array().expect("runs is a list");
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0]["measurement"], "other");
+    assert_eq!(
+        runs[0]["observations"],
+        serde_json::json!([{ "name": "ok", "kind": "flag", "value": true }])
+    );
+    for key in [
+        "id",
+        "measurement",
+        "group",
+        "recorded_at_ms",
+        "conditions",
+        "observations",
+    ] {
+        assert!(runs[0].get(key).is_some(), "a run has '{key}'");
+    }
+
+    let shown = json_of(&stdout(&store.run(&["show", "6", "--json"], "")));
+    assert_eq!(shown, runs[0], "show and list give a run the same shape");
+
+    let summary = json_of(&stdout(&store.run(
+        &[
+            "summary",
+            "--measurement",
+            "cold-load",
+            "--observation",
+            "prompt_ms",
+            "--json",
+        ],
+        "",
+    )));
+    assert_eq!(
+        summary,
+        serde_json::json!({
+            "observation": "prompt_ms",
+            "groups": [
+                { "group": "fast", "runs": 3, "flags": null,
+                  "number": { "unit": "ms", "better": "lower", "count": 3, "min": 1.0, "median": 2.0, "max": 3.0 } },
+                { "group": "slow", "runs": 2, "flags": null,
+                  "number": { "unit": "ms", "better": "lower", "count": 2, "min": 10.0, "median": 11.0, "max": 12.0 } },
+            ],
+        })
+    );
+
+    let compared = json_of(&stdout(&store.run(
+        &[
+            "compare",
+            "--measurement",
+            "cold-load",
+            "--observation",
+            "prompt_ms",
+            "--a",
+            "fast",
+            "--b",
+            "slow",
+            "--json",
+        ],
+        "",
+    )));
+    assert_eq!(compared["difference"], 9.0);
+    assert_eq!(compared["within_spread"], false);
+    assert_eq!(compared["better"], "fast");
+    assert_eq!(compared["a"], summary["groups"][0]);
+    assert_eq!(compared["b"], summary["groups"][1]);
+}
+
+#[test]
+fn compare_refuses_groups_with_different_units() {
+    let store = Store::new("compare-units");
+    store.record_ms("m", "ms-group", 1.0);
+    let seconds = r#"{"measurement":"m","group":"s-group","observations":[{"name":"prompt_ms","kind":"number","value":1,"unit":"s","better":"lower"}]}"#;
+    assert!(store.run(&["record"], seconds).status.success());
+    let refused = store.run(
+        &[
+            "compare",
+            "--measurement",
+            "m",
+            "--observation",
+            "prompt_ms",
+            "--a",
+            "ms-group",
+            "--b",
+            "s-group",
+            "--json",
+        ],
+        "",
+    );
+    assert_eq!(code(&refused), Some(2));
+    assert_eq!(json_of(&stderr(&refused))["error"]["code"], "mixed_units");
+}
+
+#[test]
+fn an_error_is_one_line_and_with_json_has_a_stable_code() {
+    let store = Store::new("json-errors");
+    let plain = store.run(&["record"], "{not json");
+    assert_eq!(code(&plain), Some(2));
+    let line = stderr(&plain);
+    assert_eq!(line.lines().count(), 1, "{line:?}");
+    assert!(line.starts_with("ledgerbook: "), "{line:?}");
+    assert!(stdout(&plain).is_empty(), "nothing on standard output");
+
+    let as_json = store.run(&["record", "--json"], "{not json");
+    assert_eq!(code(&as_json), Some(2));
+    assert!(stdout(&as_json).is_empty());
+    let error = json_of(&stderr(&as_json));
+    assert_eq!(error["error"]["code"], "malformed_run");
+    assert!(error["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("malformed run"));
+}
+
+#[test]
+fn usage_errors_follow_the_same_rules() {
+    let store = Store::new("usage");
+    for args in [&["frobnicate"][..], &["show"], &["list", "--no-such-flag"]] {
+        let refused = store.run(args, "");
+        assert_eq!(code(&refused), Some(2), "{args:?}");
+        let line = stderr(&refused);
+        assert_eq!(line.lines().count(), 1, "{args:?}: {line:?}");
+        assert!(
+            line.starts_with("ledgerbook: ") && line.contains("--help"),
+            "{args:?}: {line:?}"
+        );
+    }
+    let as_json = store.run(&["frobnicate", "--json"], "");
+    assert_eq!(code(&as_json), Some(2));
+    assert_eq!(json_of(&stderr(&as_json))["error"]["code"], "usage");
+
+    let bare = Command::new(env!("CARGO_BIN_EXE_ledgerbook"))
+        .output()
+        .unwrap();
+    assert_eq!(bare.status.code(), Some(2));
+    assert!(
+        stderr(&bare).contains("a command is needed"),
+        "{}",
+        stderr(&bare)
+    );
+}
+
+#[test]
+fn help_and_version_go_to_standard_output_with_exit_0() {
+    for flag in ["--help", "-h"] {
+        let help = Command::new(env!("CARGO_BIN_EXE_ledgerbook"))
+            .arg(flag)
+            .output()
+            .unwrap();
+        assert_eq!(help.status.code(), Some(0), "{flag}");
+        assert!(stdout(&help).contains("Usage"), "{flag}");
+    }
+    for flag in ["--version", "-V"] {
+        let version = Command::new(env!("CARGO_BIN_EXE_ledgerbook"))
+            .arg(flag)
+            .output()
+            .unwrap();
+        assert_eq!(version.status.code(), Some(0), "{flag}");
+        assert!(
+            stdout(&version).contains(env!("CARGO_PKG_VERSION")),
+            "{flag}"
+        );
+    }
+}
+
+#[test]
+fn a_closed_output_exits_141() {
+    let store = Store::new("closed-output");
+    store.record_ms("m", "g", 1.0);
+    // The read end is closed right after the spawn, so only the child holds the write end. Holding
+    // the write end here could leak it into another test's child process and hide the closed pipe.
     let mut child = Command::new(env!("CARGO_BIN_EXE_ledgerbook"))
-        .args(args)
-        .current_dir(workspace)
-        .env("HOME", home)
-        .env("USERPROFILE", home)
-        .env_remove("LEDGERBOOK_DB")
-        .stdin(Stdio::piped())
+        .arg("--db")
+        .arg(&store.path)
+        .arg("list")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("start ledgerbook");
-    child
-        .stdin
-        .take()
-        .expect("stdin")
-        .write_all(stdin.as_bytes())
-        .expect("write stdin");
-    child.wait_with_output().expect("wait for ledgerbook")
+        .expect("run ledgerbook");
+    drop(child.stdout.take());
+    let status = child.wait().expect("wait for ledgerbook");
+    assert_eq!(status.code(), Some(141));
 }
 
-#[test]
-fn the_default_store_is_in_the_home_under_the_workspace_name() {
-    let root = std::env::temp_dir().join(format!("ledgerbook-home-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    let home = root.join("home");
-    let workspace = root.join("projects").join("anvil");
-    std::fs::create_dir_all(&workspace).unwrap();
+/// The platform's shell, to run a one-line command.
+#[cfg(unix)]
+const SHELL: &str = "sh";
+#[cfg(unix)]
+const SHELL_FLAG: &str = "-c";
+#[cfg(windows)]
+const SHELL: &str = "cmd";
+#[cfg(windows)]
+const SHELL_FLAG: &str = "/C";
 
-    let input = r#"{"measurement":"m","observations":[{"name":"x","kind":"flag","value":true}]}"#;
-    let recorded = run_in_workspace(&home, &workspace, &["record"], input);
+/// A shell command that prints `text` on standard output.
+#[cfg(unix)]
+fn printing(text: &str) -> String {
+    format!("printf '%s' '{text}'")
+}
+
+#[cfg(windows)]
+fn printing(text: &str) -> String {
+    format!("echo {text}")
+}
+
+/// A shell command that exits with `code`.
+#[cfg(unix)]
+fn exiting(code: i32) -> String {
+    format!("exit {code}")
+}
+
+#[cfg(windows)]
+fn exiting(code: i32) -> String {
+    format!("exit /b {code}")
+}
+
+const COLD_LOAD: &str = r#"{"measurement":"cold-load","group":"devstral","observations":[{"name":"prompt_ms","kind":"number","value":8944,"unit":"ms","better":"lower"}]}"#;
+
+#[test]
+fn run_records_the_run_its_command_prints_with_the_command_line() {
+    let store = Store::new("run-records");
+    let output = store.run(&["run", "--", SHELL, SHELL_FLAG, &printing(COLD_LOAD)], "");
     assert_eq!(
-        code(&recorded),
+        code(&output),
         Some(0),
         "{}",
-        String::from_utf8_lossy(&recorded.stderr)
+        String::from_utf8_lossy(&output.stderr)
     );
-
-    let file = home
-        .join(".chrysopoet")
-        .join("ledgerbook")
-        .join("anvil")
-        .join("ledgerbook.db");
+    let listed = store.run(&["list", "--measurement", "cold-load"], "");
     assert!(
-        file.is_file(),
-        "the store was not created at {}",
-        file.display()
+        stdout(&listed).contains("prompt_ms=8944 ms"),
+        "{}",
+        stdout(&listed)
     );
-    assert!(
-        !workspace.join("ledgerbook.db").exists(),
-        "nothing is written in the workspace itself"
-    );
-
-    let listed = run_in_workspace(&home, &workspace, &["list"], "");
-    assert!(stdout(&listed).contains("x=pass"));
-    let _ = std::fs::remove_dir_all(&root);
+    let shown = store.run(&["show", "1"], "");
+    assert!(stdout(&shown).contains("command"), "{}", stdout(&shown));
 }
 
 #[test]
-fn workspaces_with_different_names_have_separate_stores() {
-    let root = std::env::temp_dir().join(format!("ledgerbook-two-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    let home = root.join("home");
-    let (one, two) = (root.join("one"), root.join("two"));
-    std::fs::create_dir_all(&one).unwrap();
-    std::fs::create_dir_all(&two).unwrap();
+fn run_stores_nothing_when_the_command_fails_and_exits_1() {
+    let store = Store::new("run-fails");
+    let output = store.run(&["--json", "run", "--", SHELL, SHELL_FLAG, &exiting(3)], "");
+    assert_eq!(code(&output), Some(1));
+    assert!(
+        stderr(&output).contains("command_failed"),
+        "{}",
+        stdout(&output)
+    );
+    let listed = store.run(&["list"], "");
+    assert!(
+        !stdout(&listed).contains("cold-load"),
+        "{}",
+        stdout(&listed)
+    );
+}
 
-    let input = r#"{"measurement":"m","observations":[{"name":"x","kind":"flag","value":true}]}"#;
+#[test]
+fn run_refuses_output_that_is_not_a_run_and_stores_nothing() {
+    let store = Store::new("run-bad-output");
+    let output = store.run(
+        &[
+            "--json",
+            "run",
+            "--",
+            SHELL,
+            SHELL_FLAG,
+            &printing("took 8944 ms"),
+        ],
+        "",
+    );
+    assert_eq!(code(&output), Some(1));
+    assert!(
+        stderr(&output).contains("command_output_invalid"),
+        "{}",
+        stdout(&output)
+    );
+    let listed = store.run(&["list"], "");
+    assert!(stdout(&listed).trim().is_empty(), "{}", stdout(&listed));
+}
+
+#[test]
+fn run_without_a_command_exits_2() {
+    let store = Store::new("run-no-command");
+    let output = store.run(&["run"], "");
+    assert_eq!(code(&output), Some(2));
+}
+
+#[test]
+fn run_of_a_missing_program_exits_1_with_its_own_code() {
+    let store = Store::new("run-missing");
+    let output = store.run(
+        &["--json", "run", "--", "ledgerbook-no-such-program-here"],
+        "",
+    );
+    assert_eq!(code(&output), Some(1));
+    assert!(
+        stderr(&output).contains("command_not_started"),
+        "{}",
+        stdout(&output)
+    );
+}
+
+/// The schema document, as the binary prints it.
+fn schema_document() -> serde_json::Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_ledgerbook"))
+        .arg("schema")
+        .output()
+        .expect("start ledgerbook");
+    assert_eq!(code(&output), Some(0));
+    serde_json::from_slice(&output.stdout).expect("the schema is JSON")
+}
+
+/// Checks a JSON answer against the named output schema of the document.
+fn assert_matches(document: &serde_json::Value, output: &str, answer: &str) {
+    let mut schema = document["outputs"][output].clone();
+    assert!(!schema.is_null(), "no output schema named '{output}'");
+    schema["$defs"] = document["$defs"].clone();
+    let validator = jsonschema::validator_for(&schema).expect("a valid output schema");
+    let value: serde_json::Value = serde_json::from_str(answer)
+        .unwrap_or_else(|e| panic!("{output} is not JSON: {e}: {answer}"));
+    let errors: Vec<String> = validator
+        .iter_errors(&value)
+        .map(|e| e.to_string())
+        .collect();
+    assert!(
+        errors.is_empty(),
+        "{output} does not match its schema: {errors:?}\n{answer}"
+    );
+}
+
+#[test]
+fn schema_prints_the_same_document_in_text_and_json_form() {
+    let text = Command::new(env!("CARGO_BIN_EXE_ledgerbook"))
+        .arg("schema")
+        .output()
+        .expect("start ledgerbook");
+    let json = Command::new(env!("CARGO_BIN_EXE_ledgerbook"))
+        .args(["schema", "--json"])
+        .output()
+        .expect("start ledgerbook");
+    let a: serde_json::Value = serde_json::from_slice(&text.stdout).unwrap();
+    let b: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(a, b);
+}
+
+/// The whole schema document is stored, so any change to an interface shows up in review.
+/// Set UPDATE_SNAPSHOTS=1 to write the stored copy after an intended change.
+#[test]
+fn the_schema_document_matches_its_snapshot() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/snapshots/schema.json");
+    let document = Command::new(env!("CARGO_BIN_EXE_ledgerbook"))
+        .arg("schema")
+        .output()
+        .expect("start ledgerbook");
+    let text = String::from_utf8(document.stdout).unwrap();
+    if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
+        std::fs::write(path, &text).expect("write the snapshot");
+    }
+    let stored =
+        std::fs::read_to_string(path).expect("the snapshot exists; run with UPDATE_SNAPSHOTS=1");
     assert_eq!(
-        code(&run_in_workspace(&home, &one, &["record"], input)),
-        Some(0)
+        text, stored,
+        "the schema changed; review it and update the snapshot"
+    );
+}
+
+#[test]
+fn every_json_output_matches_its_schema() {
+    let document = schema_document();
+    let store = Store::new("schema-outputs");
+    let id = store.record_ms("cold-load", "devstral", 8944.0);
+    let recorded = store.run(
+        &["--json", "record"],
+        &run_text("cold-load", "devstral", 8944.0),
+    );
+    assert_matches(&document, "record", &stdout(&recorded));
+    let ran = store.run(
+        &[
+            "--json",
+            "run",
+            "--",
+            SHELL,
+            SHELL_FLAG,
+            &printing(&run_text("cold-load", "devstral", 8900.0)),
+        ],
+        "",
+    );
+    assert_eq!(code(&ran), Some(0), "{}", stderr(&ran));
+    assert_matches(&document, "run", &stdout(&ran));
+    let shown = store.run(&["--json", "show", &id], "");
+    assert_matches(&document, "show", &stdout(&shown));
+    let listed = store.run(&["--json", "list"], "");
+    assert_matches(&document, "list", &stdout(&listed));
+    let summary = store.run(
+        &[
+            "--json",
+            "summary",
+            "--measurement",
+            "cold-load",
+            "--observation",
+            "prompt_ms",
+        ],
+        "",
+    );
+    assert_matches(&document, "summary", &stdout(&summary));
+    store.record_ms("cold-load", "other", 9000.0);
+    let compared = store.run(
+        &[
+            "--json",
+            "compare",
+            "--measurement",
+            "cold-load",
+            "--observation",
+            "prompt_ms",
+            "--a",
+            "devstral",
+            "--b",
+            "other",
+        ],
+        "",
+    );
+    assert_eq!(code(&compared), Some(0), "{}", stderr(&compared));
+    assert_matches(&document, "compare", &stdout(&compared));
+    let failed = store.run(&["--json", "show", "999"], "");
+    assert_matches(&document, "error", &stderr(&failed));
+    let usage = store.run(&["--json", "bogus"], "");
+    assert_matches(&document, "error", &stderr(&usage));
+}
+
+fn run_text(measurement: &str, group: &str, value: f64) -> String {
+    format!(
+        r#"{{"measurement":"{measurement}","group":"{group}","observations":[{{"name":"prompt_ms","kind":"number","value":{value},"unit":"ms","better":"lower"}}]}}"#
+    )
+}
+
+#[test]
+fn a_usage_error_is_json_when_json_is_given_anywhere_before_the_command_ends() {
+    let store = Store::new("usage-json");
+    let after_the_name = store.run(&["bogus", "--json"], "");
+    assert_eq!(code(&after_the_name), Some(2));
+    assert!(
+        stderr(&after_the_name).contains("\"usage\""),
+        "{}",
+        stderr(&after_the_name)
+    );
+    let before = store.run(&["--json", "bogus"], "");
+    assert!(stderr(&before).contains("\"usage\""), "{}", stderr(&before));
+}
+
+#[test]
+fn json_after_the_separator_belongs_to_the_measured_command() {
+    let store = Store::new("separator");
+    let output = store.run(&["run", "--", SHELL, SHELL_FLAG, &exiting(3), "--json"], "");
+    assert_eq!(code(&output), Some(1));
+    assert!(
+        !stderr(&output).contains("{\"error\""),
+        "{}",
+        stderr(&output)
+    );
+}
+
+/// A script that prints `body` and ends with `exit_code`, for the platform's shell.
+fn write_script(dir: &std::path::Path, name: &str, printed: &str, exit_code: i32) -> PathBuf {
+    #[cfg(unix)]
+    let (file, text) = (
+        dir.join(format!("{name}.sh")),
+        format!("#!/bin/sh\nprintf '%s' '{printed}'\nexit {exit_code}\n"),
+    );
+    #[cfg(windows)]
+    let (file, text) = (
+        dir.join(format!("{name}.cmd")),
+        format!("@echo off\r\necho {printed}\r\nexit /b {exit_code}\r\n"),
+    );
+    std::fs::write(&file, text).expect("write the script");
+    file
+}
+
+/// A spec file for a script, with a two-value grid and two runs per cell after one warm-up.
+fn write_spec(dir: &std::path::Path, name: &str, script: &std::path::Path, extra: &str) -> PathBuf {
+    #[cfg(unix)]
+    let command = format!("['sh', '{}']", script.display());
+    #[cfg(windows)]
+    let command = format!("['cmd', '/C', '{}']", script.display());
+    let text = format!(
+        "spec = 1\nmeasurement = \"cold-load\"\ncommand = {command}\ntimeout = \"1m\"\nrepeat = 2\nwarmup = 1\n{extra}\n[grid]\nmodel = [\"devstral\", \"qwen\"]\n"
+    );
+    let file = dir.join(format!("{name}.toml"));
+    std::fs::write(&file, text).expect("write the spec");
+    file
+}
+
+fn spec_dir(name: &str) -> PathBuf {
+    let dir =
+        std::env::temp_dir().join(format!("ledgerbook-cli-spec-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create the spec directory");
+    dir
+}
+
+fn listed_runs(store: &Store) -> usize {
+    let listed = store.run(&["--json", "list"], "");
+    let value: serde_json::Value = serde_json::from_str(&stdout(&listed)).expect("list is JSON");
+    value["runs"].as_array().map_or(0, Vec::len)
+}
+
+#[test]
+fn spec_check_lists_the_cells_and_runs_nothing() {
+    let dir = spec_dir("check");
+    let store = Store::new("spec-check");
+    let script = write_script(&dir, "ok", COLD_LOAD, 0);
+    let spec = write_spec(&dir, "check", &script, "");
+    let document = schema_document();
+    let output = store.run(&["--json", "spec", "check", spec.to_str().unwrap()], "");
+    assert_eq!(code(&output), Some(0), "{}", stderr(&output));
+    assert_matches(&document, "spec_check", &stdout(&output));
+    let value: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(value["cells"].as_array().map(Vec::len), Some(2));
+    assert_eq!(value["recorded_runs"], serde_json::json!(4));
+    assert_eq!(listed_runs(&store), 0);
+}
+
+#[test]
+fn spec_run_records_every_recorded_run_and_no_warm_up_run() {
+    let dir = spec_dir("run");
+    let store = Store::new("spec-run");
+    let script = write_script(&dir, "ok", COLD_LOAD, 0);
+    let spec = write_spec(&dir, "run", &script, "conditions = { cache = \"cold\" }");
+    let document = schema_document();
+    let output = store.run(&["--json", "spec", "run", spec.to_str().unwrap()], "");
+    assert_eq!(code(&output), Some(0), "{}", stderr(&output));
+    assert_matches(&document, "spec_run", &stdout(&output));
+    let value: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(value["passed"], serde_json::json!(4));
+    assert_eq!(listed_runs(&store), 4);
+    let shown = store.run(&["show", "1"], "");
+    assert!(stdout(&shown).contains("wall_time"), "{}", stdout(&shown));
+    assert!(stdout(&shown).contains("spec_sha256"), "{}", stdout(&shown));
+    assert!(stdout(&shown).contains("cache=cold"), "{}", stdout(&shown));
+}
+
+#[test]
+fn a_failing_command_is_recorded_as_not_passed_and_the_spec_still_finishes() {
+    let dir = spec_dir("fails");
+    let store = Store::new("spec-fails");
+    let script = write_script(&dir, "bad", "not a run", 3);
+    let spec = write_spec(&dir, "fails", &script, "");
+    let output = store.run(&["--json", "spec", "run", spec.to_str().unwrap()], "");
+    assert_eq!(code(&output), Some(0), "{}", stderr(&output));
+    let value: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(value["passed"], serde_json::json!(0));
+    assert_eq!(value["not_passed"], serde_json::json!(4));
+    assert_eq!(listed_runs(&store), 4);
+}
+
+#[test]
+fn spec_errors_have_their_own_codes_and_exit_2() {
+    let dir = spec_dir("errors");
+    let store = Store::new("spec-errors");
+    let script = write_script(&dir, "ok", COLD_LOAD, 0);
+    let spec = write_spec(&dir, "good", &script, "");
+    let text = std::fs::read_to_string(&spec).unwrap();
+
+    let bad_placeholder = dir.join("placeholder.toml");
+    let naming_a_missing_parameter = text.replace(
+        &format!("'{}'", script.display()),
+        &format!("'{}', '{{missing}}'", script.display()),
+    );
+    std::fs::write(&bad_placeholder, naming_a_missing_parameter).unwrap();
+    let placeholder = store.run(
+        &["--json", "spec", "check", bad_placeholder.to_str().unwrap()],
+        "",
+    );
+    assert_eq!(code(&placeholder), Some(2), "{}", stderr(&placeholder));
+    assert!(
+        stderr(&placeholder).contains("spec_placeholder"),
+        "{}",
+        stderr(&placeholder)
+    );
+
+    let too_large = dir.join("large.toml");
+    let values: Vec<String> = (0..40).map(|i| i.to_string()).collect();
+    let big = text.replace(
+        "model = [\"devstral\", \"qwen\"]",
+        &format!("a = [{v}]\nb = [{v}]\nc = [{v}]", v = values.join(",")),
+    );
+    std::fs::write(&too_large, big).unwrap();
+    let large = store.run(
+        &["--json", "spec", "check", too_large.to_str().unwrap()],
+        "",
+    );
+    assert_eq!(code(&large), Some(2));
+    assert!(
+        stderr(&large).contains("spec_too_large"),
+        "{}",
+        stderr(&large)
+    );
+
+    let missing = dir.join("missing.toml");
+    let absent = store.run(&["--json", "spec", "run", missing.to_str().unwrap()], "");
+    assert_eq!(code(&absent), Some(2));
+    assert!(
+        stderr(&absent).contains("spec_unreadable"),
+        "{}",
+        stderr(&absent)
+    );
+    assert_eq!(listed_runs(&store), 0);
+}
+
+#[test]
+fn a_spec_whose_command_cannot_start_exits_1_and_keeps_what_ran_before() {
+    let dir = spec_dir("missing-program");
+    let store = Store::new("spec-missing-program");
+    let script = write_script(&dir, "ok", COLD_LOAD, 0);
+    let spec = write_spec(&dir, "missing", &script, "");
+    let text = std::fs::read_to_string(&spec).unwrap();
+    let broken = dir.join("broken.toml");
+    std::fs::write(
+        &broken,
+        text.replace(
+            &format!("'{}'", script.display()),
+            "'ledgerbook-no-such-program-here'",
+        )
+        .replace("['sh', ", "[")
+        .replace("['cmd', '/C', ", "["),
+    )
+    .unwrap();
+    let output = store.run(&["--json", "spec", "run", broken.to_str().unwrap()], "");
+    assert_eq!(code(&output), Some(1), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("command_not_started"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn text_output_rounds_numbers_and_json_keeps_them() {
+    let store = Store::new("rounding");
+    let run = r#"{"measurement":"m","group":"g","observations":[{"name":"wall_time","kind":"number","value":16.242583500000002,"unit":"ms","better":"lower"}]}"#;
+    assert_eq!(code(&store.run(&["record"], run)), Some(0));
+    let text = store.run(
+        &[
+            "summary",
+            "--measurement",
+            "m",
+            "--observation",
+            "wall_time",
+        ],
+        "",
+    );
+    assert!(stdout(&text).contains("median=16.243"), "{}", stdout(&text));
+    assert!(!stdout(&text).contains("16.2425"), "{}", stdout(&text));
+    let json = store.run(
+        &[
+            "--json",
+            "summary",
+            "--measurement",
+            "m",
+            "--observation",
+            "wall_time",
+        ],
+        "",
     );
     assert!(
-        stdout(&run_in_workspace(&home, &two, &["list"], "")).is_empty(),
-        "the other workspace sees nothing"
+        stdout(&json).contains("16.242583500000002"),
+        "{}",
+        stdout(&json)
     );
-    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_spec_with_a_url_records_request_times_and_peak_memory() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a local port");
+    let url = format!("http://{}/ready", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut request = [0u8; 4096];
+            let _ = stream.read(&mut request);
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+        }
+    });
+    let dir = spec_dir("http");
+    let store = Store::new("spec-http");
+    let script = write_script(&dir, "ok", COLD_LOAD, 0);
+    let spec = write_spec(&dir, "http", &script, &format!("http = \"{url}\""));
+    let output = store.run(&["--json", "spec", "run", spec.to_str().unwrap()], "");
+    assert_eq!(code(&output), Some(0), "{}", stderr(&output));
+    let value: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(value["passed"], serde_json::json!(4), "{}", stdout(&output));
+    let total = store.run(
+        &[
+            "summary",
+            "--measurement",
+            "cold-load",
+            "--observation",
+            "http_total",
+        ],
+        "",
+    );
+    assert_eq!(
+        stdout(&total).matches("runs=2").count(),
+        2,
+        "{}",
+        stdout(&total)
+    );
+    let memory = store.run(
+        &[
+            "summary",
+            "--measurement",
+            "cold-load",
+            "--observation",
+            "peak_memory",
+        ],
+        "",
+    );
+    assert!(stdout(&memory).contains("MiB"), "{}", stdout(&memory));
+}
+
+#[cfg(unix)]
+mod services {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    /// Answers 200 once `ready_file` exists, and 503 before. Returns the URL to poll.
+    fn serve_ready_when(ready_file: PathBuf) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind a local port");
+        let url = format!("http://{}/health", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut request = [0u8; 4096];
+                let _ = stream.read(&mut request);
+                let answer: &[u8] = if ready_file.exists() {
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                } else {
+                    b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                };
+                let _ = stream.write_all(answer);
+            }
+        });
+        url
+    }
+
+    /// A URL on a local port that nothing listens on.
+    fn closed_url() -> String {
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        format!("http://127.0.0.1:{port}/health")
+    }
+
+    fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
+        let file = dir.join(name);
+        std::fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
+        file
+    }
+
+    /// The process ids a script appended to a file, once there is at least `count` of them.
+    fn pids(file: &Path, count: usize) -> Vec<String> {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < deadline {
+            let text = std::fs::read_to_string(file).unwrap_or_default();
+            let found: Vec<String> = text.lines().map(str::to_string).collect();
+            if found.len() >= count {
+                return found;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("fewer than {count} process ids in {}", file.display());
+    }
+
+    fn alive(pid: &str) -> bool {
+        Command::new("kill")
+            .args(["-0", pid])
+            .stderr(Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    }
+
+    fn all_gone(ids: &[String]) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            if !ids.iter().any(|pid| alive(pid)) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+
+    struct Setup {
+        dir: PathBuf,
+        store: Store,
+        service_pids: PathBuf,
+        spec: PathBuf,
+    }
+
+    /// A spec whose service takes half a second to be ready, and whose command is `command_body`.
+    fn setup(name: &str, command_body: &str, lifetime: &str, ready: Option<String>) -> Setup {
+        let dir = spec_dir(name);
+        let ready_file = dir.join("ready");
+        let service_pids = dir.join("service-pids");
+        let service = script(
+            &dir,
+            "service.sh",
+            &format!(
+                "echo $$ >> '{}'\nsleep 0.5\ntouch '{}'\nexec sleep 60",
+                service_pids.display(),
+                ready_file.display()
+            ),
+        );
+        let command = script(&dir, "command.sh", command_body);
+        let url = ready.unwrap_or_else(|| serve_ready_when(ready_file));
+        let spec = dir.join("spec.toml");
+        std::fs::write(
+            &spec,
+            format!(
+                "spec = 1\nmeasurement = \"cold-load\"\ncommand = ['sh', '{}']\ntimeout = \"1m\"\nrepeat = 2\nwarmup = 1\n\n[service]\ncommand = ['sh', '{}']\nready = \"{url}\"\nready_timeout = \"1m\"\nlifetime = \"{lifetime}\"\n\n[grid]\nmodel = [\"devstral\", \"qwen\"]\n",
+                command.display(),
+                service.display()
+            ),
+        )
+        .unwrap();
+        Setup {
+            dir,
+            store: Store::new(name),
+            service_pids,
+            spec,
+        }
+    }
+
+    #[test]
+    fn a_service_is_waited_for_used_by_the_command_and_stopped() {
+        // The command passes only when the service is ready, so it proves the wait.
+        let command =
+            format!("test -f \"$(dirname \"$0\")/ready\" || exit 9\nprintf '%s' '{COLD_LOAD}'");
+        let setup = setup("service-e2e", &command, "cell", None);
+        let output = setup
+            .store
+            .run(&["--json", "spec", "run", setup.spec.to_str().unwrap()], "");
+        assert_eq!(code(&output), Some(0), "{}", stderr(&output));
+        let value: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+        assert_eq!(
+            value["passed"],
+            serde_json::json!(4),
+            "{}{}",
+            stdout(&output),
+            stderr(&output)
+        );
+        // One service per cell, each stopped when its cell ended.
+        let ids = pids(&setup.service_pids, 2);
+        assert_eq!(ids.len(), 2);
+        assert!(all_gone(&ids), "a service was left running");
+        let shown = setup.store.run(&["show", "1"], "");
+        assert!(stdout(&shown).contains("service="), "{}", stdout(&shown));
+    }
+
+    #[test]
+    fn a_run_lifetime_records_how_long_the_service_took_to_be_ready() {
+        let command = format!("printf '%s' '{COLD_LOAD}'");
+        let setup = setup("service-run-lifetime", &command, "run", None);
+        let output = setup
+            .store
+            .run(&["spec", "run", setup.spec.to_str().unwrap()], "");
+        assert_eq!(code(&output), Some(0), "{}", stderr(&output));
+        let summary = setup.store.run(
+            &[
+                "summary",
+                "--measurement",
+                "cold-load",
+                "--observation",
+                "service_ready",
+            ],
+            "",
+        );
+        assert_eq!(
+            stdout(&summary).matches("runs=2").count(),
+            2,
+            "{}",
+            stdout(&summary)
+        );
+        // A service per run, warm-up runs included: three per cell, two cells.
+        let ids = pids(&setup.service_pids, 6);
+        assert!(all_gone(&ids), "a service was left running");
+    }
+
+    #[test]
+    fn a_service_that_never_answers_gives_not_passed_runs_and_is_stopped() {
+        let command = format!("printf '%s' '{COLD_LOAD}'");
+        let mut setup = setup("service-never", &command, "cell", Some(closed_url()));
+        let text = std::fs::read_to_string(&setup.spec)
+            .unwrap()
+            .replace("ready_timeout = \"1m\"", "ready_timeout = \"1s\"");
+        std::fs::write(&setup.spec, text).unwrap();
+        setup.store = Store::new("service-never");
+        let output = setup
+            .store
+            .run(&["--json", "spec", "run", setup.spec.to_str().unwrap()], "");
+        assert_eq!(code(&output), Some(0), "{}", stderr(&output));
+        let value: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+        assert_eq!(
+            value["not_passed"],
+            serde_json::json!(4),
+            "{}",
+            stdout(&output)
+        );
+        assert!(
+            stderr(&output).contains("not ready after 1 s"),
+            "{}",
+            stderr(&output)
+        );
+        assert!(
+            all_gone(&pids(&setup.service_pids, 2)),
+            "a service was left running"
+        );
+        assert_eq!(listed_runs(&setup.store), 4);
+    }
+
+    #[test]
+    fn a_service_program_that_is_missing_exits_1_with_its_own_code() {
+        let command = format!("printf '%s' '{COLD_LOAD}'");
+        let setup = setup("service-missing", &command, "cell", None);
+        let text = std::fs::read_to_string(&setup.spec).unwrap();
+        let broken = text.replacen(
+            "command = ['sh', '",
+            "command = ['ledgerbook-no-such-program-here', '",
+            2,
+        );
+        let broken = broken.replacen(
+            "command = ['ledgerbook-no-such-program-here', '",
+            "command = ['sh', '",
+            1,
+        );
+        std::fs::write(&setup.spec, broken).unwrap();
+        let output = setup
+            .store
+            .run(&["--json", "spec", "run", setup.spec.to_str().unwrap()], "");
+        assert_eq!(code(&output), Some(1), "{}", stderr(&output));
+        assert!(
+            stderr(&output).contains("service_not_started"),
+            "{}",
+            stderr(&output)
+        );
+    }
+
+    /// Starts `ledgerbook` with the arguments and returns it running.
+    fn start(store: &Store, args: &[&str]) -> std::process::Child {
+        Command::new(env!("CARGO_BIN_EXE_ledgerbook"))
+            .arg("--db")
+            .arg(&store.path)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start ledgerbook")
+    }
+
+    /// Waits for the process to end, and returns its output. Fails if it does not end in time.
+    fn finish(mut child: std::process::Child) -> std::process::Output {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while Instant::now() < deadline {
+            if child.try_wait().unwrap().is_some() {
+                return child.wait_with_output().unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = child.kill();
+        panic!("ledgerbook did not end after the interruption");
+    }
+
+    fn interrupt(child: &std::process::Child) {
+        let status = Command::new("kill")
+            .args(["-INT", &child.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    #[test]
+    fn ctrl_c_stops_the_command_and_the_service_and_exits_130() {
+        let setup = setup("service-ctrl-c", "", "cell", None);
+        let command_pids = setup.dir.join("command-pids");
+        // The command records its id, then runs for a minute.
+        script(
+            &setup.dir,
+            "command.sh",
+            &format!("echo $$ >> '{}'\nsleep 60", command_pids.display()),
+        );
+        let child = start(&setup.store, &["spec", "run", setup.spec.to_str().unwrap()]);
+        let command = pids(&command_pids, 1);
+        let service = pids(&setup.service_pids, 1);
+        assert!(alive(&command[0]) && alive(&service[0]));
+        interrupt(&child);
+        let output = finish(child);
+        assert_eq!(code(&output), Some(130), "{}", stderr(&output));
+        assert!(
+            stderr(&output).contains("interrupted"),
+            "{}",
+            stderr(&output)
+        );
+        assert!(all_gone(&command), "the command outlived the interruption");
+        assert!(all_gone(&service), "the service outlived the interruption");
+    }
+
+    #[test]
+    fn ctrl_c_stops_the_command_of_run_and_exits_130() {
+        let store = Store::new("run-ctrl-c");
+        let dir = spec_dir("run-ctrl-c");
+        let pid_file = dir.join("pids");
+        let body = format!("echo $$ >> '{}'\nsleep 60", pid_file.display());
+        let command = script(&dir, "command.sh", &body);
+        let child = start(&store, &["run", "--", "sh", command.to_str().unwrap()]);
+        let ids = pids(&pid_file, 1);
+        interrupt(&child);
+        let output = finish(child);
+        assert_eq!(code(&output), Some(130), "{}", stderr(&output));
+        assert!(all_gone(&ids), "the command outlived the interruption");
+        assert_eq!(listed_runs(&store), 0);
+    }
+}
+
+#[test]
+fn every_observation_a_spec_run_records_is_listed_by_the_schema() {
+    let document = schema_document();
+    let listed: Vec<String> = document["observations"]["recorded"]
+        .as_array()
+        .expect("the schema lists the recorded observations")
+        .iter()
+        .map(|entry| entry["name"].as_str().unwrap().to_string())
+        .collect();
+    for entry in document["observations"]["recorded"].as_array().unwrap() {
+        for field in ["name", "kind", "better", "recorded"] {
+            assert!(entry[field].is_string(), "{entry} has no {field}");
+        }
+    }
+    let dir = spec_dir("observations");
+    let store = Store::new("spec-observations");
+    let script = write_script(&dir, "ok", COLD_LOAD, 0);
+    let spec = write_spec(&dir, "obs", &script, "");
+    let output = store.run(&["spec", "run", spec.to_str().unwrap()], "");
+    assert_eq!(code(&output), Some(0), "{}", stderr(&output));
+    let listed_runs = store.run(&["--json", "list"], "");
+    let value: serde_json::Value = serde_json::from_str(&stdout(&listed_runs)).unwrap();
+    let mut seen = 0;
+    for run in value["runs"].as_array().unwrap() {
+        for observation in run["observations"].as_array().unwrap() {
+            let name = observation["name"].as_str().unwrap();
+            // The command's own observation is not the runner's.
+            if name != "prompt_ms" {
+                assert!(
+                    listed.iter().any(|l| l == name),
+                    "{name} is not listed by the schema"
+                );
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 0, "a spec run records observations of its own");
+}
+
+#[cfg(unix)]
+mod security {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    const SECRET: &str = "s3cret-token-0123456789";
+
+    fn mode(path: &std::path::Path) -> u32 {
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    /// Whether the bytes of the file contain the text anywhere.
+    fn file_contains(path: &std::path::Path, text: &str) -> bool {
+        let bytes = std::fs::read(path).unwrap();
+        bytes
+            .windows(text.len())
+            .any(|window| window == text.as_bytes())
+    }
+
+    /// A secret passed as an argument of `run` is not stored, and no output shows it (ADR 0009).
+    #[test]
+    fn a_secret_argument_of_run_is_neither_stored_nor_shown() {
+        let store = Store::new("secret-argument");
+        let script = format!("printf '%s' '{COLD_LOAD}'");
+        let ran = store.run(
+            &[
+                "--json", "run", "--", "sh", "-c", &script, "--token", SECRET,
+            ],
+            "",
+        );
+        assert_eq!(code(&ran), Some(0), "{}", stderr(&ran));
+        let mut shown = vec![stdout(&ran), stderr(&ran)];
+        for args in [
+            vec!["show", "1"],
+            vec!["--json", "show", "1"],
+            vec!["--json", "list"],
+            vec!["list"],
+        ] {
+            let output = store.run(&args, "");
+            shown.push(stdout(&output));
+            shown.push(stderr(&output));
+        }
+        for text in &shown {
+            assert!(!text.contains(SECRET), "a secret was shown:\n{text}");
+        }
+        assert!(
+            !file_contains(&store.path, SECRET),
+            "a secret is in the database file"
+        );
+        // What is recorded is the program, which says what ran without saying how.
+        let record = store.run(&["show", "1"], "");
+        assert!(
+            stdout(&record).contains("command=sh"),
+            "{}",
+            stdout(&record)
+        );
+    }
+
+    /// The same when the command fails: its error does not repeat its arguments.
+    #[test]
+    fn a_secret_argument_of_a_failing_command_is_not_shown() {
+        let store = Store::new("secret-failure");
+        let failed = store.run(&["run", "--", "sh", "-c", "exit 3", "--token", SECRET], "");
+        assert_eq!(code(&failed), Some(1));
+        assert!(!stderr(&failed).contains(SECRET), "{}", stderr(&failed));
+        let missing = store.run(
+            &["run", "--", "ledgerbook-no-such-program-here", SECRET],
+            "",
+        );
+        assert!(!stderr(&missing).contains(SECRET), "{}", stderr(&missing));
+    }
+
+    /// A spec's command is recorded as written; a spec is a shared file that holds no secret.
+    #[test]
+    fn a_spec_command_is_recorded_as_the_spec_says() {
+        let dir = spec_dir("spec-as-written");
+        let store = Store::new("spec-as-written");
+        let script = write_script(&dir, "ok", COLD_LOAD, 0);
+        let spec = write_spec(&dir, "written", &script, "");
+        let output = store.run(&["spec", "run", spec.to_str().unwrap()], "");
+        assert_eq!(code(&output), Some(0), "{}", stderr(&output));
+        let shown = store.run(&["show", "1"], "");
+        assert!(
+            stdout(&shown).contains(&script.display().to_string()),
+            "{}",
+            stdout(&shown)
+        );
+    }
+
+    /// The data directories ledgerbook makes, and the store file in them, are for the owner only.
+    #[test]
+    fn the_data_directories_and_the_store_are_private_to_the_owner() {
+        let home =
+            std::env::temp_dir().join(format!("ledgerbook-cli-private-{}", std::process::id()));
+        let project = home.join("project");
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&project).unwrap();
+        let run = |args: &[&str], stdin: &str| {
+            let mut child = Command::new(env!("CARGO_BIN_EXE_ledgerbook"))
+                .args(args)
+                .current_dir(&project)
+                .env("HOME", &home)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(stdin.as_bytes())
+                .unwrap();
+            child.wait_with_output().unwrap()
+        };
+        let place = workroom_fs::Place {
+            home: home.clone(),
+            real_home: home.clone(),
+            working_dir: project.clone(),
+        };
+        workroom_fs::workroom(&place)
+            .create("anvil", &project, false)
+            .expect("create the workspace");
+        let recorded = run(&["record"], &run_text("m", "g", 1.0));
+        assert_eq!(code(&recorded), Some(0), "{}", stderr(&recorded));
+        let root = home.join(".chrysopoet");
+        assert_eq!(mode(&root), 0o700, "~/.chrysopoet");
+        let workspace = root.join("workspaces/anvil");
+        for (path, expected, what) in [
+            (
+                root.join("workspaces"),
+                0o700,
+                "the folder of the workspaces",
+            ),
+            (workspace.clone(), 0o700, "the workspace's folder"),
+            (
+                workspace.join("workroom"),
+                0o700,
+                "the record of the workspace",
+            ),
+            (workspace.join("ledgerbook"), 0o700, "the product's folder"),
+            (
+                workspace.join("ledgerbook/ledgerbook.db"),
+                0o600,
+                "the store file",
+            ),
+        ] {
+            assert_eq!(mode(&path), expected, "{what}");
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+}
+
+#[test]
+fn compare_refuses_groups_so_far_apart_that_the_difference_is_not_a_number() {
+    let store = Store::new("out-of-range");
+    store.record_ms("m", "low", -1.7e308);
+    store.record_ms("m", "high", 1.7e308);
+    let output = store.run(
+        &[
+            "--json",
+            "compare",
+            "--measurement",
+            "m",
+            "--observation",
+            "prompt_ms",
+            "--a",
+            "low",
+            "--b",
+            "high",
+        ],
+        "",
+    );
+    assert_eq!(code(&output), Some(2), "{}", stdout(&output));
+    assert!(
+        stderr(&output).contains("out_of_range"),
+        "{}",
+        stderr(&output)
+    );
+    assert_eq!(stdout(&output), "", "nothing is printed as a result");
+}
+
+mod list_limit {
+    use ledgerbook::store::{record, RunStore};
+    use ledgerbook_sqlite::SqliteStore;
+    use ledgerbook_testkit::number_run;
+
+    use super::*;
+
+    /// A store of `count` runs: run `n` has the value `n`, and the measurement `m{n % 2}`.
+    fn store_of(name: &str, count: usize) -> Store {
+        let store = Store::new(name);
+        let mut sqlite = SqliteStore::open(&store.path).expect("open the store");
+        for n in 1..=count {
+            let measurement = format!("m{}", n % 2);
+            record(&mut sqlite, number_run(&measurement, Some("g"), n as f64)).expect("record");
+        }
+        store
+    }
+
+    fn listed(store: &Store, args: &[&str]) -> (Vec<i64>, bool, Output) {
+        let mut all = vec!["--json", "list"];
+        all.extend_from_slice(args);
+        let output = store.run(&all, "");
+        assert_eq!(code(&output), Some(0), "{}", stderr(&output));
+        let value: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+        let ids = value["runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_i64().unwrap())
+            .collect();
+        (ids, value["truncated"].as_bool().unwrap(), output)
+    }
+
+    #[test]
+    fn list_shows_the_newest_1000_by_default_and_says_what_it_left_out() {
+        let store = store_of("list-default", 1001);
+        let (ids, truncated, output) = listed(&store, &[]);
+        assert_eq!(ids.len(), 1000);
+        assert_eq!(
+            (ids[0], ids[999]),
+            (2, 1001),
+            "the oldest run is the one left out, and the rest keep their order"
+        );
+        assert!(truncated);
+        assert!(
+            stderr(&output).contains("showing the newest 1000 runs"),
+            "{}",
+            stderr(&output)
+        );
+        // The text form says the same on the standard error, and prints 1000 lines.
+        let text = store.run(&["list"], "");
+        assert_eq!(stdout(&text).lines().count(), 1000);
+        assert!(
+            stderr(&text).contains("--limit N or --all"),
+            "{}",
+            stderr(&text)
+        );
+    }
+
+    #[test]
+    fn all_lists_every_run_and_says_nothing_was_left_out() {
+        let store = store_of("list-all", 1001);
+        let (ids, truncated, output) = listed(&store, &["--all"]);
+        assert_eq!((ids.len(), ids[0], truncated), (1001, 1, false));
+        assert_eq!(stderr(&output), "");
+    }
+
+    #[test]
+    fn a_limit_keeps_the_newest_runs_in_time_order() {
+        let store = store_of("list-limit", 10);
+        let (ids, truncated, _) = listed(&store, &["--limit", "3"]);
+        assert_eq!((ids, truncated), (vec![8, 9, 10], true));
+        // A limit that is exactly the number of runs leaves nothing out, and neither does a larger one.
+        for limit in ["10", "11", "5000"] {
+            let (ids, truncated, output) = listed(&store, &["--limit", limit]);
+            assert_eq!((ids.len(), truncated), (10, false), "--limit {limit}");
+            assert_eq!(stderr(&output), "");
+        }
+    }
+
+    #[test]
+    fn a_limit_applies_to_the_runs_that_match_the_filter() {
+        let store = store_of("list-filtered", 10);
+        let (ids, truncated, _) = listed(&store, &["--measurement", "m0", "--limit", "2"]);
+        assert_eq!(
+            (ids, truncated),
+            (vec![8, 10], true),
+            "the newest two runs of m0 (the even ones)"
+        );
+        let (ids, truncated, _) = listed(&store, &["--measurement", "m1", "--limit", "5"]);
+        assert_eq!((ids.len(), truncated), (5, false));
+    }
+
+    #[test]
+    fn a_limit_of_nothing_and_a_limit_with_all_are_refused() {
+        let store = store_of("list-refused", 2);
+        for args in [
+            vec!["list", "--limit", "0"],
+            vec!["list", "--limit", "x"],
+            vec!["list", "--limit", "2", "--all"],
+        ] {
+            let output = store.run(&args, "");
+            assert_eq!(code(&output), Some(2), "{args:?}");
+            assert!(
+                stderr(&output).starts_with("ledgerbook: "),
+                "{}",
+                stderr(&output)
+            );
+        }
+    }
+
+    #[test]
+    fn the_store_itself_holds_no_more_than_the_limit() {
+        // The limit is the store's: a store of 1001 runs asked for 3 returns 3, not 1001 cut by the caller.
+        let store = store_of("list-store", 1001);
+        let sqlite = SqliteStore::open(&store.path).unwrap();
+        let filter = ledgerbook::store::Filter {
+            limit: Some(3),
+            ..Default::default()
+        };
+        assert_eq!(sqlite.list(&filter).unwrap().len(), 3);
+    }
 }

@@ -1,0 +1,15 @@
+[package]
+name = "ledgerbook-runner"
+description = "The runner of ledgerbook: runs a spec's cells through the command port and records each run."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ledgerbook = { path = "../ledgerbook" }
+ledgerbook-json = { path = "../ledgerbook-json" }
+ledgerbook-run = { path = "../ledgerbook-run" }
+ledgerbook-spec = { path = "../ledgerbook-spec" }
+
+[dev-dependencies]
+ledgerbook-testkit = { path = "../ledgerbook-testkit" }

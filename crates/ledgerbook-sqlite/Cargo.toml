@@ -10,6 +10,8 @@ ledgerbook = { path = "../ledgerbook" }
 ledgerbook-json = { path = "../ledgerbook-json" }
 rusqlite.workspace = true
 serde_json.workspace = true
+workroom.workspace = true
 
 [dev-dependencies]
 ledgerbook-testkit = { path = "../ledgerbook-testkit" }
+workroom-fs.workspace = true

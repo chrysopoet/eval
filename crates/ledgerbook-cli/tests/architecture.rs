@@ -5,19 +5,43 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
-/// The ledgerbook crates each crate may depend on in its normal `[dependencies]` section.
+/// The ledgerbook crates, and the crates of other products, each crate may depend on in its normal
+/// `[dependencies]` section.
 fn allowed(crate_name: &str) -> &'static [&'static str] {
     match crate_name {
         "ledgerbook" => &[],
         "ledgerbook-json" => &["ledgerbook"],
-        "ledgerbook-sqlite" => &["ledgerbook", "ledgerbook-json"],
+        // The store of a project is in its workspace, which the core of workroom gives (ADR 0012).
+        "ledgerbook-sqlite" => &["ledgerbook", "ledgerbook-json", "workroom"],
+        "ledgerbook-run" => &["ledgerbook", "ledgerbook-json"],
+        "ledgerbook-spec" => &["ledgerbook"],
+        // A stand-in for a product that depends on ledgerbook: its tests do the using.
+        "ledgerbook-consumer" => &[],
+        "ledgerbook-http" => &["ledgerbook-runner"],
+        "ledgerbook-runner" => &[
+            "ledgerbook",
+            "ledgerbook-json",
+            "ledgerbook-run",
+            "ledgerbook-spec",
+        ],
         "ledgerbook-testkit" => &["ledgerbook"],
-        "ledgerbook-cli" => &["ledgerbook", "ledgerbook-json", "ledgerbook-sqlite"],
+        "ledgerbook-cli" => &[
+            "ledgerbook",
+            "ledgerbook-json",
+            "ledgerbook-http",
+            "ledgerbook-run",
+            "ledgerbook-runner",
+            "ledgerbook-spec",
+            "ledgerbook-sqlite",
+            "workroom",
+            "workroom-fs",
+        ],
         other => panic!("crate '{other}' has no dependency rule; add one with its ADR"),
     }
 }
 
-/// The ledgerbook crates named in a manifest's normal dependencies (not dev-dependencies).
+/// The ledgerbook and workroom crates named in a manifest's normal dependencies (not
+/// dev-dependencies).
 fn normal_dependencies(manifest: &str) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     let mut in_normal = false;
@@ -29,7 +53,7 @@ fn normal_dependencies(manifest: &str) -> BTreeSet<String> {
         }
         if in_normal {
             let name = line.split(['=', '.', ' ']).next().unwrap_or("").trim();
-            if name.starts_with("ledgerbook") {
+            if name.starts_with("ledgerbook") || name.starts_with("workroom") {
                 found.insert(name.to_string());
             }
         }
@@ -57,5 +81,5 @@ fn every_ledgerbook_crate_depends_only_on_its_allowed_crates() {
         );
         checked += 1;
     }
-    assert_eq!(checked, 5, "every crate in crates/ must have a rule");
+    assert_eq!(checked, 10, "every crate in crates/ must have a rule");
 }
