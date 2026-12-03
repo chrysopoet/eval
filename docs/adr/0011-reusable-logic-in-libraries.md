@@ -2,7 +2,7 @@
 number: 0011
 title: "Reusable logic lives in libraries, and a test uses ledgerbook as another product would"
 type: decision
-status: Proposed
+status: Approved
 date: 2026-12-03
 amends: [0002]
 needs: [0002, 0003, 0004, 0009]

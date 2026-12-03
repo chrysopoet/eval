@@ -2,7 +2,7 @@
 number: 0009
 title: "Secrets: no argument is recorded for run, and the data is private to its owner"
 type: decision
-status: Proposed
+status: Approved
 date: 2026-12-03
 amends: [0003, 0005]
 needs: [0003, 0005, 0006]
