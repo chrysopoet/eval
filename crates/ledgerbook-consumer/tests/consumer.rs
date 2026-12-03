@@ -10,8 +10,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use ledgerbook::store::{Filter, RunStore};
-use ledgerbook::summary::{compare_numbers, summarise};
+use ledgerbook::domain::{Observation, RunData, Value};
+use ledgerbook::store::{record, Filter, RunStore};
+use ledgerbook::summary::{compare_groups, compare_numbers, summarise, Side};
 use ledgerbook_run::{machine_conditions, System};
 use ledgerbook_runner::Runner;
 use ledgerbook_spec::{sha256_hex, Spec};
@@ -128,6 +129,43 @@ fn a_product_finds_the_store_of_its_project_runs_a_spec_and_reads_the_results() 
         groups[1].number.as_ref().unwrap(),
     );
     compare_numbers("wall_time", a, b).expect("the two groups compare");
+}
+
+/// A product that predicts a value and measures it records both, and reads back how far its
+/// predictions are from what was measured, and which of two predictors is closer.
+#[test]
+fn predictions_are_summarised_and_compared_through_the_library() {
+    let machine = Machine::new("predictions");
+    let mut store = SqliteStore::open(&machine.project.join("fit.db")).expect("open the store");
+    for (group, measured) in [("old", [80.0, 82.0]), ("new", [101.0, 102.0])] {
+        for measured in measured {
+            let run = RunData {
+                measurement: "fit".into(),
+                group: Some(group.into()),
+                recorded_at_ms: 1_700_000_000_000,
+                conditions: Default::default(),
+                observations: vec![Observation {
+                    name: "memory".into(),
+                    value: Value::Predicted {
+                        predicted: 100.0,
+                        measured,
+                        unit: "GB".into(),
+                    },
+                }],
+                raw: None,
+            };
+            record(&mut store, run).expect("record the run");
+        }
+    }
+    let runs = store.list(&Filter::default()).expect("list the runs");
+    let groups = summarise(&runs, "memory").expect("summarise");
+    let keys: Vec<&str> = groups.iter().map(|g| g.key.as_str()).collect();
+    assert_eq!(keys, ["new", "old"]);
+    let new = groups[0].predicted.as_ref().expect("predictions");
+    assert_eq!(new.error.max, 2.0, "the largest error is 2%");
+    assert!(new.signed_error.min > 0.0, "the predictions ran low");
+    let compared = compare_groups("memory", &groups[1], &groups[0]).expect("the groups compare");
+    assert_eq!(compared.better, Some(Side::B), "new is closer");
 }
 
 #[test]

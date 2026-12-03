@@ -529,9 +529,9 @@ fn every_data_command_prints_json_with_a_fixed_shape() {
         serde_json::json!({
             "observation": "prompt_ms",
             "groups": [
-                { "group": "fast", "runs": 3, "flags": null,
+                { "group": "fast", "runs": 3, "flags": null, "predicted": null,
                   "number": { "unit": "ms", "better": "lower", "count": 3, "min": 1.0, "median": 2.0, "max": 3.0 } },
-                { "group": "slow", "runs": 2, "flags": null,
+                { "group": "slow", "runs": 2, "flags": null, "predicted": null,
                   "number": { "unit": "ms", "better": "lower", "count": 2, "min": 10.0, "median": 11.0, "max": 12.0 } },
             ],
         })
@@ -555,6 +555,7 @@ fn every_data_command_prints_json_with_a_fixed_shape() {
     assert_eq!(compared["difference"], 9.0);
     assert_eq!(compared["within_spread"], false);
     assert_eq!(compared["better"], "fast");
+    assert_eq!(compared["signed_difference"], serde_json::Value::Null);
     assert_eq!(compared["a"], summary["groups"][0]);
     assert_eq!(compared["b"], summary["groups"][1]);
 }
@@ -1742,6 +1743,130 @@ fn compare_refuses_groups_so_far_apart_that_the_difference_is_not_a_number() {
         stderr(&output)
     );
     assert_eq!(stdout(&output), "", "nothing is printed as a result");
+}
+
+/// Records one run with a `memory` observation that was predicted and then measured.
+fn record_prediction(store: &Store, group: &str, predicted: f64, measured: f64) {
+    let run = format!(
+        r#"{{"measurement":"fit","group":"{group}","observations":[{{"name":"memory","kind":"predicted","predicted":{predicted},"measured":{measured},"unit":"GB"}}]}}"#
+    );
+    let output = store.run(&["record"], &run);
+    assert_eq!(code(&output), Some(0), "{}", stderr(&output));
+}
+
+fn read_predictions(store: &Store, command: &str, extra: &[&str]) -> std::process::Output {
+    let mut args = vec![
+        "--json",
+        command,
+        "--measurement",
+        "fit",
+        "--observation",
+        "memory",
+    ];
+    args.extend_from_slice(extra);
+    store.run(&args, "")
+}
+
+#[test]
+fn summary_gives_the_error_and_the_signed_error_of_predictions() {
+    let store = Store::new("predicted-summary");
+    for measured in [101.0, 96.0, 100.0] {
+        record_prediction(&store, "formula", 100.0, measured);
+    }
+    let text = store.run(
+        &["summary", "--measurement", "fit", "--observation", "memory"],
+        "",
+    );
+    assert_eq!(code(&text), Some(0), "{}", stderr(&text));
+    assert!(
+        stdout(&text).starts_with("formula\truns=3\tn=3\terror_min=0\terror_median=1\terror_max=4\tsigned_error_min=-4\tsigned_error_median=0\tsigned_error_max=1\t% of predicted GB"),
+        "{}",
+        stdout(&text)
+    );
+
+    let json = read_predictions(&store, "summary", &[]);
+    assert_eq!(code(&json), Some(0), "{}", stderr(&json));
+    let document = json_of(&stdout(&store.run(&["schema"], "")));
+    assert_matches(&document, "summary", &stdout(&json));
+    assert_eq!(
+        json_of(&stdout(&json))["groups"][0],
+        serde_json::json!({
+            "group": "formula", "runs": 3, "number": null, "flags": null,
+            "predicted": {
+                "unit": "GB", "count": 3,
+                "error": { "min": 0.0, "median": 1.0, "max": 4.0 },
+                "signed_error": { "min": -4.0, "median": 0.0, "max": 1.0 },
+            },
+        })
+    );
+}
+
+#[test]
+fn compare_names_the_group_with_the_lower_error_and_gives_the_signed_difference() {
+    let store = Store::new("predicted-compare");
+    for measured in [80.0, 82.0] {
+        record_prediction(&store, "old", 100.0, measured);
+    }
+    for measured in [101.0, 102.0] {
+        record_prediction(&store, "new", 100.0, measured);
+    }
+    let output = read_predictions(&store, "compare", &["--a", "old", "--b", "new"]);
+    assert_eq!(code(&output), Some(0), "{}", stderr(&output));
+    let document = json_of(&stdout(&store.run(&["schema"], "")));
+    assert_matches(&document, "compare", &stdout(&output));
+    let compared = json_of(&stdout(&output));
+    assert_eq!(compared["better"], "new");
+    assert_eq!(compared["within_spread"], false);
+    assert_eq!(compared["difference"], -17.5);
+    assert_eq!(compared["signed_difference"], 20.5);
+    let text = store.run(
+        &[
+            "compare",
+            "--measurement",
+            "fit",
+            "--observation",
+            "memory",
+            "--a",
+            "old",
+            "--b",
+            "new",
+        ],
+        "",
+    );
+    assert!(
+        stdout(&text).contains("difference of signed error medians (b - a): 20.5"),
+        "{}",
+        stdout(&text)
+    );
+}
+
+#[test]
+fn a_prediction_of_zero_is_refused_with_its_own_code() {
+    let store = Store::new("predicted-zero");
+    record_prediction(&store, "g", 0.0, 1.0);
+    let refused = read_predictions(&store, "summary", &[]);
+    assert_eq!(code(&refused), Some(2), "{}", stdout(&refused));
+    assert!(
+        stderr(&refused).contains("zero_prediction"),
+        "{}",
+        stderr(&refused)
+    );
+    assert_eq!(stdout(&refused), "");
+}
+
+#[test]
+fn predictions_are_not_compared_with_numbers() {
+    let store = Store::new("predicted-mixed");
+    record_prediction(&store, "predicted", 100.0, 101.0);
+    let number = r#"{"measurement":"fit","group":"number","observations":[{"name":"memory","kind":"number","value":1,"unit":"GB","better":"lower"}]}"#;
+    assert!(store.run(&["record"], number).status.success());
+    let refused = read_predictions(&store, "compare", &["--a", "predicted", "--b", "number"]);
+    assert_eq!(code(&refused), Some(2), "{}", stdout(&refused));
+    assert!(
+        stderr(&refused).contains("mixed_kinds"),
+        "{}",
+        stderr(&refused)
+    );
 }
 
 mod list_limit {

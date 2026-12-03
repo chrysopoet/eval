@@ -28,6 +28,7 @@
                 "mixed_kinds",
                 "mixed_units",
                 "out_of_range",
+                "zero_prediction",
                 "no_such_group",
                 "not_numeric",
                 "spec_invalid",
@@ -62,6 +63,26 @@
       },
       "required": [
         "error"
+      ],
+      "type": "object"
+    },
+    "error_spread": {
+      "additionalProperties": false,
+      "properties": {
+        "max": {
+          "type": "number"
+        },
+        "median": {
+          "type": "number"
+        },
+        "min": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "min",
+        "median",
+        "max"
       ],
       "type": "object"
     },
@@ -137,6 +158,40 @@
             }
           ]
         },
+        "predicted": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "additionalProperties": false,
+              "description": "For a predicted observation. Both errors are in percent of the predicted number.",
+              "properties": {
+                "count": {
+                  "type": "integer"
+                },
+                "error": {
+                  "$ref": "#/$defs/error_spread",
+                  "description": "|measured - predicted| / |predicted| * 100. Lower is better."
+                },
+                "signed_error": {
+                  "$ref": "#/$defs/error_spread",
+                  "description": "(measured - predicted) / |predicted| * 100: positive when the measured number is higher than the predicted one."
+                },
+                "unit": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "unit",
+                "count",
+                "error",
+                "signed_error"
+              ],
+              "type": "object"
+            }
+          ]
+        },
         "runs": {
           "type": "integer"
         }
@@ -145,7 +200,8 @@
         "group",
         "runs",
         "number",
-        "flags"
+        "flags",
+        "predicted"
       ],
       "type": "object"
     },
@@ -672,17 +728,25 @@
           "$ref": "#/$defs/group"
         },
         "better": {
-          "description": "The group that is better, or null when no direction is set or the spreads overlap.",
+          "description": "The group that is better, or null when no direction is set or the spreads overlap. For a predicted observation, the group with the lower error.",
           "type": [
             "string",
             "null"
           ]
         },
         "difference": {
+          "description": "The median of b minus the median of a: of the numbers, or of the errors for a predicted observation.",
           "type": "number"
         },
         "observation": {
           "type": "string"
+        },
+        "signed_difference": {
+          "description": "For a predicted observation: the median of the signed error of b minus that of a. It never decides `better`. Null for numbers.",
+          "type": [
+            "number",
+            "null"
+          ]
         },
         "within_spread": {
           "type": "boolean"
@@ -694,7 +758,8 @@
         "b",
         "difference",
         "within_spread",
-        "better"
+        "better",
+        "signed_difference"
       ],
       "type": "object"
     },

@@ -1,10 +1,11 @@
 //! Properties of the core's validators and summaries, over generated values. Each property holds for
 //! every value the generator makes, including the extremes. The values are the same on every run.
 
-use ledgerbook::domain::{check_name, Direction, Observation, Value, MAX_NAME_LEN};
-use ledgerbook::error::ValidationError;
-use ledgerbook::summary::{compare, spread};
+use ledgerbook::domain::{check_name, Direction, Observation, Run, RunId, Value, MAX_NAME_LEN};
+use ledgerbook::error::{SummaryError, ValidationError};
+use ledgerbook::summary::{compare, spread, summarise};
 use ledgerbook_testkit::generate::{finite, valid_run};
+use ledgerbook_testkit::number_run;
 use ledgerbook_testkit::property;
 use ledgerbook_testkit::proptest;
 use ledgerbook_testkit::proptest::prelude::*;
@@ -128,4 +129,45 @@ fn comparing_two_groups_is_antisymmetric_and_a_group_is_within_its_own_spread() 
         prop_assert_eq!(same.difference, 0.0);
         Ok(())
     });
+}
+
+#[test]
+fn the_errors_of_predictions_are_never_negative_and_bound_the_signed_errors() {
+    property(
+        proptest::collection::vec((finite(), finite()), 1..12),
+        |pairs| {
+            let runs: Vec<Run> = pairs
+                .iter()
+                .enumerate()
+                .map(|(index, (predicted, measured))| {
+                    let mut data = number_run("m", Some("g"), 0.0);
+                    data.observations = vec![Observation {
+                        name: "memory".into(),
+                        value: Value::Predicted {
+                            predicted: *predicted,
+                            measured: *measured,
+                            unit: "GB".into(),
+                        },
+                    }];
+                    Run {
+                        id: RunId(index as i64),
+                        data,
+                    }
+                })
+                .collect();
+            match summarise(&runs, "memory") {
+                Ok(groups) => {
+                    prop_assert!(pairs.iter().all(|(predicted, _)| *predicted != 0.0));
+                    let predicted = groups[0].predicted.as_ref().unwrap();
+                    prop_assert_eq!(predicted.error.count, pairs.len());
+                    prop_assert!(predicted.error.min >= 0.0);
+                    prop_assert!(predicted.signed_error.min >= -predicted.error.max);
+                    prop_assert!(predicted.signed_error.max <= predicted.error.max);
+                }
+                Err(SummaryError::ZeroPrediction(_) | SummaryError::OutOfRange(_)) => {}
+                Err(other) => prop_assert!(false, "unexpected error {other:?}"),
+            }
+            Ok(())
+        },
+    );
 }

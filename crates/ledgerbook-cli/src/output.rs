@@ -4,7 +4,7 @@
 use std::fmt::Write;
 
 use ledgerbook::domain::{Direction, Observation, Run, RunId, Value};
-use ledgerbook::summary::{Comparison, GroupSummary, Side};
+use ledgerbook::summary::{GroupComparison, GroupSummary, Side};
 use ledgerbook_json as run_json;
 use ledgerbook_runner::RecordedRun;
 use serde_json::{json, Value as Json};
@@ -88,10 +88,10 @@ pub fn comparison(
     observation: &str,
     a: &GroupSummary,
     b: &GroupSummary,
-    comparison: &Comparison,
-    better: Option<Side>,
+    compared: &GroupComparison,
 ) -> Answer {
-    let winner = better.map(|side| match side {
+    let comparison = &compared.comparison;
+    let winner = compared.better.map(|side| match side {
         Side::A => a.key.as_str(),
         Side::B => b.key.as_str(),
     });
@@ -109,6 +109,13 @@ pub fn comparison(
         "difference of medians (b - a): {}",
         number_text(comparison.difference)
     );
+    if let Some(signed) = compared.signed_difference {
+        let _ = writeln!(
+            text,
+            "difference of signed error medians (b - a): {}",
+            number_text(signed)
+        );
+    }
     let _ = writeln!(text, "verdict: {verdict}");
     let json = json!({
         "observation": observation,
@@ -117,6 +124,7 @@ pub fn comparison(
         "difference": comparison.difference,
         "within_spread": comparison.within_spread,
         "better": winner,
+        "signed_difference": compared.signed_difference,
     });
     Answer { text, json }
 }
@@ -187,6 +195,16 @@ fn group_json(group: &GroupSummary) -> Json {
             "max": n.spread.max,
         })),
         "flags": group.flags.as_ref().map(|f| json!({ "passed": f.passed, "total": f.total })),
+        "predicted": group.predicted.as_ref().map(|p| json!({
+            "unit": p.unit,
+            "count": p.error.count,
+            "error": { "min": p.error.min, "median": p.error.median, "max": p.error.max },
+            "signed_error": {
+                "min": p.signed_error.min,
+                "median": p.signed_error.median,
+                "max": p.signed_error.max,
+            },
+        })),
     })
 }
 
@@ -199,6 +217,18 @@ fn group_line(group: &GroupSummary) -> String {
         parts.push(format!("median={}", number_text(spread.median)));
         parts.push(format!("max={}", number_text(spread.max)));
         parts.push(format!("{} ({})", number.unit, better_text(number.better)));
+    }
+    if let Some(predicted) = &group.predicted {
+        parts.push(format!("n={}", predicted.error.count));
+        for (name, spread) in [
+            ("error", &predicted.error),
+            ("signed_error", &predicted.signed_error),
+        ] {
+            parts.push(format!("{name}_min={}", number_text(spread.min)));
+            parts.push(format!("{name}_median={}", number_text(spread.median)));
+            parts.push(format!("{name}_max={}", number_text(spread.max)));
+        }
+        parts.push(format!("% of predicted {}", predicted.unit));
     }
     if let Some(flags) = &group.flags {
         parts.push(format!("passed={}/{}", flags.passed, flags.total));
