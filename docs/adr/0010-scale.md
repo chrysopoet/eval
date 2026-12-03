@@ -2,7 +2,7 @@
 number: 0010
 title: "Scale: list is bounded by default, and summaries read the runs that match"
 type: decision
-status: Proposed
+status: Approved
 date: 2026-12-03
 amends: []
 needs: [0001, 0002]
