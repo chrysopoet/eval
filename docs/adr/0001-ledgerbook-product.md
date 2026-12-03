@@ -2,7 +2,7 @@
 number: 0001
 title: "ledgerbook: a product for measurements"
 type: decision
-status: Proposed
+status: Approved
 date: 2026-12-03
 amends: []
 needs: []
@@ -26,6 +26,8 @@ organisation 0007-product-development.md says new functionality is a product tha
 **Stage:** incubating (2026-12-03).
 
 - **Name and language:** `ledgerbook`, in Rust. Crates follow organisation ADR 0001.
+- **Storage:** SQLite behind the store port, decided in [ledgerbook ADR 0002](0002-storage.md). Specs are TOML files, decided with the spec layer.
+- **Repositories:** cr8 uses ledgerbook through a path dependency while both develop side by side. A git tag is used once ledgerbook is stable.
 - **What it is:** a store, a runner and a reader for measurements. It records every result with its conditions, runs measurements from declarative specs, and summarises them with their spread.
 - **It replaces in cr8:** the recording and reading half of `tools/models/measure.py` (`eval/models/measurements.jsonl`, `show`, and the reading in `choose`), and the file handling of `tools/eval/runstats.py`. Running a model and the choice rule stay in cr8.
 - **It stands alone** because nothing in it depends on models, engines or cr8. Its domain is measurements.

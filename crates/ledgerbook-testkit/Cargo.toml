@@ -1,0 +1,9 @@
+[package]
+name = "ledgerbook-testkit"
+description = "Test support for ledgerbook: an in-memory store, run fixtures and the store contract."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ledgerbook = { path = "../ledgerbook" }

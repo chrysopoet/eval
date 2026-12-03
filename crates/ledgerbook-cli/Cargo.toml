@@ -1,0 +1,17 @@
+[package]
+name = "ledgerbook-cli"
+description = "The ledgerbook command: record runs, list and show them, summarise and compare groups."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ledgerbook"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+ledgerbook = { path = "../ledgerbook" }
+ledgerbook-json = { path = "../ledgerbook-json" }
+ledgerbook-sqlite = { path = "../ledgerbook-sqlite" }
+serde_json.workspace = true
