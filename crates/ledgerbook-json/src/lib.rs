@@ -45,14 +45,22 @@ pub const KINDS: &[&str] = &["number", "flag", "text", "predicted"];
 /// The values of `better`, as their JSON names.
 pub const DIRECTIONS: &[&str] = &["lower", "higher", "none"];
 
-const RUN_FIELDS: &[&str] = &["measurement", "group", "conditions", "observations"];
+const RUN_FIELDS: &[&str] = &[
+    "measurement",
+    "group",
+    "recorded_at_ms",
+    "conditions",
+    "observations",
+];
 const NUMBER_FIELDS: &[&str] = &["name", "kind", "value", "unit", "better"];
 const FLAG_FIELDS: &[&str] = &["name", "kind", "value"];
 const TEXT_FIELDS: &[&str] = &["name", "kind", "value"];
 const PREDICTED_FIELDS: &[&str] = &["name", "kind", "predicted", "measured", "unit"];
 
-/// Reads a run from its JSON form. The text is kept as the run's raw input.
-pub fn run_data_from_json(text: &str, recorded_at_ms: i64) -> Result<RunData, JsonError> {
+/// Reads a run from its JSON form. The text is kept as the run's raw input. The run is stamped with
+/// its own `recorded_at_ms` when it gives one, such as a run measured earlier and imported now, and
+/// with `now_ms` when it does not.
+pub fn run_data_from_json(text: &str, now_ms: i64) -> Result<RunData, JsonError> {
     let root: Json = serde_json::from_str(text).map_err(|e| JsonError::Malformed(e.to_string()))?;
     let object = as_object(&root, "the run")?;
     reject_unknown(object, RUN_FIELDS, "the run")?;
@@ -60,6 +68,14 @@ pub fn run_data_from_json(text: &str, recorded_at_ms: i64) -> Result<RunData, Js
     let group = match object.get("group") {
         None | Some(Json::Null) => None,
         Some(value) => Some(as_string(value, "group")?),
+    };
+    let recorded_at_ms = match object.get("recorded_at_ms") {
+        None | Some(Json::Null) => now_ms,
+        Some(value) => value.as_i64().filter(|ms| *ms >= 0).ok_or_else(|| {
+            malformed(
+                "recorded_at_ms must be a whole number of milliseconds since 1970, not negative",
+            )
+        })?,
     };
     let conditions = conditions_from_json(object.get("conditions").unwrap_or(&Json::Null))?;
     let observations = observations_from_json(required(object, "observations", "the run")?)?;
@@ -279,6 +295,7 @@ pub fn input_schema() -> Json {
         "properties": {
             "measurement": { "type": "string", "pattern": name_pattern(), "description": "What was measured. Letters, digits, '_', '-' and '.', up to MAX_NAME_LEN characters." },
             "group": nullable(json!({ "type": "string", "pattern": name_pattern(), "description": "Runs that repeat one measurement under the same conditions. Omit for none." })),
+            "recorded_at_ms": nullable(json!({ "type": "integer", "minimum": 0, "maximum": i64::MAX, "description": "When the run was measured, in milliseconds since 1970, for a run recorded later, such as an import. Omit for the time it is recorded." })),
             "conditions": nullable(json!({
                 "type": "object",
                 "propertyNames": { "pattern": name_pattern() },
@@ -352,6 +369,29 @@ mod tests {
         );
         assert_eq!(data.observations.len(), 4);
         assert_eq!(data.raw.as_deref(), Some(RUN));
+    }
+
+    #[test]
+    fn a_run_measured_earlier_keeps_its_own_time() {
+        let text = r#"{"measurement": "m", "recorded_at_ms": 1764433831000, "observations": []}"#;
+        assert_eq!(
+            run_data_from_json(text, 7).unwrap().recorded_at_ms,
+            1_764_433_831_000
+        );
+        let null = r#"{"measurement": "m", "recorded_at_ms": null, "observations": []}"#;
+        assert_eq!(run_data_from_json(null, 7).unwrap().recorded_at_ms, 7);
+    }
+
+    #[test]
+    fn a_time_that_is_not_whole_milliseconds_since_1970_is_refused() {
+        for time in ["-1", "1.5", "\"2026-11-29\"", "true", "1e30"] {
+            let text =
+                format!(r#"{{"measurement": "m", "recorded_at_ms": {time}, "observations": []}}"#);
+            assert!(
+                matches!(run_data_from_json(&text, 7), Err(JsonError::Malformed(_))),
+                "{time}"
+            );
+        }
     }
 
     #[test]

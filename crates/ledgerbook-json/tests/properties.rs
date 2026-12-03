@@ -44,6 +44,35 @@ fn a_run_that_is_written_as_text_is_read_back_unchanged() {
 }
 
 #[test]
+fn a_run_with_its_own_time_is_read_with_that_time_and_the_schema_accepts_it() {
+    let validator = jsonschema::validator_for(&input_schema()).expect("a valid schema");
+    property(
+        (valid_run(), 0..=i64::MAX, any::<i64>()),
+        |(run, own, now)| {
+            let mut value: serde_json::Value = serde_json::from_str(&text_of(&run)).unwrap();
+            value["recorded_at_ms"] = json!(own);
+            let read = run_data_from_json(&value.to_string(), now);
+            prop_assert_eq!(read.map(|data| data.recorded_at_ms), Ok(own));
+            prop_assert!(validator.is_valid(&value), "the schema refuses {}", value);
+            Ok(())
+        },
+    );
+}
+
+#[test]
+fn the_schema_refuses_a_time_the_reader_refuses() {
+    let validator = jsonschema::validator_for(&input_schema()).expect("a valid schema");
+    for time in [json!(-1), json!(1.5), json!("2026-11-29"), json!(true)] {
+        let value = json!({"measurement": "m", "recorded_at_ms": time, "observations": []});
+        assert!(
+            run_data_from_json(&value.to_string(), 0).is_err(),
+            "{value}"
+        );
+        assert!(!validator.is_valid(&value), "the schema accepts {value}");
+    }
+}
+
+#[test]
 fn the_schema_accepts_every_run_the_reader_accepts() {
     let validator = jsonschema::validator_for(&input_schema()).expect("a valid schema");
     property(valid_run(), |run| {
