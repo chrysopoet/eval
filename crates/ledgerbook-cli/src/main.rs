@@ -1,6 +1,7 @@
 //! The `ledgerbook` command: records runs, lists and shows them, and summarises and compares groups.
 
 mod error;
+mod location;
 mod output;
 
 use std::fs;
@@ -25,14 +26,10 @@ use error::CliError;
     about = "Record, keep and compare measurements"
 )]
 struct Cli {
-    /// The store file.
-    #[arg(
-        long,
-        global = true,
-        env = "LEDGERBOOK_DB",
-        default_value = "ledgerbook.db"
-    )]
-    db: PathBuf,
+    /// The store file. By default: ~/chrysopoet/ledgerbook/<workspace>/ledgerbook.db, where the
+    /// workspace is the name of the directory the command is run from.
+    #[arg(long, global = true, env = "LEDGERBOOK_DB")]
+    db: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -98,7 +95,7 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<String, CliError> {
-    let mut store = SqliteStore::open(&cli.db)?;
+    let mut store = SqliteStore::open(&store_file(cli.db)?)?;
     match cli.command {
         Command::Record { file, conditions } => {
             let text = read_input(file)?;
@@ -141,6 +138,18 @@ fn run(cli: Cli) -> Result<String, CliError> {
             Ok(output::compare(group_a, group_b, number_a, number_b))
         }
     }
+}
+
+/// The store file: the one asked for, else the workspace's default. Its directory is created.
+fn store_file(asked_for: Option<PathBuf>) -> Result<PathBuf, CliError> {
+    let path = match asked_for {
+        Some(path) => path,
+        None => location::default_store_path()?,
+    };
+    if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+        fs::create_dir_all(dir).map_err(CliError::DataDir)?;
+    }
+    Ok(path)
 }
 
 fn find_numeric<'a>(

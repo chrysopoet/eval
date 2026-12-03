@@ -237,3 +237,88 @@ fn compare_names_a_missing_group() {
     assert_eq!(code(&refused), Some(2));
     assert!(String::from_utf8_lossy(&refused.stderr).contains("no group named 'nope'"));
 }
+
+/// Runs ledgerbook with no `--db`, from `workspace`, with `home` as the user's home directory.
+fn run_in_workspace(
+    home: &std::path::Path,
+    workspace: &std::path::Path,
+    args: &[&str],
+    stdin: &str,
+) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ledgerbook"))
+        .args(args)
+        .current_dir(workspace)
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env_remove("LEDGERBOOK_DB")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start ledgerbook");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(stdin.as_bytes())
+        .expect("write stdin");
+    child.wait_with_output().expect("wait for ledgerbook")
+}
+
+#[test]
+fn the_default_store_is_in_the_home_under_the_workspace_name() {
+    let root = std::env::temp_dir().join(format!("ledgerbook-home-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let home = root.join("home");
+    let workspace = root.join("projects").join("anvil");
+    std::fs::create_dir_all(&workspace).unwrap();
+
+    let input = r#"{"measurement":"m","observations":[{"name":"x","kind":"flag","value":true}]}"#;
+    let recorded = run_in_workspace(&home, &workspace, &["record"], input);
+    assert_eq!(
+        code(&recorded),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&recorded.stderr)
+    );
+
+    let file = home
+        .join("chrysopoet")
+        .join("ledgerbook")
+        .join("anvil")
+        .join("ledgerbook.db");
+    assert!(
+        file.is_file(),
+        "the store was not created at {}",
+        file.display()
+    );
+    assert!(
+        !workspace.join("ledgerbook.db").exists(),
+        "nothing is written in the workspace itself"
+    );
+
+    let listed = run_in_workspace(&home, &workspace, &["list"], "");
+    assert!(stdout(&listed).contains("x=pass"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn workspaces_with_different_names_have_separate_stores() {
+    let root = std::env::temp_dir().join(format!("ledgerbook-two-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let home = root.join("home");
+    let (one, two) = (root.join("one"), root.join("two"));
+    std::fs::create_dir_all(&one).unwrap();
+    std::fs::create_dir_all(&two).unwrap();
+
+    let input = r#"{"measurement":"m","observations":[{"name":"x","kind":"flag","value":true}]}"#;
+    assert_eq!(
+        code(&run_in_workspace(&home, &one, &["record"], input)),
+        Some(0)
+    );
+    assert!(
+        stdout(&run_in_workspace(&home, &two, &["list"], "")).is_empty(),
+        "the other workspace sees nothing"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

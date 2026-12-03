@@ -6,10 +6,14 @@ use std::io;
 use ledgerbook::error::{RecordError, StoreError, SummaryError};
 use ledgerbook_json::JsonError;
 
+use crate::location::LocationError;
+
 #[derive(Debug)]
 pub enum CliError {
     Usage(String),
     Io(io::Error),
+    DataDir(io::Error),
+    Location(LocationError),
     Clock,
     Json(JsonError),
     Store(StoreError),
@@ -29,7 +33,12 @@ impl CliError {
             | Self::NotNumeric(_)
             | Self::Record(RecordError::Invalid(_))
             | Self::Store(StoreError::NotFound(_)) => 2,
-            Self::Io(_) | Self::Clock | Self::Store(_) | Self::Record(RecordError::Store(_)) => 1,
+            Self::Io(_)
+            | Self::DataDir(_)
+            | Self::Location(_)
+            | Self::Clock
+            | Self::Store(_)
+            | Self::Record(RecordError::Store(_)) => 1,
         }
     }
 }
@@ -39,6 +48,8 @@ impl fmt::Display for CliError {
         match self {
             Self::Usage(detail) => write!(f, "{detail}"),
             Self::Io(error) => write!(f, "could not read input: {error}"),
+            Self::DataDir(error) => write!(f, "could not create the data directory: {error}"),
+            Self::Location(error) => write!(f, "{error}"),
             Self::Clock => write!(f, "the system clock is set before 1970"),
             Self::Json(error) => write!(f, "{error}"),
             Self::Store(error) => write!(f, "{error}"),
@@ -55,6 +66,12 @@ impl fmt::Display for CliError {
 impl From<io::Error> for CliError {
     fn from(error: io::Error) -> Self {
         Self::Io(error)
+    }
+}
+
+impl From<LocationError> for CliError {
+    fn from(error: LocationError) -> Self {
+        Self::Location(error)
     }
 }
 
