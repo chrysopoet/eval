@@ -18,7 +18,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use clap::{Args, Parser, Subcommand};
 use ledgerbook::domain::{layer_conditions, Conditions, Run, RunId};
 use ledgerbook::store::{record, Filter, RunStore};
-use ledgerbook::summary::{self, GroupSummary, NumberSummary};
+use ledgerbook::summary::{self, GroupSummary};
 use ledgerbook_json as json;
 use ledgerbook_run::{machine_conditions, System};
 use ledgerbook_runner::{Runner, RunnerError};
@@ -320,16 +320,14 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             let store = open()?;
             let runs = measurement_runs(&store, &filter)?;
             let groups = summary::summarise(&runs, &observation)?;
-            let (group_a, number_a) = find_numeric(&groups, &a)?;
-            let (group_b, number_b) = find_numeric(&groups, &b)?;
-            let comparison = summary::compare_numbers(&observation, number_a, number_b)?;
-            let better = summary::better(&comparison, number_a.better);
+            let group_a = find_comparable(&groups, &a)?;
+            let group_b = find_comparable(&groups, &b)?;
+            let compared = summary::compare_groups(&observation, group_a, group_b)?;
             Ok(output::comparison(
                 &observation,
                 group_a,
                 group_b,
-                &comparison,
-                better,
+                &compared,
             ))
         }
     }
@@ -353,19 +351,18 @@ fn store_file(asked_for: Option<PathBuf>) -> Result<(PathBuf, Option<FsHold>), C
     Ok((path, hold))
 }
 
-fn find_numeric<'a>(
+fn find_comparable<'a>(
     groups: &'a [GroupSummary],
     key: &str,
-) -> Result<(&'a GroupSummary, &'a NumberSummary), CliError> {
+) -> Result<&'a GroupSummary, CliError> {
     let group = groups
         .iter()
         .find(|group| group.key == key)
         .ok_or_else(|| CliError::NoSuchGroup(key.to_string()))?;
-    let number = group
-        .number
-        .as_ref()
-        .ok_or_else(|| CliError::NotNumeric(key.to_string()))?;
-    Ok((group, number))
+    if group.number.is_none() && group.predicted.is_none() {
+        return Err(CliError::NotNumeric(key.to_string()));
+    }
+    Ok(group)
 }
 
 /// The runs of one measurement. Summaries always need one measurement: observations of different

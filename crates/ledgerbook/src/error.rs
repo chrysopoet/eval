@@ -108,6 +108,8 @@ pub enum SummaryError {
     MixedUnits(String),
     /// The groups are so far apart that the difference of their medians is not a number.
     OutOfRange(String),
+    /// A prediction of 0 in this observation: its relative error is not a number.
+    ZeroPrediction(String),
 }
 
 impl fmt::Display for SummaryError {
@@ -120,6 +122,10 @@ impl fmt::Display for SummaryError {
             Self::MixedUnits(name) => write!(
                 f,
                 "observation '{name}' has different units or directions in the same group"
+            ),
+            Self::ZeroPrediction(name) => write!(
+                f,
+                "observation '{name}' has a prediction of 0, which has no relative error"
             ),
             Self::OutOfRange(name) => write!(
                 f,

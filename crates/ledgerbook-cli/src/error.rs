@@ -108,6 +108,7 @@ error_codes! {
     CliError::Summary(SummaryError::MixedKinds(_)) => "mixed_kinds", CliError::Summary(SummaryError::MixedKinds("x".into()));
     CliError::Summary(SummaryError::MixedUnits(_)) => "mixed_units", CliError::Summary(SummaryError::MixedUnits("x".into()));
     CliError::Summary(SummaryError::OutOfRange(_)) => "out_of_range", CliError::Summary(SummaryError::OutOfRange("x".into()));
+    CliError::Summary(SummaryError::ZeroPrediction(_)) => "zero_prediction", CliError::Summary(SummaryError::ZeroPrediction("x".into()));
     CliError::NoSuchGroup(_) => "no_such_group", CliError::NoSuchGroup("x".into());
     CliError::NotNumeric(_) => "not_numeric", CliError::NotNumeric("x".into());
     CliError::Spec(SpecError::Invalid(_)) => "spec_invalid", CliError::Spec(SpecError::Invalid("x".into()));
@@ -152,7 +153,10 @@ impl fmt::Display for CliError {
             }
             Self::NoSuchGroup(name) => write!(f, "no group named '{name}' has that observation"),
             Self::NotNumeric(name) => {
-                write!(f, "group '{name}' has no numbers for that observation")
+                write!(
+                    f,
+                    "group '{name}' has no numbers or predictions for that observation"
+                )
             }
         }
     }

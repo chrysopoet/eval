@@ -2,7 +2,7 @@
 number: 0013
 title: "A run may give the time it was measured"
 type: decision
-status: Proposed
+status: Approved
 date: 2026-12-03
 amends: []
 needs: [0002, 0005]

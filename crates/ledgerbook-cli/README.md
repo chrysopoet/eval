@@ -11,7 +11,7 @@ The `ledgerbook` command. It parses arguments, calls the other components and pr
 | `spec check FILE` | Checks a spec and lists its cells. Runs nothing |
 | `spec run FILE` | Runs every cell of a spec and records each run. Progress goes to standard error ([ADR 0006](../../docs/adr/0006-spec-and-runner.md)) |
 | `list`, `show ID` | Reads runs. `list` shows the newest 1000 that match, in time order; `--limit N` and `--all` change that, and a cut is said on standard error and by `truncated` in the JSON ([ADR 0010](../../docs/adr/0010-scale.md)) |
-| `summary`, `compare` | The spread of each group of one observation, or the comparison of two groups (`--a`, `--b`) |
+| `summary`, `compare` | The spread of each group of one observation, or the comparison of two groups (`--a`, `--b`). For a `predicted` observation, the spread of the error and of the signed error, in percent ([ADR 0014](../../docs/adr/0014-summary-of-predicted.md)) |
 | `schema` | Prints the JSON Schema of the run input, the spec, and every `--json` output, and the observations every spec run records |
 
 The spec format is in [`ledgerbook-spec`](../ledgerbook-spec/README.md), the observations a spec run records are in [`ledgerbook-runner`](../ledgerbook-runner/README.md), and the run format is in [`ledgerbook-json`](../ledgerbook-json/README.md).

@@ -8,7 +8,7 @@ The core of the product: what a measurement is, and the rules for recording and 
 |---|---|
 | `domain` | `RunData` and `Run`, `Observation`, `Value` (the kinds), `Direction`, `Conditions`, and the validation of a run |
 | `store` | The `RunStore` port (`insert`, `get`, `list`), the `Filter`, and `record`, the one way a run enters a store |
-| `summary` | `spread`, `compare` and `summarise`: a group's spread, and the comparison of two groups |
+| `summary` | `spread`, `compare` and `summarise`: a group's spread, and `compare_groups`, the comparison of two groups |
 | `error` | The errors of each, as variants a caller can match |
 
 ## Use as a library
@@ -20,8 +20,9 @@ Other products depend on this crate and on the adapters they choose. Every publi
 - **Kinds:** `number` (a value, a unit, and which way is better), `flag` (pass or fail), `text`, and `predicted` (a predicted and a measured number, with a unit).
 - **A run is valid** when its measurement, group, observation names and condition keys are names (1 to 128 characters: ASCII letters, digits, `_`, `-` and `.`), it has at least one observation, no two observations share a name, every number is finite, and no unit is blank. `record` checks this before it stores. A run that fails is never stored.
 - **Runs are never overwritten,** and none is deleted one by one.
-- **A summary** is made per group, for one observation: the spread (count, minimum, median and maximum) of numbers, or passed out of total for flags. Mixed kinds or units in one group are an error, not a guess.
-- **A comparison** of two groups gives the difference of their medians, and says the difference is within the spread when their ranges overlap. It names the better group only when the ranges do not overlap and the observation says which way is better.
+- **A summary** is made per group, for one observation: the spread (count, minimum, median and maximum) of numbers, passed out of total for flags, or the spread of the error and of the signed error of predictions. `text` is not summarised. Mixed kinds or units in one group are an error, not a guess.
+- **The error of a prediction** is `|measured − predicted| / |predicted| × 100`, in percent, and lower is better. The signed error is `(measured − predicted) / |predicted| × 100`: positive when the measured number is higher, and with no better direction. A predicted number of 0 is refused ([ADR 0014](../../docs/adr/0014-summary-of-predicted.md)).
+- **A comparison** of two groups gives the difference of their medians, and says the difference is within the spread when their ranges overlap. It names the better group only when the ranges do not overlap and the observation says which way is better. Two groups of predictions are compared by their errors, and the difference of their signed error medians is given next to it. Numbers are not compared with predictions.
 
 ## Test
 
