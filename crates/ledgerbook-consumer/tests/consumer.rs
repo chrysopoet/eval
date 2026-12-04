@@ -168,6 +168,74 @@ fn predictions_are_summarised_and_compared_through_the_library() {
     assert_eq!(compared.better, Some(Side::B), "new is closer");
 }
 
+/// Answers 200 to every request on a local port, for a service's ready URL and a request to it.
+fn serve_ok() -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a local port");
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut request = [0u8; 4096];
+            let _ = stream.read(&mut request);
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+        }
+    });
+    base
+}
+
+/// A product that predicts the memory of a server checks its predictor with one spec: the server is
+/// the spec's service, there is no command, and the predictor's number is recorded against the
+/// memory the service used, which `summarise` reads back as the error of the predictions.
+#[test]
+fn a_predictor_of_the_memory_of_a_service_is_checked_with_a_spec_without_a_command() {
+    let machine = Machine::new("predicted-service");
+    let base = serve_ok();
+    let service = machine.project.join("server.sh");
+    fs::write(&service, "#!/bin/sh\nexec sleep 60\n").unwrap();
+    let predictor = machine.project.join("predict.sh");
+    fs::write(
+        &predictor,
+        "#!/bin/sh\nprintf '%s' '{\"bytes\": 2097152}'\n",
+    )
+    .unwrap();
+    let text = format!(
+        "spec = 1\nmeasurement = \"server\"\ngroup = \"server\"\ntimeout = \"1m\"\nrepeat = 2\n\n[service]\ncommand = ['sh', '{}']\nready = \"{base}/health\"\nready_timeout = \"1m\"\nlifetime = \"run\"\n\n[[prediction]]\nname = \"memory_estimate\"\nof = \"service_peak_memory\"\ncommand = ['sh', '{}']\nvalue = \"/bytes\"\nunit = \"bytes\"\n",
+        service.display(),
+        predictor.display()
+    );
+    let spec = Spec::parse(&text).expect("a valid spec");
+    ledgerbook_runner::check(&spec).expect("the runner can pair the prediction");
+    let mut store = SqliteStore::open(&machine.project.join("server.db")).expect("open the store");
+    let program = System::default();
+    let http = ledgerbook_http::System;
+    let clock = || 1_700_000_000_000;
+    let never = || false;
+    let runner = Runner {
+        program: &program,
+        clock: &clock,
+        machine: machine_conditions(),
+        spec_sha256: sha256_hex(text.as_bytes()),
+        http: &http,
+        poll: Duration::from_millis(20),
+        interrupted: &never,
+    };
+    let recorded = runner
+        .run(&spec, &mut store, &mut |_| {})
+        .expect("run the spec");
+    assert_eq!(recorded.len(), 2);
+    assert!(recorded.iter().all(|run| run.passed));
+
+    let runs = store.list(&Filter::default()).expect("list the runs");
+    let groups = summarise(&runs, "memory_estimate").expect("summarise");
+    let predicted = groups[0].predicted.as_ref().expect("predictions");
+    assert_eq!(
+        predicted.unit, "MiB",
+        "the prediction is in the unit of what it predicts"
+    );
+    assert_eq!(predicted.error.count, 2);
+}
+
 #[test]
 fn a_directory_without_a_workspace_has_no_store_and_says_so_without_naming_a_command() {
     let machine = Machine::new("none");

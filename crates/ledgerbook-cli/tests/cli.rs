@@ -1089,6 +1089,36 @@ fn spec_errors_have_their_own_codes_and_exit_2() {
         stderr(&large)
     );
 
+    // The string form of http was removed; the error names the table form (ADR 0015).
+    let string_form = dir.join("string-http.toml");
+    std::fs::write(
+        &string_form,
+        text.replace("[grid]", "http = \"http://127.0.0.1:1/ready\"\n[grid]"),
+    )
+    .unwrap();
+    let refused = store.run(
+        &["--json", "spec", "check", string_form.to_str().unwrap()],
+        "",
+    );
+    assert_eq!(code(&refused), Some(2));
+    let error: serde_json::Value = serde_json::from_str(&stderr(&refused)).unwrap();
+    assert_eq!(error["error"]["code"], "spec_invalid", "{error}");
+
+    // A prediction of what this spec's runs never record is refused when the spec is read.
+    let unpaired = dir.join("unpaired.toml");
+    std::fs::write(
+        &unpaired,
+        text.replace(
+            "[grid]",
+            "[[prediction]]\nname = \"estimate\"\nof = \"service_peak_memory\"\ncommand = ['predict']\nvalue = \"/total\"\nunit = \"MiB\"\n[grid]",
+        ),
+    )
+    .unwrap();
+    let refused = store.run(&["--json", "spec", "check", unpaired.to_str().unwrap()], "");
+    assert_eq!(code(&refused), Some(2));
+    let error: serde_json::Value = serde_json::from_str(&stderr(&refused)).unwrap();
+    assert_eq!(error["error"]["code"], "spec_invalid", "{error}");
+
     let missing = dir.join("missing.toml");
     let absent = store.run(&["--json", "spec", "run", missing.to_str().unwrap()], "");
     assert_eq!(code(&absent), Some(2));
@@ -1178,7 +1208,12 @@ fn a_spec_with_a_url_records_request_times_and_peak_memory() {
     let dir = spec_dir("http");
     let store = Store::new("spec-http");
     let script = write_script(&dir, "ok", COLD_LOAD, 0);
-    let spec = write_spec(&dir, "http", &script, &format!("http = \"{url}\""));
+    let spec = write_spec(
+        &dir,
+        "http",
+        &script,
+        &format!("http = {{ url = \"{url}\" }}"),
+    );
     let output = store.run(&["--json", "spec", "run", spec.to_str().unwrap()], "");
     assert_eq!(code(&output), Some(0), "{}", stderr(&output));
     let value: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
@@ -1385,6 +1420,133 @@ mod services {
         // A service per run, warm-up runs included: three per cell, two cells.
         let ids = pids(&setup.service_pids, 6);
         assert!(all_gone(&ids), "a service was left running");
+    }
+
+    /// Answers 200 to every request, and sends each request it read, head and body, to the test.
+    fn serve_and_capture() -> (String, std::sync::mpsc::Receiver<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind a local port");
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let _ = sender.send(read_request(&mut stream));
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                );
+            }
+        });
+        (base, receiver)
+    }
+
+    /// The whole of one request: its head, and as many bytes of body as its Content-Length says,
+    /// which may arrive after the head.
+    fn read_request(stream: &mut std::net::TcpStream) -> String {
+        let mut read = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            let text = String::from_utf8_lossy(&read).into_owned();
+            if let Some(end) = text.find("\r\n\r\n") {
+                let length = text[..end]
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().ok())?
+                    })
+                    .unwrap_or(0);
+                if read.len() >= end + 4 + length {
+                    return text;
+                }
+            }
+            match stream.read(&mut chunk) {
+                Ok(0) | Err(_) => return String::from_utf8_lossy(&read).into_owned(),
+                Ok(n) => read.extend_from_slice(&chunk[..n]),
+            }
+        }
+    }
+
+    /// The golden case of ADR 0015: a service with a run lifetime and no command, a POST to it, and
+    /// a predictor of the service's memory, read back with summary.
+    #[test]
+    fn a_spec_without_a_command_checks_a_prediction_of_the_memory_of_its_service() {
+        let dir = spec_dir("predicted-service");
+        let store = Store::new("predicted-service");
+        let (base, requests) = serve_and_capture();
+        let service = script(&dir, "service.sh", "exec sleep 60");
+        let predictor = script(
+            &dir,
+            "predict.sh",
+            "printf '%s' '{\"memory\": {\"total\": 1024}}'",
+        );
+        let spec = dir.join("spec.toml");
+        std::fs::write(
+            &spec,
+            format!(
+                "spec = 1\nmeasurement = \"server-memory\"\ntimeout = \"1m\"\nrepeat = 2\n\n[http]\nurl = \"{base}/v1/completions\"\nmethod = \"POST\"\nbody = '{{{{\"model\": \"{{model}}\"}}}}'\n\n[service]\ncommand = ['sh', '{}']\nready = \"{base}/health\"\nready_timeout = \"1m\"\nlifetime = \"run\"\n\n[[prediction]]\nname = \"memory_estimate\"\nof = \"service_peak_memory\"\ncommand = ['sh', '{}', '{{model}}']\nvalue = \"/memory/total\"\nunit = \"KiB\"\n\n[grid]\nmodel = [\"small\", \"large\"]\n",
+                service.display(),
+                predictor.display()
+            ),
+        )
+        .unwrap();
+        let checked = store.run(&["--json", "spec", "check", spec.to_str().unwrap()], "");
+        assert_eq!(code(&checked), Some(0), "{}", stderr(&checked));
+        let cells: serde_json::Value = serde_json::from_str(&stdout(&checked)).unwrap();
+        assert_eq!(cells["cells"][0]["command"], serde_json::Value::Null);
+        assert_eq!(
+            cells["cells"][0]["predictions"]["memory_estimate"][2],
+            "small"
+        );
+
+        let output = store.run(&["--json", "spec", "run", spec.to_str().unwrap()], "");
+        assert_eq!(code(&output), Some(0), "{}", stderr(&output));
+        let value: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+        assert_eq!(value["passed"], serde_json::json!(4), "{}", stderr(&output));
+        let posts: Vec<String> = requests
+            .try_iter()
+            .filter(|r| r.starts_with("POST "))
+            .collect();
+        assert_eq!(posts.len(), 4);
+        assert!(
+            posts[0].contains("{\"model\": \"small\"}")
+                && posts[0]
+                    .to_ascii_lowercase()
+                    .contains("content-type: application/json"),
+            "{}",
+            posts[0]
+        );
+
+        let summary = store.run(
+            &[
+                "--json",
+                "summary",
+                "--measurement",
+                "server-memory",
+                "--observation",
+                "memory_estimate",
+            ],
+            "",
+        );
+        assert_eq!(code(&summary), Some(0), "{}", stderr(&summary));
+        let groups: serde_json::Value = serde_json::from_str(&stdout(&summary)).unwrap();
+        for group in groups["groups"].as_array().unwrap() {
+            assert_eq!(group["predicted"]["unit"], "MiB", "{group}");
+            assert_eq!(group["predicted"]["count"], 2, "{group}");
+        }
+        let listed = store.run(&["--json", "list"], "");
+        let runs: serde_json::Value = serde_json::from_str(&stdout(&listed)).unwrap();
+        let run = &runs["runs"][0];
+        let estimate = run["observations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["name"] == "memory_estimate")
+            .expect("a predicted observation");
+        assert_eq!(estimate["predicted"], 1.0, "1024 KiB is 1 MiB");
+        assert!(estimate["measured"].as_f64().unwrap() > 0.0, "{estimate}");
+        assert!(run["conditions"]["prediction.memory_estimate"]
+            .as_str()
+            .unwrap()
+            .ends_with("small"));
     }
 
     #[test]

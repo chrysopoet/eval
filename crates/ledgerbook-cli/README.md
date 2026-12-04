@@ -8,11 +8,11 @@ The `ledgerbook` command. It parses arguments, calls the other components and pr
 |---|---|
 | `record` | Stores one run from JSON, from standard input or `--file`. `--condition KEY=VALUE` adds a condition |
 | `run -- COMMAND` | Runs the command, which prints one run as JSON, and records it, with the program but not its arguments. Nothing is recorded if it fails ([ADR 0005](../../docs/adr/0005-command-adapter.md), [ADR 0009](../../docs/adr/0009-secrets-and-private-data.md)) |
-| `spec check FILE` | Checks a spec and lists its cells. Runs nothing |
+| `spec check FILE` | Checks a spec, including what it says of the observations the runner records, and lists its cells with their commands and predictors. Runs nothing |
 | `spec run FILE` | Runs every cell of a spec and records each run. Progress goes to standard error ([ADR 0006](../../docs/adr/0006-spec-and-runner.md)) |
 | `list`, `show ID` | Reads runs. `list` shows the newest 1000 that match, in time order; `--limit N` and `--all` change that, and a cut is said on standard error and by `truncated` in the JSON ([ADR 0010](../../docs/adr/0010-scale.md)) |
 | `summary`, `compare` | The spread of each group of one observation, or the comparison of two groups (`--a`, `--b`). For a `predicted` observation, the spread of the error and of the signed error, in percent ([ADR 0014](../../docs/adr/0014-summary-of-predicted.md)) |
-| `schema` | Prints the JSON Schema of the run input, the spec, and every `--json` output, and the observations every spec run records |
+| `schema` | Prints the JSON Schema of the run input, the spec, and every `--json` output, and the observations every spec run records, with the system each is recorded on when it is not every system |
 
 The spec format is in [`ledgerbook-spec`](../ledgerbook-spec/README.md), the observations a spec run records are in [`ledgerbook-runner`](../ledgerbook-runner/README.md), and the run format is in [`ledgerbook-json`](../ledgerbook-json/README.md).
 

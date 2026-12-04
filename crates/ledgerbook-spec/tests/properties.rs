@@ -146,7 +146,7 @@ fn a_placeholder_is_filled_with_the_value_of_its_cell() {
             return Ok(());
         };
         for cell in &cells {
-            let filled = spec.command_for(cell).unwrap();
+            let filled = spec.command_for(cell).unwrap().expect("a command");
             let expected: Vec<String> = std::iter::once("bench".to_string())
                 .chain(
                     cell.params
@@ -168,7 +168,7 @@ fn text_with_its_braces_doubled_comes_back_unchanged() {
         let spec = spec.map_err(|e| TestCaseError::fail(format!("{e}")))?;
         let cells = spec.cells().unwrap();
         prop_assert_eq!(
-            spec.command_for(&cells[0]).unwrap(),
+            spec.command_for(&cells[0]).unwrap().expect("a command"),
             vec!["bench".to_string(), text]
         );
         Ok(())

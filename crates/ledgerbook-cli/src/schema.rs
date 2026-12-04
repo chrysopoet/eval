@@ -62,11 +62,12 @@ fn observations() -> Json {
                 "unit": r.unit,
                 "better": r.better,
                 "recorded": r.when,
+                "os": r.os,
             })
         })
         .collect();
     json!({
-        "description": "What `spec run` records with every run, besides what the command prints. Read one back with `summary` or `compare`, as --observation NAME. A command may not use these names.",
+        "description": "What `spec run` records with every run, besides what the command prints. Read one back with `summary` or `compare`, as --observation NAME. A command may not use these names. os, when not null, is the only operating system an observation is recorded on.",
         "recorded": recorded,
     })
 }
@@ -82,13 +83,15 @@ fn definitions() -> Json {
                 "warmup": { "type": "integer" },
                 "repeat": { "type": "integer" },
                 "recorded_runs": { "type": "integer" },
-                "cells": { "type": "array", "items": { "type": "object", "required": ["params", "group", "command", "service"],
+                "cells": { "type": "array", "items": { "type": "object", "required": ["params", "group", "command", "service", "predictions"],
                     "additionalProperties": false,
                     "properties": {
                         "params": { "type": "object", "additionalProperties": { "type": "string" } },
                         "group": nullable(json!({ "type": "string" })),
-                        "command": { "type": "array", "items": { "type": "string" } },
+                        "command": nullable(json!({ "type": "array", "items": { "type": "string" } })),
                         "service": nullable(json!({ "type": "array", "items": { "type": "string" } })),
+                        "predictions": { "type": "object", "description": "Each prediction's predictor, by its name.",
+                            "additionalProperties": { "type": "array", "items": { "type": "string" } } },
                     } } },
             } },
         "spec_run": { "type": "object", "required": ["runs", "passed", "not_passed"], "additionalProperties": false,

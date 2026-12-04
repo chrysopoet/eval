@@ -1,4 +1,4 @@
-//! The runner of ledgerbook (ADR 0006, 0007, 0008). It runs every cell of a spec through the
+//! The runner of ledgerbook (ADR 0006, 0007, 0008, 0015). It runs every cell of a spec through the
 //! [`Program`] port, reads the run each command prints, and records it through the [`RunStore`]
 //! port. A run that fails is recorded too, with `passed` false, so a grid that fails is visible in
 //! the store.
@@ -7,24 +7,72 @@
 //! while it is up, and stops it: once per cell, or around every run. Dropping the service stops it,
 //! so every way out of a cell stops it, including an error and an interruption.
 //!
+//! A run, in order: its predictors, its service (with a run lifetime), its command, its request (its
+//! body read from its file, if it has one), the stop of its service, and its record. Each
+//! prediction is paired with the run's value of the observation it predicts.
+//!
 //! The spec sets the measurement, the group and the conditions. A run's output may add observations
 //! and conditions; the spec's values win over the output's conditions, and an output may not use the
-//! names of the runner's own observations.
+//! names of the runner's own observations or of the spec's predictions.
 
 // Every public item is documented: a product that depends on ledgerbook reads this API in rustdoc.
 #![warn(missing_docs)]
 
 use std::ffi::OsString;
 use std::fmt;
-use std::io;
+use std::fs::File;
+use std::io::{self, Read};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use ledgerbook::domain::{Conditions, Direction, Observation, RunData, RunId, Value};
 use ledgerbook::error::RecordError;
 use ledgerbook::store::{record, RunStore};
-use ledgerbook_run::{command_line, read_run, Program, Service, ServiceState};
-use ledgerbook_spec::{Cell, Lifetime, Spec, SpecError, VERSION};
+use ledgerbook::unit::{convert, convertible};
+use ledgerbook_run::{command_line, read_run, Program, Service, ServiceState, Stopped};
+use ledgerbook_spec::{
+    BodySource, Cell, CellRequest, Lifetime, PredictionSpec, Spec, SpecError, VERSION,
+};
+
+/// The method of the request the [`HttpClient`] port sends, as the spec gives it.
+pub use ledgerbook_spec::Method;
+
+/// A request the [`HttpClient`] port sends: the spec's request for one cell, with its body's bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Request {
+    /// The method.
+    pub method: Method,
+    /// The URL.
+    pub url: String,
+    /// The body, when the request has one.
+    pub body: Option<Body>,
+}
+
+/// The body of a [`Request`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Body {
+    /// Its content type, such as `application/json`.
+    pub content_type: String,
+    /// Its bytes: the spec's `body`, or the contents of its `body_file`.
+    pub bytes: Vec<u8>,
+}
+
+impl Request {
+    /// A GET of `url`, with no body, such as the request that asks whether a service is ready.
+    pub fn get(url: &str) -> Request {
+        Request {
+            method: Method::Get,
+            url: url.to_string(),
+            body: None,
+        }
+    }
+}
+
+/// The largest body file the runner reads: 64 MiB (ADR 0017).
+pub const MAX_BODY_FILE: u64 = 64 * 1_048_576;
+
+/// The condition that records the path of the request's body file (ADR 0017).
+const HTTP_BODY_FILE: &str = "http_body_file";
 
 /// The observation names the runner records itself.
 const WALL_TIME: &str = "wall_time";
@@ -33,9 +81,11 @@ const PEAK_MEMORY: &str = "peak_memory";
 const HTTP_FIRST_BYTE: &str = "http_first_byte";
 const HTTP_TOTAL: &str = "http_total";
 const SERVICE_READY: &str = "service_ready";
-const BYTES_PER_MIB: f64 = 1_048_576.0;
+const SERVICE_PEAK_MEMORY: &str = "service_peak_memory";
+const SERVICE_PEAK_FOOTPRINT: &str = "service_peak_footprint";
 const MS: &str = "ms";
 const MIB: &str = "MiB";
+const BYTES: &str = "bytes";
 
 /// An observation the runner records itself in a spec run, besides what the command prints. The
 /// table [`RECORDED`] is what `ledgerbook schema` lists, and a test keeps it equal to what the
@@ -51,6 +101,38 @@ pub struct Recorded {
     pub better: &'static str,
     /// When the runner records it, for people.
     pub when: &'static str,
+    /// The only operating system it is recorded on, as `std::env::consts::OS` names it (such as
+    /// `macos`), or `None` when it is recorded on every system.
+    pub os: Option<&'static str>,
+    /// Whether runs of a spec can record it, on a system where it is recorded: false when the spec
+    /// lacks what it measures, such as a command or a request.
+    pub in_spec: fn(&Spec) -> bool,
+}
+
+impl Recorded {
+    /// Whether runs of `spec` record it on this system: the spec has what it measures, and this is
+    /// a system it is recorded on.
+    pub fn recorded_by(&self, spec: &Spec) -> bool {
+        self.os.is_none_or(|os| os == std::env::consts::OS) && (self.in_spec)(spec)
+    }
+}
+
+fn has_command(spec: &Spec) -> bool {
+    spec.has_command()
+}
+
+fn always(_: &Spec) -> bool {
+    true
+}
+
+fn has_run_service(spec: &Spec) -> bool {
+    spec.service
+        .as_ref()
+        .is_some_and(|service| service.lifetime == Lifetime::Run)
+}
+
+fn has_request(spec: &Spec) -> bool {
+    spec.http.is_some()
 }
 
 /// Every observation the runner records itself in a spec run.
@@ -61,6 +143,8 @@ pub const RECORDED: &[Recorded] = &[
         unit: Some(MS),
         better: "lower",
         when: "Whenever the command ran: the time from starting it until it ended.",
+        os: None,
+        in_spec: has_command,
     },
     Recorded {
         name: PEAK_MEMORY,
@@ -68,13 +152,17 @@ pub const RECORDED: &[Recorded] = &[
         unit: Some(MIB),
         better: "lower",
         when: "Whenever the command ran: the largest resident memory it used.",
+        os: None,
+        in_spec: has_command,
     },
     Recorded {
         name: PASSED,
         kind: "flag",
         unit: None,
         better: "none",
-        when: "Always: true when the command exited 0 in time, printed a run, and the spec's http request, if any, answered 2xx.",
+        when: "Always: true when the service, if any, was ready, the command, if any, exited 0 in time and printed a run, the spec's http request, if any, answered 2xx, and every predictor gave its number.",
+        os: None,
+        in_spec: always,
     },
     Recorded {
         name: SERVICE_READY,
@@ -82,6 +170,26 @@ pub const RECORDED: &[Recorded] = &[
         unit: Some(MS),
         better: "lower",
         when: "When the spec's service has lifetime run: the time from starting the service until its ready URL answered 2xx.",
+        os: None,
+        in_spec: has_run_service,
+    },
+    Recorded {
+        name: SERVICE_PEAK_MEMORY,
+        kind: "number",
+        unit: Some(MIB),
+        better: "lower",
+        when: "When the spec's service has lifetime run, whether the run passed or not: the largest resident memory of the service's own process, from its start until it was stopped. A process the service starts is not counted.",
+        os: None,
+        in_spec: has_run_service,
+    },
+    Recorded {
+        name: SERVICE_PEAK_FOOTPRINT,
+        kind: "number",
+        unit: Some(MIB),
+        better: "lower",
+        when: "On macOS only, when the spec's service has lifetime run, whether the run passed or not: the kernel's lifetime peak of the physical footprint of the service's own process, as /usr/bin/time -l reports it, read after it ended. It counts the GPU memory the process held, which resident memory does not. A process the service starts is not counted.",
+        os: Some("macos"),
+        in_spec: has_run_service,
     },
     Recorded {
         name: HTTP_FIRST_BYTE,
@@ -89,6 +197,8 @@ pub const RECORDED: &[Recorded] = &[
         unit: Some(MS),
         better: "lower",
         when: "When the spec has http and the run passed: the time from sending the request until the response headers arrived.",
+        os: None,
+        in_spec: has_request,
     },
     Recorded {
         name: HTTP_TOTAL,
@@ -96,6 +206,8 @@ pub const RECORDED: &[Recorded] = &[
         unit: Some(MS),
         better: "lower",
         when: "When the spec has http and the run passed: the time from sending the request until the whole body was read.",
+        os: None,
+        in_spec: has_request,
     },
 ];
 
@@ -116,11 +228,11 @@ pub struct RecordedRun {
 #[derive(Debug)]
 /// Why a spec could not be run to its end.
 pub enum RunnerError {
-    /// The spec cannot be run: its grid or its placeholders are wrong.
+    /// The spec cannot be run: its grid, its placeholders or its predictions are wrong.
     Spec(SpecError),
     /// A command could not be started. The runs recorded before it stay recorded.
     NotStarted(io::Error),
-    /// The service program could not be started, or its state could not be read.
+    /// The service program could not be started, or its state or its memory could not be read.
     ServiceNotStarted(io::Error),
     /// A run could not be stored.
     Record(RecordError),
@@ -157,7 +269,7 @@ impl From<SpecError> for RunnerError {
     }
 }
 
-/// The result of one GET request, with its two times (ADR 0007).
+/// The result of one HTTP request, with its two times (ADR 0007).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpReply {
     /// The HTTP status code.
@@ -168,18 +280,69 @@ pub struct HttpReply {
     pub total: Duration,
 }
 
-/// The port for an HTTP request, for the spec's `http` URL and its service's `ready` URL. The
+/// The port for an HTTP request, for the spec's `http` request and its service's `ready` URL. The
 /// adapter is `ledgerbook-http`; tests use a fake.
 pub trait HttpClient {
-    /// Requests `url` with a GET, for at most `limit`, and reads the whole body. An error means the
-    /// request did not complete.
-    fn get(&self, url: &str, limit: Duration) -> io::Result<HttpReply>;
+    /// Sends `request` with its method, and its body with its content type, for at most `limit`, and
+    /// reads the whole reply. An error means the request did not complete.
+    fn send(&self, request: &Request, limit: Duration) -> io::Result<HttpReply>;
 }
 
-/// A service that answered, still running, with the time it took to answer.
+/// Checks what a spec says about the runner's own observations, which the spec's parser cannot know:
+/// a prediction's name is not one the runner records, and its `of` is a number that runs of this
+/// spec record, in a unit its prediction converts to. [`Runner::run`] checks it before anything
+/// runs; a caller that only reads a spec checks it too, so a spec is refused when it is read.
+pub fn check(spec: &Spec) -> Result<(), SpecError> {
+    for prediction in &spec.predictions {
+        let name = &prediction.name;
+        if is_runner_name(name) {
+            return Err(SpecError::Invalid(format!(
+                "prediction name '{name}' is an observation the runner records"
+            )));
+        }
+        match RECORDED.iter().find(|r| r.name == prediction.of) {
+            Some(recorded) => {
+                let Some(unit) = recorded.unit else {
+                    return Err(SpecError::Invalid(format!(
+                        "prediction '{name}': of '{}' is a {}, not a number",
+                        recorded.name, recorded.kind
+                    )));
+                };
+                if !recorded.recorded_by(spec) {
+                    return Err(SpecError::Invalid(format!(
+                        "prediction '{name}': runs of this spec do not record '{}' ({})",
+                        recorded.name, recorded.when
+                    )));
+                }
+                check_units(prediction, unit)?;
+            }
+            None if !spec.has_command() => {
+                return Err(SpecError::Invalid(format!(
+                    "prediction '{name}': of '{}' is not an observation the runner records, and the spec has no command to print it",
+                    prediction.of
+                )));
+            }
+            // The command prints it; its unit is checked when it does.
+            None => {}
+        }
+    }
+    Ok(())
+}
+
+fn check_units(prediction: &PredictionSpec, of_unit: &str) -> Result<(), SpecError> {
+    if convertible(&prediction.unit, of_unit) {
+        Ok(())
+    } else {
+        Err(SpecError::Invalid(format!(
+            "prediction '{}': its unit '{}' is not the unit '{of_unit}' of '{}', and they are not both memory units (bytes, KiB, MiB, GiB)",
+            prediction.name, prediction.unit, prediction.of
+        )))
+    }
+}
+
+/// A service that is still running: it answered, or it did not and is held only to be stopped.
 struct Up {
-    /// Held, not read: dropping it stops the service.
-    _service: Box<dyn Service>,
+    service: Box<dyn Service>,
     ready_after: Duration,
 }
 
@@ -187,33 +350,58 @@ struct Up {
 enum Bring {
     NoService,
     Up(Up),
-    /// It exited, or was not ready in time. The reason is for people.
-    Down(String),
+    /// It exited, or was not ready in time. The reason is for people. The service is held so that
+    /// stopping it reads its memory.
+    Down {
+        reason: String,
+        service: Box<dyn Service>,
+    },
 }
 
-/// What one attempt at a command came to. A fact that was not measured is `None`.
+/// What one attempt at a run came to. A fact that was not measured is `None`.
 struct Attempt {
     elapsed: Option<Duration>,
     /// The largest resident memory of the command, in bytes.
     peak_memory: Option<u64>,
     /// The time the service took to answer, when it was started for this run.
     service_ready: Option<Duration>,
-    /// The request's times, when the spec names a URL and the request passed.
+    /// What the service used, when it was started for this run.
+    service: Option<Stopped>,
+    /// The request's times, when the spec names a request and it passed.
     http: Option<HttpReply>,
-    /// The run the command printed, when it passed; otherwise the reason it did not.
-    outcome: Result<RunData, String>,
+    /// The run the command printed (`None` for a spec without a command), when the run passed;
+    /// otherwise the reason it did not.
+    outcome: Result<Option<RunData>, String>,
+    /// Each prediction's number, in the predictor's unit, or why it has none; in the spec's order.
+    predictions: Vec<Result<f64, String>>,
 }
 
 impl Attempt {
     /// A run whose command never ran, because its service did not come up.
-    fn not_run(reason: String) -> Attempt {
+    fn not_run(reason: String, predictions: Vec<Result<f64, String>>) -> Attempt {
         Attempt {
             elapsed: None,
             peak_memory: None,
             service_ready: None,
+            service: None,
             http: None,
             outcome: Err(reason),
+            predictions,
         }
+    }
+
+    /// Why the run did not pass: the reason of its command, service or request, then of each
+    /// predictor that failed. `None` when it passed.
+    fn reason(&self) -> Option<String> {
+        let reasons: Vec<&str> = self
+            .outcome
+            .as_ref()
+            .err()
+            .into_iter()
+            .chain(self.predictions.iter().filter_map(|p| p.as_ref().err()))
+            .map(String::as_str)
+            .collect();
+        (!reasons.is_empty()).then(|| reasons.join("; "))
     }
 }
 
@@ -228,7 +416,7 @@ pub struct Runner<'a> {
     pub machine: Conditions,
     /// The SHA-256 of the spec's bytes, recorded with each run.
     pub spec_sha256: String,
-    /// How a URL is requested.
+    /// How a request is sent.
     pub http: &'a dyn HttpClient,
     /// How long to wait between two readiness requests.
     pub poll: Duration,
@@ -246,12 +434,13 @@ impl Runner<'_> {
         store: &mut dyn RunStore,
         progress: &mut dyn FnMut(&str),
     ) -> Result<Vec<RecordedRun>, RunnerError> {
+        check(spec)?;
         let cells = spec.cells()?;
         let total = cells.len();
         let mut recorded = Vec::new();
         for (index, cell) in cells.iter().enumerate() {
             let position = index + 1;
-            let argv = to_os(spec.command_for(cell)?);
+            let argv = spec.command_for(cell)?.map(to_os);
             // With a cell lifetime the service is up for the whole cell. It is stopped when this
             // value is dropped: at the end of the cell, or on any error.
             let shared = match spec.service.as_ref().map(|service| service.lifetime) {
@@ -259,17 +448,17 @@ impl Runner<'_> {
                 _ => None,
             };
             for warmup in 1..=spec.warmup {
-                self.go(spec, cell, &argv, shared.as_ref())?;
+                self.go(spec, cell, argv.as_deref(), shared.as_ref())?;
                 progress(&format!(
                     "cell {position}/{total} warm-up {warmup}/{}",
                     spec.warmup
                 ));
             }
             for repetition in 1..=spec.repeat {
-                let attempt = self.go(spec, cell, &argv, shared.as_ref())?;
-                let reason = attempt.outcome.as_ref().err().cloned();
+                let attempt = self.go(spec, cell, argv.as_deref(), shared.as_ref())?;
+                let reason = attempt.reason();
                 let passed = reason.is_none();
-                let data = self.run_data(spec, cell, &argv, attempt)?;
+                let data = self.run_data(spec, cell, argv.as_deref(), attempt)?;
                 let id = record(store, data).map_err(RunnerError::Record)?;
                 progress(&format!(
                     "cell {position}/{total} run {repetition}/{}: {} recorded as {}",
@@ -290,31 +479,73 @@ impl Runner<'_> {
         Ok(recorded)
     }
 
-    /// One attempt. With a run lifetime the service is started before it and stopped after it.
+    /// One attempt: the predictors, then the run. With a run lifetime the service is started before
+    /// the command and stopped after the request, and its peak memory is read as it stops.
     fn go(
         &self,
         spec: &Spec,
         cell: &Cell,
-        argv: &[OsString],
+        argv: Option<&[OsString]>,
         shared: Option<&Bring>,
     ) -> Result<Attempt, RunnerError> {
         if (self.interrupted)() {
             return Err(RunnerError::Interrupted);
         }
+        let predictions = self.predict(spec, cell)?;
         match shared {
-            Some(Bring::Down(reason)) => return Ok(Attempt::not_run(reason.clone())),
-            Some(_) => return self.attempt(spec, argv, None),
+            Some(Bring::Down { reason, .. }) => {
+                return Ok(Attempt::not_run(reason.clone(), predictions))
+            }
+            Some(_) => return self.attempt(spec, cell, argv, None, predictions),
             None => {}
         }
         match self.bring_up(spec, cell)? {
-            Bring::NoService => self.attempt(spec, argv, None),
-            Bring::Down(reason) => Ok(Attempt::not_run(reason)),
-            Bring::Up(up) => {
-                let attempt = self.attempt(spec, argv, Some(up.ready_after));
-                drop(up);
-                attempt
+            Bring::NoService => self.attempt(spec, cell, argv, None, predictions),
+            Bring::Down {
+                reason,
+                mut service,
+            } => {
+                let mut attempt = Attempt::not_run(reason, predictions);
+                attempt.service = Some(stop(service.as_mut())?);
+                Ok(attempt)
+            }
+            Bring::Up(mut up) => {
+                let attempt = self.attempt(spec, cell, argv, Some(up.ready_after), predictions);
+                // On an error the service is stopped when `up` is dropped.
+                let mut attempt = attempt?;
+                attempt.service = Some(stop(up.service.as_mut())?);
+                Ok(attempt)
             }
         }
+    }
+
+    /// Runs each predictor of the spec, and reads its number. A predictor that fails gives the
+    /// reason instead; only an interruption stops the spec.
+    fn predict(&self, spec: &Spec, cell: &Cell) -> Result<Vec<Result<f64, String>>, RunnerError> {
+        let mut numbers = Vec::new();
+        for prediction in &spec.predictions {
+            let argv = to_os(prediction.command_for(cell)?);
+            let name = &prediction.name;
+            let number = match self.program.execute(&argv, Some(spec.timeout)) {
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {
+                    return Err(RunnerError::Interrupted)
+                }
+                Err(error) => Err(format!(
+                    "the predictor of '{name}' could not be started: {error}"
+                )),
+                Ok(execution) if execution.timed_out => Err(format!(
+                    "the predictor of '{name}' was stopped after its time limit of {}",
+                    describe_timeout(spec.timeout)
+                )),
+                Ok(execution) if execution.code != Some(0) => Err(match execution.code {
+                    Some(code) => format!("the predictor of '{name}' exited with code {code}"),
+                    None => format!("the predictor of '{name}' was killed by a signal"),
+                }),
+                Ok(execution) => read_prediction(prediction, &execution.stdout),
+            };
+            numbers.push(number);
+        }
+        Ok(numbers)
     }
 
     /// Starts the spec's service for the cell and waits until its `ready` URL answers 2xx.
@@ -324,6 +555,7 @@ impl Runner<'_> {
             return Ok(Bring::NoService);
         };
         let argv = to_os(command);
+        let ready = Request::get(&service.ready);
         let started = Instant::now();
         let mut running = self
             .program
@@ -335,27 +567,33 @@ impl Runner<'_> {
             }
             match running.state().map_err(RunnerError::ServiceNotStarted)? {
                 ServiceState::Exited(code) => {
-                    return Ok(Bring::Down(match code {
-                        Some(code) => {
-                            format!("the service exited with code {code} before it was ready")
-                        }
-                        None => "the service was killed before it was ready".to_string(),
-                    }));
+                    return Ok(Bring::Down {
+                        reason: match code {
+                            Some(code) => {
+                                format!("the service exited with code {code} before it was ready")
+                            }
+                            None => "the service was killed before it was ready".to_string(),
+                        },
+                        service: running,
+                    });
                 }
                 ServiceState::Running => {}
             }
             let elapsed = started.elapsed();
             if elapsed >= service.ready_timeout {
-                return Ok(Bring::Down(format!(
-                    "the service was not ready after {}",
-                    describe_timeout(service.ready_timeout)
-                )));
+                return Ok(Bring::Down {
+                    reason: format!(
+                        "the service was not ready after {}",
+                        describe_timeout(service.ready_timeout)
+                    ),
+                    service: running,
+                });
             }
             let limit = (service.ready_timeout - elapsed).min(READY_REQUEST_LIMIT);
-            if let Ok(reply) = self.http.get(&service.ready, limit) {
+            if let Ok(reply) = self.http.send(&ready, limit) {
                 if (200..300).contains(&reply.status) {
                     return Ok(Bring::Up(Up {
-                        _service: running,
+                        service: running,
                         ready_after: started.elapsed(),
                     }));
                 }
@@ -364,77 +602,113 @@ impl Runner<'_> {
         }
     }
 
+    /// Runs the command, if the spec has one, and sends the request after it passes.
     fn attempt(
         &self,
         spec: &Spec,
-        argv: &[OsString],
+        cell: &Cell,
+        argv: Option<&[OsString]>,
         service_ready: Option<Duration>,
+        predictions: Vec<Result<f64, String>>,
     ) -> Result<Attempt, RunnerError> {
-        let execution =
-            self.program
+        let mut attempt = Attempt {
+            elapsed: None,
+            peak_memory: None,
+            service_ready,
+            service: None,
+            http: None,
+            outcome: Ok(None),
+            predictions,
+        };
+        if let Some(argv) = argv {
+            let execution = self
+                .program
                 .execute(argv, Some(spec.timeout))
                 .map_err(|error| match error.kind() {
                     io::ErrorKind::Interrupted => RunnerError::Interrupted,
                     _ => RunnerError::NotStarted(error),
                 })?;
-        let outcome = if execution.timed_out {
-            Err(format!(
-                "stopped after its time limit of {}",
-                describe_timeout(spec.timeout)
-            ))
-        } else if let Some(code) = execution.code.filter(|code| *code != 0) {
-            Err(format!("exit code {code}"))
-        } else if execution.code.is_none() {
-            Err("killed by a signal".to_string())
-        } else {
-            read_run(&execution.stdout, 0)
-                .map_err(|error| format!("its output is not a run: {error}"))
-                .and_then(
-                    |data| match data.observations.iter().find(|o| is_runner_name(&o.name)) {
-                        Some(clash) => Err(format!(
-                            "its output uses the name '{}', which the runner records",
-                            clash.name
-                        )),
-                        None => Ok(data),
+            attempt.elapsed = Some(execution.elapsed);
+            attempt.peak_memory = Some(execution.peak_memory);
+            attempt.outcome = if execution.timed_out {
+                Err(format!(
+                    "stopped after its time limit of {}",
+                    describe_timeout(spec.timeout)
+                ))
+            } else if let Some(code) = execution.code.filter(|code| *code != 0) {
+                Err(format!("exit code {code}"))
+            } else if execution.code.is_none() {
+                Err("killed by a signal".to_string())
+            } else {
+                read_run(&execution.stdout, 0)
+                    .map_err(|error| format!("its output is not a run: {error}"))
+                    .and_then(|data| {
+                        match data
+                            .observations
+                            .iter()
+                            .find(|o| is_reserved(spec, &o.name))
+                        {
+                            Some(clash) => Err(format!(
+                                "its output uses the name '{}', which the runner records",
+                                clash.name
+                            )),
+                            None => Ok(Some(data)),
+                        }
+                    })
+            };
+        }
+        if attempt.outcome.is_ok() {
+            if let Some(request) = spec.request_for(cell)? {
+                attempt.outcome = match with_bytes(request) {
+                    Err(reason) => Err(reason),
+                    Ok(request) => match self.http.send(&request, spec.timeout) {
+                        Ok(reply) if (200..300).contains(&reply.status) => {
+                            attempt.http = Some(reply);
+                            attempt.outcome
+                        }
+                        Ok(reply) => Err(format!("HTTP status {}", reply.status)),
+                        Err(error) => Err(format!("the HTTP request failed: {error}")),
                     },
-                )
-        };
-        let (outcome, http) = match (outcome, &spec.http) {
-            (Ok(output), Some(url)) => match self.http.get(url, spec.timeout) {
-                Ok(reply) if (200..300).contains(&reply.status) => (Ok(output), Some(reply)),
-                Ok(reply) => (Err(format!("HTTP status {}", reply.status)), None),
-                Err(error) => (Err(format!("the HTTP request failed: {error}")), None),
-            },
-            (outcome, _) => (outcome, None),
-        };
-        Ok(Attempt {
-            elapsed: Some(execution.elapsed),
-            peak_memory: Some(execution.peak_memory),
-            service_ready,
-            http,
-            outcome,
-        })
+                };
+            }
+        }
+        Ok(attempt)
     }
 
     fn run_data(
         &self,
         spec: &Spec,
         cell: &Cell,
-        argv: &[OsString],
+        argv: Option<&[OsString]>,
         attempt: Attempt,
     ) -> Result<RunData, RunnerError> {
-        let passed = attempt.outcome.is_ok();
+        let passed = attempt.reason().is_none();
         let mut conditions = Conditions::new();
         let mut observations = Vec::new();
-        if let Ok(output) = attempt.outcome {
+        if let Ok(Some(output)) = attempt.outcome {
             conditions.extend(output.conditions);
             observations.extend(output.observations);
         }
         conditions.extend(self.machine.clone());
         conditions.extend(spec.conditions_for(cell));
-        conditions.insert("command".to_string(), command_line(argv));
+        if let Some(argv) = argv {
+            conditions.insert("command".to_string(), command_line(argv));
+        }
         if let Some(service) = spec.service_command_for(cell)? {
             conditions.insert("service".to_string(), command_line(&to_os(service)));
+        }
+        if let Some(path) = spec
+            .request_for(cell)?
+            .as_ref()
+            .and_then(CellRequest::body_file)
+        {
+            conditions.insert(HTTP_BODY_FILE.to_string(), path.to_string());
+        }
+        for prediction in &spec.predictions {
+            conditions.insert(
+                prediction.condition(),
+                command_line(&to_os(prediction.command_for(cell)?)),
+            );
         }
         conditions.insert("spec_sha256".to_string(), self.spec_sha256.clone());
         conditions.insert("spec_version".to_string(), VERSION.to_string());
@@ -446,10 +720,16 @@ impl Runner<'_> {
             value: Value::Flag(passed),
         });
         if let Some(bytes) = attempt.peak_memory {
-            observations.push(number(PEAK_MEMORY, bytes as f64 / BYTES_PER_MIB, MIB));
+            observations.push(number(PEAK_MEMORY, mib(bytes), MIB));
         }
         if let Some(ready) = attempt.service_ready {
             observations.push(number(SERVICE_READY, ready.as_secs_f64() * 1000.0, MS));
+        }
+        if let Some(service) = attempt.service {
+            observations.push(number(SERVICE_PEAK_MEMORY, mib(service.peak_memory), MIB));
+            if let Some(bytes) = service.peak_footprint {
+                observations.push(number(SERVICE_PEAK_FOOTPRINT, mib(bytes), MIB));
+            }
         }
         if let Some(reply) = attempt.http {
             observations.push(number(
@@ -459,6 +739,8 @@ impl Runner<'_> {
             ));
             observations.push(number(HTTP_TOTAL, reply.total.as_secs_f64() * 1000.0, MS));
         }
+        let paired = pair(spec, &attempt.predictions, &observations)?;
+        observations.extend(paired);
         Ok(RunData {
             measurement: spec.measurement.clone(),
             group: spec.group_for(cell)?,
@@ -470,8 +752,105 @@ impl Runner<'_> {
     }
 }
 
+/// Stops a service and gives what it used.
+fn stop(service: &mut dyn Service) -> Result<Stopped, RunnerError> {
+    service.stop().map_err(RunnerError::ServiceNotStarted)
+}
+
+/// The request with its body's bytes: the text of `body`, or the contents of `body_file`, read
+/// now. A file that cannot be read, or is larger than [`MAX_BODY_FILE`], gives the reason instead.
+fn with_bytes(request: CellRequest) -> Result<Request, String> {
+    let body = match request.body {
+        None => None,
+        Some(body) => Some(Body {
+            content_type: body.content_type,
+            bytes: match body.source {
+                BodySource::Text(text) => text.into_bytes(),
+                BodySource::File(path) => read_body_file(&path)?,
+            },
+        }),
+    };
+    Ok(Request {
+        method: request.method,
+        url: request.url,
+        body,
+    })
+}
+
+/// Reads a body file, relative to the current folder, up to [`MAX_BODY_FILE`] bytes.
+fn read_body_file(path: &str) -> Result<Vec<u8>, String> {
+    let file = File::open(path)
+        .map_err(|error| format!("the body file '{path}' could not be read: {error}"))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_BODY_FILE + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("the body file '{path}' could not be read: {error}"))?;
+    if bytes.len() as u64 > MAX_BODY_FILE {
+        return Err(format!(
+            "the body file '{path}' is larger than the limit of {} MiB",
+            MAX_BODY_FILE / 1_048_576
+        ));
+    }
+    Ok(bytes)
+}
+
+/// Reads a predictor's number from its output: JSON, with a number at the prediction's pointer.
+fn read_prediction(prediction: &PredictionSpec, stdout: &[u8]) -> Result<f64, String> {
+    let name = &prediction.name;
+    let output: serde_json::Value = serde_json::from_slice(stdout)
+        .map_err(|error| format!("the predictor of '{name}' printed no JSON: {error}"))?;
+    output
+        .pointer(&prediction.value)
+        .and_then(serde_json::Value::as_f64)
+        .ok_or_else(|| {
+            format!(
+                "the output of the predictor of '{name}' has no number at '{}'",
+                prediction.value
+            )
+        })
+}
+
+/// Pairs each prediction that has a number with the run's value of its `of`, in the unit of `of`. A
+/// prediction whose `of` the run did not record is left out. An `of` that is not a number, or whose
+/// unit the prediction does not convert to, is an error of the spec.
+fn pair(
+    spec: &Spec,
+    predictions: &[Result<f64, String>],
+    observations: &[Observation],
+) -> Result<Vec<Observation>, RunnerError> {
+    let mut paired = Vec::new();
+    for (prediction, number) in spec.predictions.iter().zip(predictions) {
+        let Ok(predicted) = number else { continue };
+        let Some(measured) = observations.iter().find(|o| o.name == prediction.of) else {
+            continue;
+        };
+        let Value::Number { value, unit, .. } = &measured.value else {
+            return Err(RunnerError::Spec(SpecError::Invalid(format!(
+                "prediction '{}': of '{}' is not a number in the command's output",
+                prediction.name, prediction.of
+            ))));
+        };
+        check_units(prediction, unit)?;
+        let predicted =
+            convert(*predicted, &prediction.unit, unit).expect("units that convert give a number");
+        paired.push(Observation {
+            name: prediction.name.clone(),
+            value: Value::Predicted {
+                predicted,
+                measured: *value,
+                unit: unit.clone(),
+            },
+        });
+    }
+    Ok(paired)
+}
+
 fn to_os(words: Vec<String>) -> Vec<OsString> {
     words.into_iter().map(OsString::from).collect()
+}
+
+fn mib(bytes: u64) -> f64 {
+    convert(bytes as f64, BYTES, MIB).expect("bytes convert to MiB")
 }
 
 /// A number observation the runner records, where lower is better.
@@ -490,6 +869,11 @@ fn is_runner_name(name: &str) -> bool {
     RECORDED.iter().any(|recorded| recorded.name == name)
 }
 
+/// A name the command's output may not use: one the runner records, or a prediction's.
+fn is_reserved(spec: &Spec, name: &str) -> bool {
+    is_runner_name(name) || spec.predictions.iter().any(|p| p.name == name)
+}
+
 fn describe_timeout(limit: Duration) -> String {
     let millis = limit.as_millis();
     if millis.is_multiple_of(3_600_000) {
@@ -506,11 +890,11 @@ fn describe_timeout(limit: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use std::cell::{Cell as StdCell, RefCell};
-    use std::collections::VecDeque;
+    use std::collections::{BTreeMap, VecDeque};
     use std::rc::Rc;
 
     use ledgerbook::store::{Filter, RunStore};
-    use ledgerbook_run::Execution;
+    use ledgerbook_run::{Execution, Stopped};
     use ledgerbook_testkit::InMemoryStore;
 
     use super::*;
@@ -533,12 +917,27 @@ mod tests {
         /// It has already exited with this code when it is first asked.
         Exits(Option<i32>),
         CannotStart,
+        /// It runs, but its memory cannot be read when it stops.
+        Unreadable,
+        /// It runs, and gives no footprint when it stops, as on a system other than macOS.
+        NoFootprint,
     }
+
+    /// The peak memory every fake service reports when it is stopped: 3 MiB.
+    const SERVICE_BYTES: u64 = 3 * 1_048_576;
+
+    /// The peak footprint a fake service reports when it is stopped, unless it gives none: 5 MiB.
+    const FOOTPRINT_BYTES: u64 = 5 * 1_048_576;
 
     /// A service that logs its own stop, so the order of starts, runs and stops can be checked.
     struct FakeService {
         exit: Option<Option<i32>>,
         events: Rc<RefCell<Vec<String>>>,
+        stopped: bool,
+        /// Its memory cannot be read when it is stopped.
+        unreadable: bool,
+        /// Its footprint, as the port gives it.
+        footprint: Option<u64>,
     }
 
     impl Service for FakeService {
@@ -548,11 +947,25 @@ mod tests {
                 None => ServiceState::Running,
             })
         }
+
+        fn stop(&mut self) -> io::Result<Stopped> {
+            if !self.stopped {
+                self.stopped = true;
+                self.events.borrow_mut().push("stop".to_string());
+            }
+            if self.unreadable {
+                return Err(io::Error::other("no memory"));
+            }
+            Ok(Stopped {
+                peak_memory: SERVICE_BYTES,
+                peak_footprint: self.footprint,
+            })
+        }
     }
 
     impl Drop for FakeService {
         fn drop(&mut self) {
-            self.events.borrow_mut().push("stop".to_string());
+            let _ = self.stop();
         }
     }
 
@@ -561,7 +974,10 @@ mod tests {
         replies: RefCell<VecDeque<Reply>>,
         calls: RefCell<Vec<(Vec<String>, Option<Duration>)>>,
         services: RefCell<VecDeque<Svc>>,
-        /// "start <command>", "run" and "stop", in the order they happened.
+        /// The replies of each predictor, by its program. A predictor with no reply left prints
+        /// `{"total": 2}`.
+        predictors: RefCell<BTreeMap<String, VecDeque<Reply>>>,
+        /// "start <command>", "predict <program>", "run" and "stop", in the order they happened.
         events: Rc<RefCell<Vec<String>>>,
     }
 
@@ -581,6 +997,31 @@ mod tests {
         fn events(&self) -> Vec<String> {
             self.events.borrow().clone()
         }
+
+        fn with_predictor(self, program: &str, replies: Vec<Reply>) -> Self {
+            self.predictors
+                .borrow_mut()
+                .insert(program.to_string(), replies.into());
+            self
+        }
+
+        fn reply(reply: Reply) -> io::Result<Execution> {
+            match reply {
+                Reply::Finished {
+                    stdout,
+                    code,
+                    timed_out,
+                } => Ok(Execution {
+                    stdout: stdout.as_bytes().to_vec(),
+                    code,
+                    elapsed: Duration::from_millis(250),
+                    peak_memory: 2 * 1_048_576,
+                    timed_out,
+                }),
+                Reply::NotStarted => Err(io::Error::from(io::ErrorKind::NotFound)),
+                Reply::Interrupted => Err(io::Error::from(io::ErrorKind::Interrupted)),
+            }
+        }
     }
 
     impl Program for Scripted {
@@ -589,22 +1030,15 @@ mod tests {
                 .iter()
                 .map(|a| a.to_string_lossy().into_owned())
                 .collect();
+            let program: String = argv[0].to_string_lossy().into_owned();
+            if let Some(replies) = self.predictors.borrow_mut().get_mut(&program) {
+                self.events.borrow_mut().push(format!("predict {program}"));
+                return Self::reply(replies.pop_front().unwrap_or(ok(r#"{"total": 2}"#)));
+            }
             self.calls.borrow_mut().push((words, limit));
             self.events.borrow_mut().push("run".to_string());
             match self.replies.borrow_mut().pop_front() {
-                Some(Reply::Finished {
-                    stdout,
-                    code,
-                    timed_out,
-                }) => Ok(Execution {
-                    stdout: stdout.as_bytes().to_vec(),
-                    code,
-                    elapsed: Duration::from_millis(250),
-                    peak_memory: 2 * 1_048_576,
-                    timed_out,
-                }),
-                Some(Reply::NotStarted) => Err(io::Error::from(io::ErrorKind::NotFound)),
-                Some(Reply::Interrupted) => Err(io::Error::from(io::ErrorKind::Interrupted)),
+                Some(reply) => Self::reply(reply),
                 None => panic!("the program was started more often than scripted"),
             }
         }
@@ -627,6 +1061,12 @@ mod tests {
                     _ => None,
                 },
                 events: self.events.clone(),
+                stopped: false,
+                unreadable: matches!(behaviour, Svc::Unreadable),
+                footprint: match behaviour {
+                    Svc::NoFootprint => None,
+                    _ => Some(FOOTPRINT_BYTES),
+                },
             }))
         }
     }
@@ -652,8 +1092,8 @@ mod tests {
     struct NoHttp;
 
     impl HttpClient for NoHttp {
-        fn get(&self, url: &str, _: Duration) -> io::Result<HttpReply> {
-            panic!("no request was expected, got one for {url}")
+        fn send(&self, request: &Request, _: Duration) -> io::Result<HttpReply> {
+            panic!("no request was expected, got one for {}", request.url)
         }
     }
 
@@ -661,7 +1101,7 @@ mod tests {
     struct FixedHttp(u16);
 
     impl HttpClient for FixedHttp {
-        fn get(&self, _: &str, _: Duration) -> io::Result<HttpReply> {
+        fn send(&self, _: &Request, _: Duration) -> io::Result<HttpReply> {
             Ok(HttpReply {
                 status: self.0,
                 first_byte: Duration::from_millis(3),
@@ -925,7 +1365,7 @@ mod tests {
     }
 
     fn http_spec() -> Spec {
-        spec("http = \"http://example.test/ready\"")
+        spec("http = { url = \"http://example.test/ready\" }")
     }
 
     #[test]
@@ -981,7 +1421,7 @@ mod tests {
     fn a_request_is_made_only_after_a_command_that_passes() {
         struct Counting(std::cell::Cell<u32>);
         impl HttpClient for Counting {
-            fn get(&self, _: &str, _: Duration) -> io::Result<HttpReply> {
+            fn send(&self, _: &Request, _: Duration) -> io::Result<HttpReply> {
                 self.0.set(self.0.get() + 1);
                 Ok(HttpReply {
                     status: 200,
@@ -1027,7 +1467,7 @@ mod tests {
     struct NeverReady;
 
     impl HttpClient for NeverReady {
-        fn get(&self, _: &str, _: Duration) -> io::Result<HttpReply> {
+        fn send(&self, _: &Request, _: Duration) -> io::Result<HttpReply> {
             Err(io::Error::from(io::ErrorKind::ConnectionRefused))
         }
     }
@@ -1036,7 +1476,7 @@ mod tests {
     struct ReadyAfter(StdCell<u32>);
 
     impl HttpClient for ReadyAfter {
-        fn get(&self, _: &str, _: Duration) -> io::Result<HttpReply> {
+        fn send(&self, _: &Request, _: Duration) -> io::Result<HttpReply> {
             if self.0.get() > 0 {
                 self.0.set(self.0.get() - 1);
                 return Err(io::Error::from(io::ErrorKind::ConnectionRefused));
@@ -1281,8 +1721,10 @@ mod tests {
     #[test]
     fn the_table_of_recorded_observations_equals_what_a_full_run_records() {
         // A run with a service of run lifetime and an http request records every observation.
-        let text = format!("http = \"http://example.test/ready\"\n{SERVICE}lifetime = \"run\"\n");
-        let program = Scripted::with(six_ok());
+        let text = format!(
+            "http = {{ url = \"http://example.test/ready\" }}\n{SERVICE}lifetime = \"run\"\n{PREDICTOR}"
+        );
+        let program = Scripted::with(six_ok()).with_predictor("predict", vec![]);
         let mut store = InMemoryStore::default();
         let recorded = run_with_http(&spec(&text), &program, &FixedHttp(200), &mut store).unwrap();
         let run = store.get(recorded[0].id).unwrap();
@@ -1291,7 +1733,7 @@ mod tests {
             .data
             .observations
             .iter()
-            .filter(|o| o.name != "prompt_ms")
+            .filter(|o| o.name != "prompt_ms" && o.name != "estimate")
             .collect();
         let mut recorded_names: Vec<&str> = own.iter().map(|o| o.name.as_str()).collect();
         let mut listed: Vec<&str> = RECORDED.iter().map(|r| r.name).collect();
@@ -1329,5 +1771,662 @@ mod tests {
         names.dedup();
         assert_eq!(names.len(), before);
         assert!(RECORDED.iter().all(|r| !r.when.is_empty()));
+    }
+
+    // ---- predictions, a service's memory and a spec without a command (ADR 0015) ----
+
+    const PREDICTOR: &str = "[[prediction]]\nname = \"estimate\"\nof = \"service_peak_memory\"\ncommand = [\"predict\", \"{model}\"]\nvalue = \"/total\"\nunit = \"MiB\"\n";
+
+    /// A spec whose service has a run lifetime, with one predictor of the service's memory.
+    fn predicted_spec(predictor: &str) -> Spec {
+        spec(&format!("{SERVICE}lifetime = \"run\"\n{predictor}"))
+    }
+
+    fn observation(store: &InMemoryStore, id: RunId, name: &str) -> Option<Value> {
+        let run = store.get(id).unwrap();
+        run.data
+            .observations
+            .iter()
+            .find(|o| o.name == name)
+            .map(|o| o.value.clone())
+    }
+
+    /// An HTTP port that answers 200 and logs each request into the program's events: "ready" for
+    /// a GET of the ready URL, and "request METHOD BODY" for the spec's request.
+    struct LoggingHttp(Rc<RefCell<Vec<String>>>);
+
+    impl HttpClient for LoggingHttp {
+        fn send(&self, request: &Request, _: Duration) -> io::Result<HttpReply> {
+            let event = if request.url.ends_with("/health") {
+                "ready".to_string()
+            } else {
+                let body = request.body.as_ref().map_or(String::new(), |body| {
+                    format!(
+                        " {} {}",
+                        body.content_type,
+                        String::from_utf8_lossy(&body.bytes)
+                    )
+                });
+                format!("request {:?}{body}", request.method)
+            };
+            self.0.borrow_mut().push(event);
+            Ok(HttpReply {
+                status: 200,
+                first_byte: Duration::from_millis(1),
+                total: Duration::from_millis(2),
+            })
+        }
+    }
+
+    #[test]
+    fn a_run_is_its_predictors_its_service_its_command_its_request_its_stop_and_its_record() {
+        let text = format!(
+            "[http]\nurl = \"http://example.test/v1\"\nmethod = \"POST\"\nbody = '{{{{\"m\": \"{{model}}\"}}}}'\n{SERVICE}lifetime = \"run\"\n{PREDICTOR}"
+        );
+        let program = Scripted::with(six_ok()).with_predictor("predict", vec![]);
+        let http = LoggingHttp(program.events.clone());
+        let events = program.events.clone();
+        let mut store = InMemoryStore::default();
+        runner_with(&program, &http)
+            .run(&spec(&text), &mut store, &mut |line| {
+                if line.contains("recorded as") {
+                    events.borrow_mut().push("record".to_string());
+                }
+            })
+            .unwrap();
+        let events = program.events();
+        let warmup = [
+            "predict predict",
+            "start srv a",
+            "ready",
+            "run",
+            "request Post application/json {\"m\": \"a\"}",
+            "stop",
+        ];
+        assert_eq!(&events[..6], warmup, "{events:?}");
+        let mut recorded: Vec<&str> = warmup.to_vec();
+        recorded.push("record");
+        assert_eq!(&events[6..13], recorded, "{events:?}");
+    }
+
+    #[test]
+    fn a_prediction_is_paired_with_the_memory_of_the_service() {
+        let program = Scripted::with(six_ok()).with_predictor("predict", vec![]);
+        let mut store = InMemoryStore::default();
+        let recorded = run_with_http(
+            &predicted_spec(PREDICTOR),
+            &program,
+            &FixedHttp(200),
+            &mut store,
+        )
+        .unwrap();
+        assert!(recorded.iter().all(|run| run.passed));
+        assert_eq!(
+            observation(&store, recorded[0].id, "estimate"),
+            Some(Value::Predicted {
+                predicted: 2.0,
+                measured: 3.0,
+                unit: "MiB".into(),
+            })
+        );
+        assert_eq!(
+            observation(&store, recorded[0].id, "service_peak_memory"),
+            Some(Value::Number {
+                value: 3.0,
+                unit: "MiB".into(),
+                better: Direction::LowerIsBetter,
+            })
+        );
+        let run = store.get(recorded[2].id).unwrap();
+        assert_eq!(
+            run.data
+                .conditions
+                .get("prediction.estimate")
+                .map(String::as_str),
+            Some("predict b"),
+            "the predictor is a condition, with the grid values filled in"
+        );
+    }
+
+    #[test]
+    fn a_prediction_is_paired_with_an_observation_the_command_prints() {
+        let predictor = PREDICTOR
+            .replace("service_peak_memory", "prompt_ms")
+            .replace("MiB", "ms");
+        let program = Scripted::with(six_ok()).with_predictor(
+            "predict",
+            (0..6).map(|_| ok(r#"{"total": 9000}"#)).collect(),
+        );
+        let mut store = InMemoryStore::default();
+        let recorded = run_all(&spec(&predictor), &program, &mut store).unwrap();
+        assert_eq!(
+            observation(&store, recorded[0].id, "estimate"),
+            Some(Value::Predicted {
+                predicted: 9000.0,
+                measured: 8944.0,
+                unit: "ms".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn a_predicted_number_is_converted_to_the_memory_unit_of_what_it_predicts() {
+        let predictor = PREDICTOR.replace("unit = \"MiB\"", "unit = \"GiB\"");
+        let program = Scripted::with(six_ok())
+            .with_predictor("predict", (0..6).map(|_| ok(r#"{"total": 0.5}"#)).collect());
+        let mut store = InMemoryStore::default();
+        let recorded = run_with_http(
+            &predicted_spec(&predictor),
+            &program,
+            &FixedHttp(200),
+            &mut store,
+        )
+        .unwrap();
+        assert_eq!(
+            observation(&store, recorded[0].id, "estimate"),
+            Some(Value::Predicted {
+                predicted: 512.0,
+                measured: 3.0,
+                unit: "MiB".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn a_predictor_that_fails_fails_the_run_which_is_recorded_without_that_prediction() {
+        let failures = [
+            Reply::NotStarted,
+            Reply::Finished {
+                stdout: r#"{"total": 2}"#,
+                code: Some(4),
+                timed_out: false,
+            },
+            Reply::Finished {
+                stdout: "",
+                code: None,
+                timed_out: true,
+            },
+            ok("about 2 MiB"),
+            ok(r#"{"memory": 2}"#),
+            ok(r#"{"total": "2"}"#),
+        ];
+        for failure in failures {
+            // The warm-up's predictor works; the first recorded run's fails.
+            let program = Scripted::with(six_ok())
+                .with_predictor("predict", vec![ok(r#"{"total": 2}"#), failure]);
+            let mut messages = Vec::new();
+            let mut store = InMemoryStore::default();
+            let recorded = runner_with(&program, &FixedHttp(200))
+                .run(&predicted_spec(PREDICTOR), &mut store, &mut |line| {
+                    messages.push(line.to_string())
+                })
+                .unwrap();
+            assert!(!recorded[0].passed, "{messages:?}");
+            assert!(recorded[1].passed, "the next run has its own prediction");
+            let names = names(&store, recorded[0].id);
+            assert!(!names.contains(&"estimate".to_string()), "{names:?}");
+            assert!(
+                names.contains(&"service_peak_memory".to_string()),
+                "what was measured is kept: {names:?}"
+            );
+            assert!(
+                messages[1].contains("predictor of 'estimate'"),
+                "{messages:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_interruption_while_a_predictor_runs_stops_the_spec() {
+        let program = Scripted::default().with_predictor("predict", vec![Reply::Interrupted]);
+        let mut store = InMemoryStore::default();
+        let error = run_with_http(
+            &predicted_spec(PREDICTOR),
+            &program,
+            &FixedHttp(200),
+            &mut store,
+        )
+        .unwrap_err();
+        assert!(matches!(error, RunnerError::Interrupted), "{error:?}");
+        assert_eq!(program.events(), ["predict predict"]);
+    }
+
+    #[test]
+    fn a_prediction_of_a_run_that_was_not_measured_is_not_recorded() {
+        // The warm-up passes; the first recorded run's command fails, so it has no prompt_ms.
+        let failed = Reply::Finished {
+            stdout: "",
+            code: Some(3),
+            timed_out: false,
+        };
+        let replies = [ok(OUTPUT), failed]
+            .into_iter()
+            .chain((0..4).map(|_| ok(OUTPUT)))
+            .collect();
+        let program = Scripted::with(replies).with_predictor("predict", vec![]);
+        let predictor = PREDICTOR
+            .replace("service_peak_memory", "prompt_ms")
+            .replace("MiB", "ms");
+        let text = spec(&predictor);
+        let mut store = InMemoryStore::default();
+        let recorded = run_all(&text, &program, &mut store).unwrap();
+        assert!(!recorded[0].passed);
+        assert_eq!(
+            names(&store, recorded[0].id),
+            ["wall_time", "passed", "peak_memory"]
+        );
+    }
+
+    /// A spec whose run is its service and a POST to it: no command.
+    fn serviced_spec(lifetime: &str, extra: &str) -> Spec {
+        Spec::parse(&format!(
+            "spec = 1\nmeasurement = \"load\"\ntimeout = \"10m\"\nrepeat = 2\nwarmup = 1\n{extra}\n[http]\nurl = \"http://example.test/v1\"\nmethod = \"POST\"\nbody = \"hi {{model}}\"\n{SERVICE}lifetime = \"{lifetime}\"\n[grid]\nmodel = [\"a\", \"b\"]\n"
+        ))
+        .expect("a valid spec")
+    }
+
+    #[test]
+    fn a_spec_without_a_command_runs_its_service_and_its_request() {
+        let program = Scripted::default();
+        let http = LoggingHttp(program.events.clone());
+        let mut store = InMemoryStore::default();
+        let recorded = runner_with(&program, &http)
+            .run(&serviced_spec("run", ""), &mut store, &mut |_| {})
+            .unwrap();
+        assert_eq!(recorded.len(), 4);
+        assert!(recorded.iter().all(|run| run.passed));
+        assert_eq!(
+            &program.events()[..4],
+            [
+                "start srv a",
+                "ready",
+                "request Post application/json hi a",
+                "stop"
+            ]
+        );
+        assert!(program.calls.borrow().is_empty(), "no command was started");
+        assert_eq!(
+            names(&store, recorded[0].id),
+            [
+                "passed",
+                "service_ready",
+                "service_peak_memory",
+                "service_peak_footprint",
+                "http_first_byte",
+                "http_total"
+            ]
+        );
+        let run = store.get(recorded[0].id).unwrap();
+        assert!(!run.data.conditions.contains_key("command"));
+    }
+
+    #[test]
+    fn a_spec_without_a_command_does_not_pass_when_its_request_fails() {
+        let program = Scripted::default();
+        let mut store = InMemoryStore::default();
+        struct ReadyButRefused;
+        impl HttpClient for ReadyButRefused {
+            fn send(&self, request: &Request, _: Duration) -> io::Result<HttpReply> {
+                let status = if request.method == Method::Get {
+                    200
+                } else {
+                    503
+                };
+                Ok(HttpReply {
+                    status,
+                    first_byte: Duration::from_millis(1),
+                    total: Duration::from_millis(1),
+                })
+            }
+        }
+        let recorded = runner_with(&program, &ReadyButRefused)
+            .run(&serviced_spec("cell", ""), &mut store, &mut |_| {})
+            .unwrap();
+        assert!(recorded.iter().all(|run| !run.passed));
+    }
+
+    #[test]
+    fn the_peak_memory_of_a_service_is_recorded_only_with_a_run_lifetime() {
+        for (lifetime, expected) in [("run", true), ("cell", false)] {
+            let program = Scripted::with(six_ok());
+            let mut store = InMemoryStore::default();
+            let recorded = run_with_http(
+                &spec_with_service(lifetime),
+                &program,
+                &FixedHttp(200),
+                &mut store,
+            )
+            .unwrap();
+            assert_eq!(
+                names(&store, recorded[0].id).contains(&"service_peak_memory".to_string()),
+                expected,
+                "{lifetime}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_peak_memory_of_a_service_that_never_came_up_is_recorded_with_a_run_lifetime() {
+        let program = Scripted::default();
+        let text = format!("{SERVICE}lifetime = \"run\"\n").replace("5m", "1ms");
+        let mut store = InMemoryStore::default();
+        let recorded = run_with_http(&spec(&text), &program, &NeverReady, &mut store).unwrap();
+        assert!(recorded.iter().all(|run| !run.passed));
+        assert_eq!(
+            names(&store, recorded[0].id),
+            ["passed", "service_peak_memory", "service_peak_footprint"]
+        );
+    }
+
+    #[test]
+    fn a_service_whose_memory_cannot_be_read_stops_the_spec() {
+        let program = Scripted::with(six_ok()).with_services(vec![Svc::Unreadable]);
+        let mut store = InMemoryStore::default();
+        let error = run_with_http(
+            &spec_with_service("run"),
+            &program,
+            &FixedHttp(200),
+            &mut store,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(error, RunnerError::ServiceNotStarted(_)),
+            "{error:?}"
+        );
+        assert_eq!(program.events().last().map(String::as_str), Some("stop"));
+    }
+
+    #[test]
+    fn output_that_uses_a_prediction_name_is_a_failure() {
+        let clash = r#"{"measurement":"x","observations":[{"name":"estimate","kind":"number","value":1,"unit":"MiB","better":"lower"}]}"#;
+        let program = Scripted::with(vec![
+            ok(OUTPUT),
+            ok(clash),
+            ok(OUTPUT),
+            ok(OUTPUT),
+            ok(OUTPUT),
+            ok(OUTPUT),
+        ])
+        .with_predictor("predict", vec![]);
+        let mut store = InMemoryStore::default();
+        let recorded = run_with_http(
+            &predicted_spec(PREDICTOR),
+            &program,
+            &FixedHttp(200),
+            &mut store,
+        )
+        .unwrap();
+        assert!(!recorded[0].passed);
+    }
+
+    #[test]
+    fn a_prediction_the_runs_cannot_pair_is_refused_before_anything_runs() {
+        let cases = [
+            // The name is the runner's.
+            format!(
+                "{SERVICE}lifetime = \"run\"\n{}",
+                PREDICTOR.replace("name = \"estimate\"", "name = \"wall_time\"")
+            ),
+            // `passed` is a flag, not a number.
+            (format!(
+                "{SERVICE}lifetime = \"run\"\n{}",
+                PREDICTOR.replace("of = \"service_peak_memory\"", "of = \"passed\"")
+            )),
+            // A cell service's memory belongs to no run.
+            (format!("{SERVICE}lifetime = \"cell\"\n{PREDICTOR}")),
+            // No request, so no request times.
+            (format!(
+                "{SERVICE}lifetime = \"run\"\n{}",
+                PREDICTOR
+                    .replace("of = \"service_peak_memory\"", "of = \"http_total\"")
+                    .replace("MiB", "ms")
+            )),
+            // Milliseconds are not memory.
+            (format!(
+                "{SERVICE}lifetime = \"run\"\n{}",
+                PREDICTOR.replace("unit = \"MiB\"", "unit = \"ms\"")
+            )),
+        ];
+        for text in cases {
+            let spec = spec(&text);
+            assert!(
+                matches!(check(&spec), Err(SpecError::Invalid(_))),
+                "{text} should be refused"
+            );
+            let program = Scripted::default();
+            let error = run_with_http(
+                &spec,
+                &program,
+                &FixedHttp(200),
+                &mut InMemoryStore::default(),
+            )
+            .unwrap_err();
+            assert!(matches!(error, RunnerError::Spec(_)), "{error:?}");
+            assert!(program.events().is_empty(), "{text}: something ran");
+        }
+        // Without a command, `of` must be the runner's.
+        let printed = PREDICTOR.replace("service_peak_memory", "prompt_ms");
+        assert!(matches!(
+            check(&serviced_spec("run", &printed)),
+            Err(SpecError::Invalid(_))
+        ));
+        assert!(check(&serviced_spec("run", PREDICTOR)).is_ok());
+    }
+
+    #[test]
+    fn an_observation_the_command_prints_in_a_unit_the_prediction_cannot_take_stops_the_spec() {
+        let predictor = PREDICTOR.replace("service_peak_memory", "prompt_ms");
+        let spec = spec(&predictor);
+        assert!(
+            check(&spec).is_ok(),
+            "the command's unit is known only when it prints"
+        );
+        let program = Scripted::with(six_ok()).with_predictor("predict", vec![]);
+        let error = run_all(&spec, &program, &mut InMemoryStore::default()).unwrap_err();
+        assert!(
+            matches!(&error, RunnerError::Spec(SpecError::Invalid(detail)) if detail.contains("prompt_ms")),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn every_listed_observation_is_recorded_by_a_full_spec() {
+        let text = format!(
+            "http = {{ url = \"http://example.test/ready\" }}\n{SERVICE}lifetime = \"run\"\n"
+        );
+        let full = spec(&text);
+        assert!(RECORDED.iter().all(|r| (r.in_spec)(&full)));
+        let here: Vec<&str> = RECORDED
+            .iter()
+            .filter(|r| !r.recorded_by(&full))
+            .map(|r| r.name)
+            .collect();
+        let expected: &[&str] = if cfg!(target_os = "macos") {
+            &[]
+        } else {
+            &["service_peak_footprint"]
+        };
+        assert_eq!(here, expected, "only the footprint depends on the system");
+        let plain = spec("");
+        let in_plain: Vec<&str> = RECORDED
+            .iter()
+            .filter(|r| r.recorded_by(&plain))
+            .map(|r| r.name)
+            .collect();
+        assert_eq!(in_plain, ["wall_time", "peak_memory", "passed"]);
+    }
+
+    // ---- a service's footprint and a body read from a file (ADR 0017) ----
+
+    #[test]
+    fn the_footprint_of_a_service_is_recorded_with_a_run_lifetime_when_the_port_gives_it() {
+        for (lifetime, services, expected) in [
+            ("run", vec![], true),
+            ("cell", vec![], false),
+            ("run", vec![Svc::NoFootprint; 6], false),
+        ] {
+            let program = Scripted::with(six_ok()).with_services(services);
+            let mut store = InMemoryStore::default();
+            let recorded = run_with_http(
+                &spec_with_service(lifetime),
+                &program,
+                &FixedHttp(200),
+                &mut store,
+            )
+            .unwrap();
+            let footprint = observation(&store, recorded[0].id, "service_peak_footprint");
+            if expected {
+                assert_eq!(
+                    footprint,
+                    Some(Value::Number {
+                        value: 5.0,
+                        unit: "MiB".into(),
+                        better: Direction::LowerIsBetter,
+                    })
+                );
+                assert!(observation(&store, recorded[0].id, "service_peak_memory").is_some());
+            } else {
+                assert_eq!(footprint, None, "{lifetime}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_prediction_of_the_footprint_is_refused_where_it_is_not_recorded() {
+        let predictor = PREDICTOR.replace("service_peak_memory", "service_peak_footprint");
+        let result = check(&predicted_spec(&predictor));
+        if cfg!(target_os = "macos") {
+            assert!(result.is_ok(), "{result:?}");
+            let program = Scripted::with(six_ok()).with_predictor("predict", vec![]);
+            let mut store = InMemoryStore::default();
+            let recorded = run_with_http(
+                &predicted_spec(&predictor),
+                &program,
+                &FixedHttp(200),
+                &mut store,
+            )
+            .unwrap();
+            assert_eq!(
+                observation(&store, recorded[0].id, "estimate"),
+                Some(Value::Predicted {
+                    predicted: 2.0,
+                    measured: 5.0,
+                    unit: "MiB".into(),
+                })
+            );
+        } else {
+            assert!(
+                matches!(&result, Err(SpecError::Invalid(detail)) if detail.contains("service_peak_footprint")),
+                "{result:?}"
+            );
+        }
+        let cell = spec(&format!("{SERVICE}lifetime = \"cell\"\n{predictor}"));
+        assert!(matches!(check(&cell), Err(SpecError::Invalid(_))));
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("ledgerbook-runner-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A spec whose request is a POST of the file `body-{model}.json` in `dir`.
+    fn body_file_spec(dir: &std::path::Path) -> Spec {
+        spec(&format!(
+            "[http]\nurl = \"http://example.test/v1\"\nmethod = \"POST\"\nbody_file = \"{}/body-{{model}}.json\"\n",
+            dir.display()
+        ))
+    }
+
+    #[test]
+    fn a_body_file_is_read_with_its_placeholders_filled_in_and_its_path_recorded() {
+        let dir = scratch("body-file");
+        std::fs::write(dir.join("body-a.json"), "{\"prompt\": \"aaa\"}").unwrap();
+        std::fs::write(dir.join("body-b.json"), [0xff, 0x00, 0x62]).unwrap();
+        let program = Scripted::with(six_ok());
+        let http = LoggingHttp(program.events.clone());
+        let mut store = InMemoryStore::default();
+        let recorded = runner_with(&program, &http)
+            .run(&body_file_spec(&dir), &mut store, &mut |_| {})
+            .unwrap();
+        assert!(recorded.iter().all(|run| run.passed));
+        let events = program.events();
+        assert!(
+            events.contains(&"request Post application/json {\"prompt\": \"aaa\"}".to_string()),
+            "{events:?}"
+        );
+        assert!(
+            events.contains(&format!(
+                "request Post application/json {}",
+                String::from_utf8_lossy(&[0xff, 0x00, 0x62])
+            )),
+            "the bytes are sent as they are: {events:?}"
+        );
+        let run = store.get(recorded[2].id).unwrap();
+        let path = dir.join("body-b.json").display().to_string();
+        assert_eq!(
+            run.data.conditions.get("http_body_file"),
+            Some(&path),
+            "the path, with the grid values filled in, is a condition"
+        );
+        assert!(
+            !format!("{:?}", run.data).contains("aaa"),
+            "the contents are never recorded"
+        );
+    }
+
+    #[test]
+    fn a_missing_or_oversized_body_file_fails_the_run_and_says_why() {
+        let dir = scratch("body-file-bad");
+        // Cell a: no file. Cell b: one byte over the limit (a sparse file, so it costs no disk).
+        std::fs::File::create(dir.join("body-b.json"))
+            .unwrap()
+            .set_len(MAX_BODY_FILE + 1)
+            .unwrap();
+        let program = Scripted::with(six_ok());
+        let mut messages = Vec::new();
+        let mut store = InMemoryStore::default();
+        let recorded = runner_with(&program, &NoHttp)
+            .run(&body_file_spec(&dir), &mut store, &mut |line| {
+                messages.push(line.to_string())
+            })
+            .unwrap();
+        assert!(recorded.iter().all(|run| !run.passed), "{messages:?}");
+        assert!(
+            messages[1].contains("body-a.json") && messages[1].contains("could not be read"),
+            "{messages:?}"
+        );
+        assert!(
+            messages[4].contains("body-b.json") && messages[4].contains("larger than the limit"),
+            "{messages:?}"
+        );
+        let names = names(&store, recorded[0].id);
+        // As with any request that fails, the command's own output is not kept.
+        assert_eq!(names, ["wall_time", "passed", "peak_memory"]);
+        assert!(store
+            .get(recorded[0].id)
+            .unwrap()
+            .data
+            .conditions
+            .contains_key("http_body_file"));
+    }
+
+    #[test]
+    fn a_body_file_of_exactly_the_limit_is_sent() {
+        let dir = scratch("body-file-limit");
+        for model in ["a", "b"] {
+            std::fs::File::create(dir.join(format!("body-{model}.json")))
+                .unwrap()
+                .set_len(MAX_BODY_FILE)
+                .unwrap();
+        }
+        let program = Scripted::with(six_ok());
+        let mut store = InMemoryStore::default();
+        let recorded = runner_with(&program, &FixedHttp(200))
+            .run(&body_file_spec(&dir), &mut store, &mut |_| {})
+            .unwrap();
+        assert!(recorded.iter().all(|run| run.passed));
     }
 }
