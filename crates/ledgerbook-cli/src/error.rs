@@ -111,7 +111,7 @@ error_codes! {
     CliError::Summary(SummaryError::ZeroPrediction(_)) => "zero_prediction", CliError::Summary(SummaryError::ZeroPrediction("x".into()));
     CliError::Summary(SummaryError::NoFigures(_)) => "no_figures", CliError::Summary(SummaryError::NoFigures("x".into()));
     CliError::NoSuchGroup(_) => "no_such_group", CliError::NoSuchGroup("x".into());
-    CliError::NotNumeric(..) => "not_numeric", CliError::NotNumeric("x".into(), 1);
+    CliError::NotNumeric(..) | CliError::Summary(SummaryError::NotNumeric(_)) => "not_numeric", CliError::NotNumeric("x".into(), 1);
     CliError::Spec(SpecError::Invalid(_)) => "spec_invalid", CliError::Spec(SpecError::Invalid("x".into()));
     CliError::Spec(SpecError::Placeholder(_)) => "spec_placeholder", CliError::Spec(SpecError::Placeholder("x".into()));
     CliError::Spec(SpecError::TooLarge(_)) => "spec_too_large", CliError::Spec(SpecError::TooLarge(1001));

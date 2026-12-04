@@ -188,8 +188,16 @@ pub fn compare_groups(
         _ if !has_figures(a) || !has_figures(b) => {
             Err(SummaryError::NoFigures(observation.to_string()))
         }
+        _ if !is_comparable(a) || !is_comparable(b) => {
+            Err(SummaryError::NotNumeric(observation.to_string()))
+        }
         _ => Err(SummaryError::MixedKinds(observation.to_string())),
     }
+}
+
+/// Whether a group can be compared with another: it has numbers, or predictions.
+fn is_comparable(group: &GroupSummary) -> bool {
+    group.number.is_some() || group.predicted.is_some()
 }
 
 /// Whether a group has any figures of the observation: numbers, a prediction, or flags.
@@ -505,6 +513,23 @@ mod tests {
         }
     }
 
+    fn flag(id: i64, group: &str, value: bool) -> Run {
+        Run {
+            id: RunId(id),
+            data: RunData {
+                measurement: "m".into(),
+                group: Some(group.into()),
+                recorded_at_ms: 0,
+                conditions: Default::default(),
+                observations: vec![Observation {
+                    name: "ok".into(),
+                    value: Value::Flag(value),
+                }],
+                raw: None,
+            },
+        }
+    }
+
     #[test]
     fn summarise_groups_runs_and_skips_other_observations() {
         let runs = vec![
@@ -803,6 +828,27 @@ mod tests {
         assert_eq!(
             compare_groups("prompt_ms", &empty, &numbers),
             Err(SummaryError::NoFigures("prompt_ms".into()))
+        );
+    }
+
+    #[test]
+    fn a_group_of_flags_is_not_comparable_with_numbers_or_with_flags() {
+        let numbers = summarise(&[timed(1, "a", 1.0)], "prompt_ms", Runs::All)
+            .unwrap()
+            .remove(0);
+        let flags = summarise(&[flag(2, "b", true)], "ok", Runs::All)
+            .unwrap()
+            .remove(0);
+        let flags_again = summarise(&[flag(3, "c", true)], "ok", Runs::All)
+            .unwrap()
+            .remove(0);
+        assert_eq!(
+            compare_groups("prompt_ms", &numbers, &flags),
+            Err(SummaryError::NotNumeric("prompt_ms".into()))
+        );
+        assert_eq!(
+            compare_groups("ok", &flags, &flags_again),
+            Err(SummaryError::NotNumeric("ok".into()))
         );
     }
 

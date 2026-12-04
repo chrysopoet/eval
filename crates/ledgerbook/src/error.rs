@@ -113,6 +113,9 @@ pub enum SummaryError {
     /// A group to compare has no figures of this observation at all: every run was left out, or
     /// none carries it. Not a mix of kinds.
     NoFigures(String),
+    /// A group to compare has flags of this observation, but no numbers or predictions, so it
+    /// cannot be compared.
+    NotNumeric(String),
 }
 
 impl fmt::Display for SummaryError {
@@ -129,6 +132,10 @@ impl fmt::Display for SummaryError {
             Self::NoFigures(name) => write!(
                 f,
                 "observation '{name}' has no figures in one of the groups to compare"
+            ),
+            Self::NotNumeric(name) => write!(
+                f,
+                "observation '{name}' has no numbers or predictions in one of the groups to compare"
             ),
             Self::ZeroPrediction(name) => write!(
                 f,
