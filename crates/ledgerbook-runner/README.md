@@ -1,6 +1,6 @@
 # ledgerbook-runner
 
-The runner: it runs every cell of a [spec](../ledgerbook-spec/README.md), reads the run each command prints, and records it. It depends on [`ledgerbook`](../ledgerbook/README.md), [`ledgerbook-json`](../ledgerbook-json/README.md), [`ledgerbook-run`](../ledgerbook-run/README.md) and [`ledgerbook-spec`](../ledgerbook-spec/README.md), and on `serde_json` to read a predictor's output. It depends on no process, network or storage technology ([ADR 0006](../../docs/adr/0006-spec-and-runner.md)).
+The runner: it runs every cell of a [spec](../ledgerbook-spec/README.md), reads the run each command prints, and records it. It depends on [`ledgerbook`](../ledgerbook/README.md), [`ledgerbook-json`](../ledgerbook-json/README.md), [`ledgerbook-run`](../ledgerbook-run/README.md), [`ledgerbook-spec`](../ledgerbook-spec/README.md) and the core of [ampoule](https://github.com/chrysopoet/ampoule), and on `serde_json` to read a predictor's output. It depends on no process, network or storage technology ([ADR 0006](../../docs/adr/0006-spec-and-runner.md)).
 
 ## What a run does
 
@@ -46,7 +46,7 @@ The runner is composed by the program that uses it: it takes the ports, the cloc
 
 | Port | Is | Implemented by |
 |---|---|---|
-| `Program` | Starting programs and services | [`ledgerbook-run`](../ledgerbook-run/README.md) |
+| `Program` | Starting programs and services, and waiting until a service is ready (`wait_ready`, with the `ready` URL as the probe). ampoule's | ampoule's `ampoule-process` ([ADR 0022](../../docs/adr/0022-processes-through-ampoule.md)) |
 | `HttpClient` | One timed request (`Request`: a method, a URL and a body of bytes with its content type). Defined here | [`ledgerbook-http`](../ledgerbook-http/README.md) |
 | `RunStore` | Storing runs | [`ledgerbook-sqlite`](../ledgerbook-sqlite/README.md) |
 

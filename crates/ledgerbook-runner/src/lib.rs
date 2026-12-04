@@ -22,14 +22,15 @@ use std::ffi::OsString;
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Read};
-use std::thread;
 use std::time::{Duration, Instant};
+
+use ampoule::{wait_ready, Program, Readiness, Service, Start, Stopped};
 
 use ledgerbook::domain::{Conditions, Direction, Observation, RunData, RunId, Value};
 use ledgerbook::error::RecordError;
 use ledgerbook::store::{record, RunStore};
 use ledgerbook::unit::{convert, convertible};
-use ledgerbook_run::{command_line, read_run, Program, Service, ServiceState, Stopped};
+use ledgerbook_run::{command_line, read_run};
 use ledgerbook_spec::{
     BodySource, Cell, CellRequest, Lifetime, PredictionSpec, Spec, SpecError, VERSION,
 };
@@ -231,9 +232,9 @@ pub enum RunnerError {
     /// The spec cannot be run: its grid, its placeholders or its predictions are wrong.
     Spec(SpecError),
     /// A command could not be started. The runs recorded before it stay recorded.
-    NotStarted(io::Error),
+    NotStarted(ampoule::Error),
     /// The service program could not be started, or its state or its memory could not be read.
-    ServiceNotStarted(io::Error),
+    ServiceNotStarted(ampoule::Error),
     /// A run could not be stored.
     Record(RecordError),
     /// The user interrupted. What was running was stopped; the runs recorded before stay.
@@ -526,10 +527,10 @@ impl Runner<'_> {
         for prediction in &spec.predictions {
             let argv = to_os(prediction.command_for(cell)?);
             let name = &prediction.name;
-            let number = match self.program.execute(&argv, Some(spec.timeout)) {
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => {
-                    return Err(RunnerError::Interrupted)
-                }
+            let executed = Start::from_argv(&argv)
+                .and_then(|start| self.program.execute(&start, Some(spec.timeout)));
+            let number = match executed {
+                Err(ampoule::Error::Interrupted) => return Err(RunnerError::Interrupted),
                 Err(error) => Err(format!(
                     "the predictor of '{name}' could not be started: {error}"
                 )),
@@ -556,50 +557,53 @@ impl Runner<'_> {
         };
         let argv = to_os(command);
         let ready = Request::get(&service.ready);
-        let started = Instant::now();
+        let start = Start::from_argv(&argv).map_err(RunnerError::ServiceNotStarted)?;
+        let since = Instant::now();
         let mut running = self
             .program
-            .start_service(&argv)
+            .start(&start)
             .map_err(RunnerError::ServiceNotStarted)?;
-        loop {
-            if (self.interrupted)() {
-                return Err(RunnerError::Interrupted);
-            }
-            match running.state().map_err(RunnerError::ServiceNotStarted)? {
-                ServiceState::Exited(code) => {
-                    return Ok(Bring::Down {
-                        reason: match code {
-                            Some(code) => {
-                                format!("the service exited with code {code} before it was ready")
-                            }
-                            None => "the service was killed before it was ready".to_string(),
-                        },
-                        service: running,
-                    });
-                }
-                ServiceState::Running => {}
-            }
-            let elapsed = started.elapsed();
-            if elapsed >= service.ready_timeout {
-                return Ok(Bring::Down {
-                    reason: format!(
-                        "the service was not ready after {}",
-                        describe_timeout(service.ready_timeout)
-                    ),
-                    service: running,
-                });
-            }
-            let limit = (service.ready_timeout - elapsed).min(READY_REQUEST_LIMIT);
-            if let Ok(reply) = self.http.send(&ready, limit) {
-                if (200..300).contains(&reply.status) {
-                    return Ok(Bring::Up(Up {
-                        service: running,
-                        ready_after: started.elapsed(),
-                    }));
-                }
-            }
-            thread::sleep(self.poll);
-        }
+        // Ready when the `ready` URL answers 2xx. A request waits no longer than the time left.
+        let mut probe = |within: Duration| {
+            matches!(
+                self.http.send(&ready, within.min(READY_REQUEST_LIMIT)),
+                Ok(reply) if (200..300).contains(&reply.status)
+            )
+        };
+        let readiness = wait_ready(
+            running.as_mut(),
+            &mut probe,
+            since,
+            service.ready_timeout,
+            self.poll,
+            self.interrupted,
+        )
+        .map_err(|error| match error {
+            ampoule::Error::Interrupted => RunnerError::Interrupted,
+            other => RunnerError::ServiceNotStarted(other),
+        })?;
+        Ok(match readiness {
+            Readiness::Ready { after } => Bring::Up(Up {
+                service: running,
+                ready_after: after,
+            }),
+            Readiness::Exited { code } => Bring::Down {
+                reason: match code {
+                    Some(code) => {
+                        format!("the service exited with code {code} before it was ready")
+                    }
+                    None => "the service was killed before it was ready".to_string(),
+                },
+                service: running,
+            },
+            Readiness::NotReady => Bring::Down {
+                reason: format!(
+                    "the service was not ready after {}",
+                    describe_timeout(service.ready_timeout)
+                ),
+                service: running,
+            },
+        })
     }
 
     /// Runs the command, if the spec has one, and sends the request after it passes.
@@ -621,12 +625,11 @@ impl Runner<'_> {
             predictions,
         };
         if let Some(argv) = argv {
-            let execution = self
-                .program
-                .execute(argv, Some(spec.timeout))
-                .map_err(|error| match error.kind() {
-                    io::ErrorKind::Interrupted => RunnerError::Interrupted,
-                    _ => RunnerError::NotStarted(error),
+            let execution = Start::from_argv(argv)
+                .and_then(|start| self.program.execute(&start, Some(spec.timeout)))
+                .map_err(|error| match error {
+                    ampoule::Error::Interrupted => RunnerError::Interrupted,
+                    other => RunnerError::NotStarted(other),
                 })?;
             attempt.elapsed = Some(execution.elapsed);
             attempt.peak_memory = Some(execution.peak_memory);
@@ -893,8 +896,8 @@ mod tests {
     use std::collections::{BTreeMap, VecDeque};
     use std::rc::Rc;
 
+    use ampoule::{Execution, Reading, ServiceState};
     use ledgerbook::store::{Filter, RunStore};
-    use ledgerbook_run::{Execution, Stopped};
     use ledgerbook_testkit::InMemoryStore;
 
     use super::*;
@@ -941,20 +944,28 @@ mod tests {
     }
 
     impl Service for FakeService {
-        fn state(&mut self) -> io::Result<ServiceState> {
+        fn state(&mut self) -> Result<ServiceState, ampoule::Error> {
             Ok(match self.exit {
                 Some(code) => ServiceState::Exited(code),
                 None => ServiceState::Running,
             })
         }
 
-        fn stop(&mut self) -> io::Result<Stopped> {
+        fn memory(&mut self) -> Result<Option<Reading>, ampoule::Error> {
+            Ok(None)
+        }
+
+        fn tail(&mut self) -> Result<Vec<u8>, ampoule::Error> {
+            Ok(Vec::new())
+        }
+
+        fn stop(&mut self) -> Result<Stopped, ampoule::Error> {
             if !self.stopped {
                 self.stopped = true;
                 self.events.borrow_mut().push("stop".to_string());
             }
             if self.unreadable {
-                return Err(io::Error::other("no memory"));
+                return Err(ampoule::Error::Machine(io::Error::other("no memory")));
             }
             Ok(Stopped {
                 peak_memory: SERVICE_BYTES,
@@ -1005,7 +1016,7 @@ mod tests {
             self
         }
 
-        fn reply(reply: Reply) -> io::Result<Execution> {
+        fn reply(reply: Reply) -> Result<Execution, ampoule::Error> {
             match reply {
                 Reply::Finished {
                     stdout,
@@ -1013,24 +1024,36 @@ mod tests {
                     timed_out,
                 } => Ok(Execution {
                     stdout: stdout.as_bytes().to_vec(),
+                    stderr_tail: Vec::new(),
                     code,
                     elapsed: Duration::from_millis(250),
                     peak_memory: 2 * 1_048_576,
                     timed_out,
                 }),
-                Reply::NotStarted => Err(io::Error::from(io::ErrorKind::NotFound)),
-                Reply::Interrupted => Err(io::Error::from(io::ErrorKind::Interrupted)),
+                Reply::NotStarted => Err(ampoule::Error::not_started(io::Error::from(
+                    io::ErrorKind::NotFound,
+                ))),
+                Reply::Interrupted => Err(ampoule::Error::Interrupted),
             }
         }
     }
 
+    /// The command line of a start, as words.
+    fn words(start: &Start) -> Vec<String> {
+        std::iter::once(start.program())
+            .chain(start.arguments())
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    }
+
     impl Program for Scripted {
-        fn execute(&self, argv: &[OsString], limit: Option<Duration>) -> io::Result<Execution> {
-            let words = argv
-                .iter()
-                .map(|a| a.to_string_lossy().into_owned())
-                .collect();
-            let program: String = argv[0].to_string_lossy().into_owned();
+        fn execute(
+            &self,
+            start: &Start,
+            limit: Option<Duration>,
+        ) -> Result<Execution, ampoule::Error> {
+            let words = words(start);
+            let program: String = start.program().to_string_lossy().into_owned();
             if let Some(replies) = self.predictors.borrow_mut().get_mut(&program) {
                 self.events.borrow_mut().push(format!("predict {program}"));
                 return Self::reply(replies.pop_front().unwrap_or(ok(r#"{"total": 2}"#)));
@@ -1043,14 +1066,13 @@ mod tests {
             }
         }
 
-        fn start_service(&self, argv: &[OsString]) -> io::Result<Box<dyn Service>> {
-            let words: Vec<String> = argv
-                .iter()
-                .map(|a| a.to_string_lossy().into_owned())
-                .collect();
+        fn start(&self, start: &Start) -> Result<Box<dyn Service>, ampoule::Error> {
+            let words = words(start);
             let behaviour = self.services.borrow_mut().pop_front().unwrap_or(Svc::Up);
             if let Svc::CannotStart = behaviour {
-                return Err(io::Error::from(io::ErrorKind::NotFound));
+                return Err(ampoule::Error::not_started(io::Error::from(
+                    io::ErrorKind::NotFound,
+                )));
             }
             self.events
                 .borrow_mut()
