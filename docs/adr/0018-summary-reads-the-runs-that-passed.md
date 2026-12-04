@@ -2,7 +2,7 @@
 number: 0018
 title: "Summary and compare read the runs that passed"
 type: decision
-status: Proposed
+status: Approved
 date: 2026-12-04
 amends: [0006]
 needs: [0006, 0014]
