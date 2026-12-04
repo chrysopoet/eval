@@ -2,7 +2,7 @@
 number: 0019
 title: "Where the choice of runs is made, and a comparison of groups with no figures"
 type: decision
-status: Proposed
+status: Approved
 date: 2026-12-04
 amends: [0018]
 needs: [0014, 0018]
