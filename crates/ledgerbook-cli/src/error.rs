@@ -48,7 +48,7 @@ pub enum CliError {
     Summary(SummaryError),
     Measure(MeasureError),
     /// The service program of a spec could not be started.
-    ServiceNotStarted(io::Error),
+    ServiceNotStarted(ampoule::Error),
     Spec(SpecError),
     /// A spec file cannot be read: its path, and the reason.
     SpecUnreadable(String, io::Error),
@@ -117,10 +117,10 @@ error_codes! {
     CliError::Spec(SpecError::TooLarge(_)) => "spec_too_large", CliError::Spec(SpecError::TooLarge(1001));
     CliError::Spec(SpecError::NameClash(_)) => "spec_name_clash", CliError::Spec(SpecError::NameClash("x".into()));
     CliError::SpecUnreadable(..) => "spec_unreadable", CliError::SpecUnreadable("x".into(), io::Error::other("x"));
-    CliError::ServiceNotStarted(_) => "service_not_started", CliError::ServiceNotStarted(io::Error::other("x"));
+    CliError::ServiceNotStarted(_) => "service_not_started", CliError::ServiceNotStarted(ampoule::Error::Machine(io::Error::other("x")));
     CliError::Measure(MeasureError::Interrupted) => "interrupted", CliError::Measure(MeasureError::Interrupted);
     CliError::Measure(MeasureError::NoCommand) => "no_command", CliError::Measure(MeasureError::NoCommand);
-    CliError::Measure(MeasureError::NotStarted(_)) => "command_not_started", CliError::Measure(MeasureError::NotStarted(io::Error::other("x")));
+    CliError::Measure(MeasureError::NotStarted(_)) => "command_not_started", CliError::Measure(MeasureError::NotStarted(ampoule::Error::Machine(io::Error::other("x"))));
     CliError::Measure(MeasureError::Failed { .. }) => "command_failed", CliError::Measure(MeasureError::Failed { code: Some(1) });
     CliError::Measure(MeasureError::Output(_)) => "command_output_invalid", CliError::Measure(MeasureError::Output(JsonError::Malformed("x".into())));
     CliError::Workspace(WorkspaceError::NoHome) => "no_home", CliError::Workspace(WorkspaceError::NoHome);

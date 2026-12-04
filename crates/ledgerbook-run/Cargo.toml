@@ -1,17 +1,14 @@
 [package]
 name = "ledgerbook-run"
-description = "Command adapter of ledgerbook: runs a measurement command and reads its run from standard output."
+description = "Command adapter of ledgerbook: runs a measurement command through ampoule and reads its run from standard output."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+ampoule.workspace = true
 ledgerbook = { path = "../ledgerbook" }
 ledgerbook-json = { path = "../ledgerbook-json" }
-tempfile = "3"
 
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
+[dev-dependencies]
+ampoule-process.workspace = true

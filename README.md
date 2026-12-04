@@ -34,7 +34,7 @@ Every run is kept with its conditions. `compare` shows the spread of each group,
 | [`ledgerbook-cli`](crates/ledgerbook-cli/README.md) | The `ledgerbook` command |
 | [`ledgerbook-spec`](crates/ledgerbook-spec/README.md) | The spec format |
 | [`ledgerbook-runner`](crates/ledgerbook-runner/README.md) | Runs a spec and records each run |
-| [`ledgerbook-run`](crates/ledgerbook-run/README.md) | Starts commands and services |
+| [`ledgerbook-run`](crates/ledgerbook-run/README.md) | Runs a measurement command and reads its run; programs are started by [ampoule](https://github.com/chrysopoet/ampoule) |
 | [`ledgerbook-http`](crates/ledgerbook-http/README.md) | Times an HTTP request |
 | [`ledgerbook-json`](crates/ledgerbook-json/README.md) | The JSON form of a run |
 | [`ledgerbook-sqlite`](crates/ledgerbook-sqlite/README.md) | The SQLite store, and where a project's store is |

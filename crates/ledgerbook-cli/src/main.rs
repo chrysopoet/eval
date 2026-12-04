@@ -15,13 +15,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use ampoule_process::System;
 use clap::{Args, Parser, Subcommand};
 use ledgerbook::domain::{layer_conditions, Conditions, Run, RunId};
 use ledgerbook::error::SummaryError;
 use ledgerbook::store::{record, Filter, RunStore};
 use ledgerbook::summary::{self, GroupSummary, Runs};
 use ledgerbook_json as json;
-use ledgerbook_run::{machine_conditions, System};
+use ledgerbook_run::machine_conditions;
 use ledgerbook_runner::{Runner, RunnerError};
 use ledgerbook_spec::{sha256_hex, Spec};
 use ledgerbook_sqlite::SqliteStore;

@@ -10,10 +10,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use ampoule_process::System;
 use ledgerbook::domain::{Observation, RunData, Value};
 use ledgerbook::store::{record, Filter, RunStore};
 use ledgerbook::summary::{compare_groups, compare_numbers, summarise, Runs, Side};
-use ledgerbook_run::{machine_conditions, System};
+use ledgerbook_run::machine_conditions;
 use ledgerbook_runner::Runner;
 use ledgerbook_spec::{sha256_hex, Spec};
 use ledgerbook_sqlite::SqliteStore;
