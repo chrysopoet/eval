@@ -18,7 +18,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use clap::{Args, Parser, Subcommand};
 use ledgerbook::domain::{layer_conditions, Conditions, Run, RunId};
 use ledgerbook::store::{record, Filter, RunStore};
-use ledgerbook::summary::{self, GroupSummary};
+use ledgerbook::summary::{self, GroupSummary, Runs};
 use ledgerbook_json as json;
 use ledgerbook_run::{machine_conditions, System};
 use ledgerbook_runner::{Runner, RunnerError};
@@ -122,6 +122,10 @@ enum Command {
         observation: String,
         #[command(flatten)]
         filter: FilterArgs,
+        /// Read every run, including those that failed (`passed` false). Without it, failed runs are
+        /// left out of every observation but `passed`, and each group says how many (`not_passed`).
+        #[arg(long)]
+        include_failed: bool,
     },
     /// Compare two groups of one observation. Needs --measurement.
     Compare {
@@ -136,6 +140,10 @@ enum Command {
         b: String,
         #[command(flatten)]
         filter: FilterArgs,
+        /// Read every run, including those that failed (`passed` false). Without it, failed runs are
+        /// left out of every observation but `passed`, and each group says how many (`not_passed`).
+        #[arg(long)]
+        include_failed: bool,
     },
 }
 
@@ -303,12 +311,13 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
         Command::Summary {
             observation,
             filter,
+            include_failed,
         } => {
             let store = open()?;
             let runs = measurement_runs(&store, &filter)?;
             Ok(output::summary(
                 &observation,
-                &summary::summarise(&runs, &observation)?,
+                &summary::summarise(&runs, &observation, which_runs(include_failed))?,
             ))
         }
         Command::Compare {
@@ -316,10 +325,11 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             a,
             b,
             filter,
+            include_failed,
         } => {
             let store = open()?;
             let runs = measurement_runs(&store, &filter)?;
-            let groups = summary::summarise(&runs, &observation)?;
+            let groups = summary::summarise(&runs, &observation, which_runs(include_failed))?;
             let group_a = find_comparable(&groups, &a)?;
             let group_b = find_comparable(&groups, &b)?;
             let compared = summary::compare_groups(&observation, group_a, group_b)?;
@@ -351,6 +361,14 @@ fn store_file(asked_for: Option<PathBuf>) -> Result<(PathBuf, Option<FsHold>), C
     Ok((path, hold))
 }
 
+fn which_runs(include_failed: bool) -> Runs {
+    if include_failed {
+        Runs::All
+    } else {
+        Runs::Passed
+    }
+}
+
 fn find_comparable<'a>(
     groups: &'a [GroupSummary],
     key: &str,
@@ -360,7 +378,7 @@ fn find_comparable<'a>(
         .find(|group| group.key == key)
         .ok_or_else(|| CliError::NoSuchGroup(key.to_string()))?;
     if group.number.is_none() && group.predicted.is_none() {
-        return Err(CliError::NotNumeric(key.to_string()));
+        return Err(CliError::NotNumeric(key.to_string(), group.not_passed));
     }
     Ok(group)
 }

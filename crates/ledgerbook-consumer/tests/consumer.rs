@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use ledgerbook::domain::{Observation, RunData, Value};
 use ledgerbook::store::{record, Filter, RunStore};
-use ledgerbook::summary::{compare_groups, compare_numbers, summarise, Side};
+use ledgerbook::summary::{compare_groups, compare_numbers, summarise, Runs, Side};
 use ledgerbook_run::{machine_conditions, System};
 use ledgerbook_runner::Runner;
 use ledgerbook_spec::{sha256_hex, Spec};
@@ -121,7 +121,7 @@ fn a_product_finds_the_store_of_its_project_runs_a_spec_and_reads_the_results() 
                 == Some(std::env::consts::OS)),
         "every run says which machine it ran on"
     );
-    let groups = summarise(&runs, "wall_time").expect("summarise");
+    let groups = summarise(&runs, "wall_time", Runs::Passed).expect("summarise");
     let keys: Vec<&str> = groups.iter().map(|g| g.key.as_str()).collect();
     assert_eq!(keys, ["devstral", "qwen"]);
     let (a, b) = (
@@ -158,7 +158,7 @@ fn predictions_are_summarised_and_compared_through_the_library() {
         }
     }
     let runs = store.list(&Filter::default()).expect("list the runs");
-    let groups = summarise(&runs, "memory").expect("summarise");
+    let groups = summarise(&runs, "memory", Runs::Passed).expect("summarise");
     let keys: Vec<&str> = groups.iter().map(|g| g.key.as_str()).collect();
     assert_eq!(keys, ["new", "old"]);
     let new = groups[0].predicted.as_ref().expect("predictions");
@@ -227,7 +227,7 @@ fn a_predictor_of_the_memory_of_a_service_is_checked_with_a_spec_without_a_comma
     assert!(recorded.iter().all(|run| run.passed));
 
     let runs = store.list(&Filter::default()).expect("list the runs");
-    let groups = summarise(&runs, "memory_estimate").expect("summarise");
+    let groups = summarise(&runs, "memory_estimate", Runs::Passed).expect("summarise");
     let predicted = groups[0].predicted.as_ref().expect("predictions");
     assert_eq!(
         predicted.unit, "MiB",
@@ -245,4 +245,51 @@ fn a_directory_without_a_workspace_has_no_store_and_says_so_without_naming_a_com
     // The library's words are its own: they do not tell a caller to run a command it may not have.
     let text = error.to_string();
     assert!(!text.contains("init") && !text.contains("--db"), "{text}");
+}
+
+/// A run that failed keeps what it measured. Another product reads its group without it, and sees
+/// how many runs were left out.
+#[test]
+fn a_failed_run_is_left_out_of_a_summary_and_counted() {
+    let machine = Machine::new("failed-runs");
+    let mut store = SqliteStore::open(&machine.project.join("fit.db")).expect("open the store");
+    for (measured, passed) in [(110.0, true), (112.0, true), (300.0, false)] {
+        let run = RunData {
+            measurement: "fit".into(),
+            group: Some("formula".into()),
+            recorded_at_ms: 1_700_000_000_000,
+            conditions: Default::default(),
+            observations: vec![
+                Observation {
+                    name: "memory".into(),
+                    value: Value::Predicted {
+                        predicted: 100.0,
+                        measured,
+                        unit: "GB".into(),
+                    },
+                },
+                Observation {
+                    name: "passed".into(),
+                    value: Value::Flag(passed),
+                },
+            ],
+            raw: None,
+        };
+        record(&mut store, run).expect("record the run");
+    }
+    let runs = store.list(&Filter::default()).expect("list the runs");
+
+    let read = summarise(&runs, "memory", Runs::Passed).expect("summarise");
+    assert_eq!((read[0].runs, read[0].not_passed), (3, 1));
+    assert_eq!(
+        read[0].predicted.as_ref().expect("predictions").error.max,
+        12.0
+    );
+
+    let every = summarise(&runs, "memory", Runs::All).expect("summarise");
+    assert_eq!(every[0].not_passed, 0);
+    assert_eq!(
+        every[0].predicted.as_ref().expect("predictions").error.max,
+        200.0
+    );
 }

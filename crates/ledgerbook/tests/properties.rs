@@ -3,7 +3,7 @@
 
 use ledgerbook::domain::{check_name, Direction, Observation, Run, RunId, Value, MAX_NAME_LEN};
 use ledgerbook::error::{SummaryError, ValidationError};
-use ledgerbook::summary::{compare, spread, summarise};
+use ledgerbook::summary::{compare, spread, summarise, Runs};
 use ledgerbook_testkit::generate::{finite, valid_run};
 use ledgerbook_testkit::number_run;
 use ledgerbook_testkit::property;
@@ -155,7 +155,7 @@ fn the_errors_of_predictions_are_never_negative_and_bound_the_signed_errors() {
                     }
                 })
                 .collect();
-            match summarise(&runs, "memory") {
+            match summarise(&runs, "memory", Runs::Passed) {
                 Ok(groups) => {
                     prop_assert!(pairs.iter().all(|(predicted, _)| *predicted != 0.0));
                     let predicted = groups[0].predicted.as_ref().unwrap();

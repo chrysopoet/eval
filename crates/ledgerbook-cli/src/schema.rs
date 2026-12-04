@@ -130,10 +130,11 @@ fn definitions() -> Json {
             } },
         "error_spread": { "type": "object", "required": ["min", "median", "max"], "additionalProperties": false,
             "properties": { "min": { "type": "number" }, "median": { "type": "number" }, "max": { "type": "number" } } },
-        "group": { "type": "object", "required": ["group", "runs", "number", "flags", "predicted"], "additionalProperties": false,
+        "group": { "type": "object", "required": ["group", "runs", "not_passed", "number", "flags", "predicted"], "additionalProperties": false,
             "properties": {
                 "group": { "type": "string" },
-                "runs": { "type": "integer" },
+                "runs": { "type": "integer", "description": "How many runs the group has, the ones left out included." },
+                "not_passed": { "type": "integer", "description": "How many runs were left out because they failed (the observation `passed` is false); 0 when none, and with --include-failed. The figures below count the other runs. The observation `passed` is always read over every run. A group whose every run was left out has null figures." },
                 "number": nullable(json!({ "type": "object", "required": ["unit", "better", "count", "min", "median", "max"],
                     "additionalProperties": false,
                     "properties": { "unit": { "type": "string" }, "better": direction, "count": { "type": "integer" },
