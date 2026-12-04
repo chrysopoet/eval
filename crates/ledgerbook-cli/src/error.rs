@@ -53,7 +53,7 @@ pub enum CliError {
     /// A spec file cannot be read: its path, and the reason.
     SpecUnreadable(String, io::Error),
     NoSuchGroup(String),
-    NotNumeric(String),
+    NotNumeric(String, usize),
 }
 
 impl CliError {
@@ -83,7 +83,7 @@ impl CliError {
             | Self::SpecUnreadable(..)
             | Self::Measure(MeasureError::NoCommand)
             | Self::NoSuchGroup(_)
-            | Self::NotNumeric(_) => 2,
+            | Self::NotNumeric(..) => 2,
         }
     }
 }
@@ -109,8 +109,9 @@ error_codes! {
     CliError::Summary(SummaryError::MixedUnits(_)) => "mixed_units", CliError::Summary(SummaryError::MixedUnits("x".into()));
     CliError::Summary(SummaryError::OutOfRange(_)) => "out_of_range", CliError::Summary(SummaryError::OutOfRange("x".into()));
     CliError::Summary(SummaryError::ZeroPrediction(_)) => "zero_prediction", CliError::Summary(SummaryError::ZeroPrediction("x".into()));
+    CliError::Summary(SummaryError::NoFigures(_)) => "no_figures", CliError::Summary(SummaryError::NoFigures("x".into()));
     CliError::NoSuchGroup(_) => "no_such_group", CliError::NoSuchGroup("x".into());
-    CliError::NotNumeric(_) => "not_numeric", CliError::NotNumeric("x".into());
+    CliError::NotNumeric(..) => "not_numeric", CliError::NotNumeric("x".into(), 1);
     CliError::Spec(SpecError::Invalid(_)) => "spec_invalid", CliError::Spec(SpecError::Invalid("x".into()));
     CliError::Spec(SpecError::Placeholder(_)) => "spec_placeholder", CliError::Spec(SpecError::Placeholder("x".into()));
     CliError::Spec(SpecError::TooLarge(_)) => "spec_too_large", CliError::Spec(SpecError::TooLarge(1001));
@@ -152,10 +153,16 @@ impl fmt::Display for CliError {
                 write!(f, "the service could not be started: {error}")
             }
             Self::NoSuchGroup(name) => write!(f, "no group named '{name}' has that observation"),
-            Self::NotNumeric(name) => {
+            Self::NotNumeric(name, 0) => {
                 write!(
                     f,
                     "group '{name}' has no numbers or predictions for that observation"
+                )
+            }
+            Self::NotNumeric(name, left_out) => {
+                write!(
+                    f,
+                    "group '{name}' has no numbers or predictions for that observation: its {left_out} runs that did not pass were left out; pass --include-failed to read them"
                 )
             }
         }

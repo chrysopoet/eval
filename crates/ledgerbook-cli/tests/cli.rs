@@ -249,6 +249,140 @@ fn compare_names_a_missing_group() {
     assert!(String::from_utf8_lossy(&refused.stderr).contains("no group named 'nope'"));
 }
 
+impl Store {
+    /// Records one run of `measurement` with a `prompt_ms` observation and `passed`.
+    fn record_with_passed(&self, group: &str, value: f64, passed: bool) {
+        let run = format!(
+            r#"{{"measurement":"m","group":"{group}","observations":[{{"name":"prompt_ms","kind":"number","value":{value},"unit":"ms","better":"lower"}},{{"name":"passed","kind":"flag","value":{passed}}}]}}"#
+        );
+        let output = self.run(&["record"], &run);
+        assert!(output.status.success(), "{}", stderr(&output));
+    }
+
+    fn summary_of(&self, observation: &str, extra: &[&str]) -> Output {
+        let mut args = vec![
+            "--json",
+            "summary",
+            "--measurement",
+            "m",
+            "--observation",
+            observation,
+        ];
+        args.extend_from_slice(extra);
+        self.run(&args, "")
+    }
+}
+
+#[test]
+fn summary_leaves_out_failed_runs_and_says_how_many() {
+    let store = Store::new("summary-failed");
+    store.record_with_passed("g", 1.0, true);
+    store.record_with_passed("g", 3.0, true);
+    store.record_with_passed("g", 900.0, false);
+    let document = schema_document();
+
+    let left_out = store.summary_of("prompt_ms", &[]);
+    assert_matches(&document, "summary", &stdout(&left_out));
+    let group = &json_of(&stdout(&left_out))["groups"][0];
+    assert_eq!(
+        (&group["runs"], &group["not_passed"]),
+        (&3.into(), &1.into())
+    );
+    assert_eq!(group["number"]["count"], 2);
+    assert_eq!(group["number"]["max"], 3.0);
+
+    let all = store.summary_of("prompt_ms", &["--include-failed"]);
+    assert_matches(&document, "summary", &stdout(&all));
+    let group = &json_of(&stdout(&all))["groups"][0];
+    assert_eq!(
+        (&group["not_passed"], &group["number"]["count"]),
+        (&0.into(), &3.into())
+    );
+
+    let passed = json_of(&stdout(&store.summary_of("passed", &[])));
+    assert_eq!(passed["groups"][0]["flags"]["total"], 3);
+    assert_eq!(passed["groups"][0]["not_passed"], 0);
+
+    let text = store.run(
+        &[
+            "summary",
+            "--measurement",
+            "m",
+            "--observation",
+            "prompt_ms",
+        ],
+        "",
+    );
+    assert!(
+        stdout(&text).starts_with("g\truns=3\tnot_passed=1\tn=2\t"),
+        "{}",
+        stdout(&text)
+    );
+    let text = store.run(
+        &[
+            "summary",
+            "--measurement",
+            "m",
+            "--observation",
+            "prompt_ms",
+            "--include-failed",
+        ],
+        "",
+    );
+    assert!(
+        stdout(&text).starts_with("g\truns=3\tn=3\t"),
+        "{}",
+        stdout(&text)
+    );
+}
+
+#[test]
+fn a_group_whose_every_run_failed_is_listed_and_not_compared() {
+    let store = Store::new("summary-all-failed");
+    store.record_with_passed("bad", 5.0, false);
+    store.record_with_passed("good", 1.0, true);
+    let document = schema_document();
+
+    let summary = store.summary_of("prompt_ms", &[]);
+    assert_matches(&document, "summary", &stdout(&summary));
+    let groups = json_of(&stdout(&summary));
+    assert_eq!(groups["groups"][0]["group"], "bad");
+    assert_eq!(groups["groups"][0]["not_passed"], 1);
+    assert_eq!(groups["groups"][0]["number"], serde_json::Value::Null);
+
+    let compare = |extra: &[&str]| {
+        let mut args = vec![
+            "--json",
+            "compare",
+            "--measurement",
+            "m",
+            "--observation",
+            "prompt_ms",
+            "--a",
+            "good",
+            "--b",
+            "bad",
+        ];
+        args.extend_from_slice(extra);
+        store.run(&args, "")
+    };
+    let refused = compare(&[]);
+    assert_eq!(code(&refused), Some(2));
+    let error = json_of(&stderr(&refused));
+    assert_eq!(error["error"]["code"], "not_numeric");
+    assert!(error["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("--include-failed"));
+
+    let compared = compare(&["--include-failed"]);
+    assert_eq!(code(&compared), Some(0), "{}", stderr(&compared));
+    assert_matches(&document, "compare", &stdout(&compared));
+    let compared = json_of(&stdout(&compared));
+    assert_eq!(compared["a"]["not_passed"], 0);
+    assert_eq!(compared["b"]["not_passed"], 0);
+}
+
 /// A user's machine for the workspace tests: a home directory, and folders to work in.
 struct Machine {
     root: PathBuf,
@@ -529,9 +663,9 @@ fn every_data_command_prints_json_with_a_fixed_shape() {
         serde_json::json!({
             "observation": "prompt_ms",
             "groups": [
-                { "group": "fast", "runs": 3, "flags": null, "predicted": null,
+                { "group": "fast", "runs": 3, "not_passed": 0, "flags": null, "predicted": null,
                   "number": { "unit": "ms", "better": "lower", "count": 3, "min": 1.0, "median": 2.0, "max": 3.0 } },
-                { "group": "slow", "runs": 2, "flags": null, "predicted": null,
+                { "group": "slow", "runs": 2, "not_passed": 0, "flags": null, "predicted": null,
                   "number": { "unit": "ms", "better": "lower", "count": 2, "min": 10.0, "median": 11.0, "max": 12.0 } },
             ],
         })
@@ -1953,7 +2087,7 @@ fn summary_gives_the_error_and_the_signed_error_of_predictions() {
     assert_eq!(
         json_of(&stdout(&json))["groups"][0],
         serde_json::json!({
-            "group": "formula", "runs": 3, "number": null, "flags": null,
+            "group": "formula", "runs": 3, "not_passed": 0, "number": null, "flags": null,
             "predicted": {
                 "unit": "GB", "count": 3,
                 "error": { "min": 0.0, "median": 1.0, "max": 4.0 },

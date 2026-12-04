@@ -8,7 +8,7 @@ For each cell, in grid order: the warm-up runs (nothing is recorded), then the r
 
 A run is, in order: its predictors, its service (with `lifetime = "run"`), its command, its request, the stop of its service, and its record ([ADR 0015](../../docs/adr/0015-service-memory-requests-and-predictions.md)). A request with `body_file` reads the file when it is sent, relative to the current folder, up to `MAX_BODY_FILE` (64 MiB), and sends its bytes as they are ([ADR 0017](../../docs/adr/0017-service-footprint-and-request-body-file.md)). A spec without a command skips the command: the request is sent once the service is ready.
 
-A run fails when the command exits with a code other than 0, is stopped at its time limit, prints something that is not a run, or uses an observation name the runner records or a prediction's name; when the service is not ready; when the body file cannot be read or is over the limit; when the request answers outside 2xx; or when a predictor fails. A run that fails is recorded too, with `passed` false.
+A run fails when the command exits with a code other than 0, is stopped at its time limit, prints something that is not a run, or uses an observation name the runner records or a prediction's name; when the service is not ready; when the body file cannot be read or is over the limit; when the request answers outside 2xx; or when a predictor fails. A run that fails is recorded too, with `passed` false. `summary` and `compare` leave a failed run out of every observation but `passed` unless `--include-failed` is given ([ADR 0018](../../docs/adr/0018-summary-reads-the-runs-that-passed.md)).
 
 ## Observations
 

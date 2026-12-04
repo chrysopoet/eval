@@ -186,6 +186,7 @@ fn group_json(group: &GroupSummary) -> Json {
     json!({
         "group": group.key,
         "runs": group.runs,
+        "not_passed": group.not_passed,
         "number": group.number.as_ref().map(|n| json!({
             "unit": n.unit,
             "better": direction_name(n.better),
@@ -210,6 +211,9 @@ fn group_json(group: &GroupSummary) -> Json {
 
 fn group_line(group: &GroupSummary) -> String {
     let mut parts = vec![group.key.clone(), format!("runs={}", group.runs)];
+    if group.not_passed > 0 {
+        parts.push(format!("not_passed={}", group.not_passed));
+    }
     if let Some(number) = &group.number {
         let spread = &number.spread;
         parts.push(format!("n={}", spread.count));

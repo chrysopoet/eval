@@ -110,6 +110,9 @@ pub enum SummaryError {
     OutOfRange(String),
     /// A prediction of 0 in this observation: its relative error is not a number.
     ZeroPrediction(String),
+    /// A group to compare has no figures of this observation at all: every run was left out, or
+    /// none carries it. Not a mix of kinds.
+    NoFigures(String),
 }
 
 impl fmt::Display for SummaryError {
@@ -122,6 +125,10 @@ impl fmt::Display for SummaryError {
             Self::MixedUnits(name) => write!(
                 f,
                 "observation '{name}' has different units or directions in the same group"
+            ),
+            Self::NoFigures(name) => write!(
+                f,
+                "observation '{name}' has no figures in one of the groups to compare"
             ),
             Self::ZeroPrediction(name) => write!(
                 f,

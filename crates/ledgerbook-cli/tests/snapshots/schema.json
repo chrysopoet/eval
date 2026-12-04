@@ -29,6 +29,7 @@
                 "mixed_units",
                 "out_of_range",
                 "zero_prediction",
+                "no_figures",
                 "no_such_group",
                 "not_numeric",
                 "spec_invalid",
@@ -115,6 +116,10 @@
         "group": {
           "type": "string"
         },
+        "not_passed": {
+          "description": "How many runs were left out because they failed (the observation `passed` is false); 0 when none, and with --include-failed. The figures below count the other runs. The observation `passed` is always read over every run. A group whose every run was left out has null figures.",
+          "type": "integer"
+        },
         "number": {
           "anyOf": [
             {
@@ -193,12 +198,14 @@
           ]
         },
         "runs": {
+          "description": "How many runs the group has, the ones left out included.",
           "type": "integer"
         }
       },
       "required": [
         "group",
         "runs",
+        "not_passed",
         "number",
         "flags",
         "predicted"
