@@ -109,6 +109,7 @@ error_codes! {
     CliError::Summary(SummaryError::MixedUnits(_)) => "mixed_units", CliError::Summary(SummaryError::MixedUnits("x".into()));
     CliError::Summary(SummaryError::OutOfRange(_)) => "out_of_range", CliError::Summary(SummaryError::OutOfRange("x".into()));
     CliError::Summary(SummaryError::ZeroPrediction(_)) => "zero_prediction", CliError::Summary(SummaryError::ZeroPrediction("x".into()));
+    CliError::Summary(SummaryError::NoFigures(_)) => "no_figures", CliError::Summary(SummaryError::NoFigures("x".into()));
     CliError::NoSuchGroup(_) => "no_such_group", CliError::NoSuchGroup("x".into());
     CliError::NotNumeric(..) => "not_numeric", CliError::NotNumeric("x".into(), 1);
     CliError::Spec(SpecError::Invalid(_)) => "spec_invalid", CliError::Spec(SpecError::Invalid("x".into()));

@@ -29,6 +29,7 @@
                 "mixed_units",
                 "out_of_range",
                 "zero_prediction",
+                "no_figures",
                 "no_such_group",
                 "not_numeric",
                 "spec_invalid",

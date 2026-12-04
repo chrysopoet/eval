@@ -185,8 +185,16 @@ pub fn compare_groups(
                 signed_difference: Some(signed_difference),
             })
         }
+        _ if !has_figures(a) || !has_figures(b) => {
+            Err(SummaryError::NoFigures(observation.to_string()))
+        }
         _ => Err(SummaryError::MixedKinds(observation.to_string())),
     }
+}
+
+/// Whether a group has any figures of the observation: numbers, a prediction, or flags.
+fn has_figures(group: &GroupSummary) -> bool {
+    group.number.is_some() || group.predicted.is_some() || group.flags.is_some()
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -776,6 +784,29 @@ mod tests {
     }
 
     #[test]
+    fn a_group_with_no_figures_is_refused_as_no_figures_not_as_a_mix() {
+        let numbers = summarise(&[timed(1, "a", 1.0)], "prompt_ms", Runs::All)
+            .unwrap()
+            .remove(0);
+        let empty = GroupSummary {
+            key: "b".into(),
+            runs: 1,
+            not_passed: 1,
+            number: None,
+            flags: None,
+            predicted: None,
+        };
+        assert_eq!(
+            compare_groups("prompt_ms", &numbers, &empty),
+            Err(SummaryError::NoFigures("prompt_ms".into()))
+        );
+        assert_eq!(
+            compare_groups("prompt_ms", &empty, &numbers),
+            Err(SummaryError::NoFigures("prompt_ms".into()))
+        );
+    }
+
+    #[test]
     fn numbers_compare_as_before_and_have_no_signed_difference() {
         let a = summarise(
             &[timed(1, "a", 1.0), timed(2, "a", 2.0)],
@@ -923,10 +954,10 @@ mod tests {
         let bad = &groups[0];
         assert_eq!((bad.key.as_str(), bad.runs, bad.not_passed), ("bad", 2, 2));
         assert!(bad.number.is_none() && bad.flags.is_none() && bad.predicted.is_none());
-        // Comparing it is refused as a group with no figures, not a panic.
+        // Comparing it is refused as a group with no figures, not as a mix, and not a panic.
         assert_eq!(
             compare_groups("prompt_ms", bad, &groups[1]),
-            Err(SummaryError::MixedKinds("prompt_ms".into()))
+            Err(SummaryError::NoFigures("prompt_ms".into()))
         );
         // A group that carried no such observation at all stays unlisted.
         assert!(summarise(&runs, "missing", Runs::Passed)
