@@ -16,6 +16,8 @@ The `ledgerbook` command. It parses arguments, calls the other components and pr
 
 The spec format is in [`ledgerbook-spec`](../ledgerbook-spec/README.md), the observations a spec run records are in [`ledgerbook-runner`](../ledgerbook-runner/README.md), and the run format is in [`ledgerbook-json`](../ledgerbook-json/README.md).
 
+`summary` and `compare` leave out the runs that failed (`passed` false) from every observation but `passed`, and show how many as `not_passed` per group (a field in the text only when above 0, always in `--json`); `--include-failed` reads every run ([ADR 0018](../../docs/adr/0018-summary-reads-the-runs-that-passed.md)). A group whose every run was left out is listed with no figures, and `compare` refuses it with `not_numeric`.
+
 `list`, `summary` and `compare` take the filters `--measurement`, `--group` and `--condition KEY=VALUE` (which can be repeated). ledgerbook adds the conditions `os`, `arch` and `ledgerbook_version` to every run it records; the run's own conditions override them, and `--condition` overrides both. The machine's conditions are `machine_conditions` of [`ledgerbook-run`](../ledgerbook-run/README.md), and the order is `layer_conditions` of the core, so every program that records gives the same answer.
 
 ## Data and workspaces
