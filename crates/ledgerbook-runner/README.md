@@ -1,28 +1,41 @@
 # ledgerbook-runner
 
-The runner: it runs every cell of a [spec](../ledgerbook-spec/README.md), reads the run each command prints, and records it. It depends on [`ledgerbook`](../ledgerbook/README.md), [`ledgerbook-json`](../ledgerbook-json/README.md), [`ledgerbook-run`](../ledgerbook-run/README.md) and [`ledgerbook-spec`](../ledgerbook-spec/README.md), and on no process, network or storage technology ([ADR 0006](../../docs/adr/0006-spec-and-runner.md)).
+The runner: it runs every cell of a [spec](../ledgerbook-spec/README.md), reads the run each command prints, and records it. It depends on [`ledgerbook`](../ledgerbook/README.md), [`ledgerbook-json`](../ledgerbook-json/README.md), [`ledgerbook-run`](../ledgerbook-run/README.md) and [`ledgerbook-spec`](../ledgerbook-spec/README.md), and on `serde_json` to read a predictor's output. It depends on no process, network or storage technology ([ADR 0006](../../docs/adr/0006-spec-and-runner.md)).
 
 ## What a run does
 
 For each cell, in grid order: the warm-up runs (nothing is recorded), then the recorded runs. Each recorded run is stored as soon as it ends, so an interruption keeps the runs before it.
 
-A run fails when the command exits with a code other than 0, is stopped at its time limit, prints something that is not a run, or uses an observation name the runner records. A run that fails is recorded too, with `passed` false.
+A run is, in order: its predictors, its service (with `lifetime = "run"`), its command, its request, the stop of its service, and its record ([ADR 0015](../../docs/adr/0015-service-memory-requests-and-predictions.md)). A request with `body_file` reads the file when it is sent, relative to the current folder, up to `MAX_BODY_FILE` (64 MiB), and sends its bytes as they are ([ADR 0017](../../docs/adr/0017-service-footprint-and-request-body-file.md)). A spec without a command skips the command: the request is sent once the service is ready.
+
+A run fails when the command exits with a code other than 0, is stopped at its time limit, prints something that is not a run, or uses an observation name the runner records or a prediction's name; when the service is not ready; when the body file cannot be read or is over the limit; when the request answers outside 2xx; or when a predictor fails. A run that fails is recorded too, with `passed` false.
 
 ## Observations
 
-`ledgerbook schema` lists, under `observations`, what the runner records with every run: each name, its unit and when it is recorded. The list is the table `RECORDED`, and a test keeps it equal to what a run records ([ADR 0006](../../docs/adr/0006-spec-and-runner.md), [ADR 0007](../../docs/adr/0007-observers.md), [ADR 0008](../../docs/adr/0008-services.md)).
+`ledgerbook schema` lists, under `observations`, what the runner records with every run: each name, its unit, when it is recorded, and `os`, the only system it is recorded on when it is not every system (`service_peak_footprint`: `macos`). The list is the table `RECORDED`, and a test keeps it equal to what a run records ([ADR 0006](../../docs/adr/0006-spec-and-runner.md), [ADR 0007](../../docs/adr/0007-observers.md), [ADR 0008](../../docs/adr/0008-services.md)).
 
-The run's own observations come first. They may not use these names. `passed` is false, and the run is recorded all the same, when the command fails.
+The run's own observations come first. They may not use these names. `passed` is false, and the run is recorded all the same, when the command fails. Each prediction comes last.
+
+## Predictions
+
+Each `[[prediction]]` runs its predictor through the `Program` port before each run, warm-up runs included, with the spec's time limit. The number at its JSON Pointer is recorded as a `predicted` observation, paired with the run's value of `of`, in the unit of `of` (memory units are converted by the core's `unit::convert`).
+
+- **A predictor that fails** (cannot be started, exits with a failure, is stopped at the limit, prints no JSON, or has no number at the pointer) fails the run: it is recorded with `passed` false and without that prediction. What was measured is kept. The reason goes to standard error. Only an interruption stops the spec.
+- **When `of` has no value in the run,** the prediction is not recorded.
+- **`check(spec)`** refuses, before anything runs, a prediction whose name the runner records, whose `of` is not a number or is never recorded by this spec's runs on this system (`Recorded::recorded_by`: `in_spec` and `os` of the table, so a prediction of `service_peak_footprint` is refused off macOS), or whose unit does not convert to that of `of`. An `of` the command prints is checked when it prints it; a unit that does not convert, or a value that is not a number, then stops the spec with a spec error.
+- **The predictor** is recorded as the condition `prediction.NAME`, as written, with the grid values filled in.
 
 ## Conditions
 
-In order of precedence: the command's output, the machine's, the spec's and the grid's, then `command`, `service`, `spec_sha256` and `spec_version`, which the runner sets. `command` and `service` are the spec's commands as written, with the grid values filled in.
+In order of precedence: the command's output, the machine's, the spec's and the grid's, then `command`, `service`, `http_body_file`, `prediction.NAME`, `spec_sha256` and `spec_version`, which the runner sets. `command`, `service` and `prediction.NAME` are the spec's commands as written, with the grid values filled in; a spec without a command has no `command`. `http_body_file` is the path of the request's body file, with the grid values filled in; its contents are never recorded.
 
 ## Services
 
-With a `[service]` the runner starts it, polls its `ready` URL until it answers 2xx, runs the command while it is up, requests `http`, and stops it ([ADR 0008](../../docs/adr/0008-services.md)). With `lifetime = "cell"` this is once per cell, with `"run"` around every run. The service is stopped on every way out of a cell, because dropping it stops it.
+With a `[service]` the runner starts it, polls its `ready` URL until it answers 2xx, runs the command while it is up, sends the `http` request, and stops it ([ADR 0008](../../docs/adr/0008-services.md)). With `lifetime = "cell"` this is once per cell, with `"run"` around every run. The service is stopped on every way out of a cell, because dropping it stops it.
 
-- **It exits, or is not ready in time:** the runs it was for are recorded as not passed, with only `passed`, and the spec goes on to the next cell.
+- **With `lifetime = "run"`,** stopping the service gives its peak memory, recorded as `service_peak_memory`, whether the run passed or not ([ADR 0015](../../docs/adr/0015-service-memory-requests-and-predictions.md)). On macOS it also gives the service's peak footprint, recorded as `service_peak_footprint` ([ADR 0017](../../docs/adr/0017-service-footprint-and-request-body-file.md)); on other systems the port gives none, and none is recorded. A memory that cannot be read stops the spec, as a service that cannot be started does.
+
+- **It exits, or is not ready in time:** the runs it was for are recorded as not passed, with only `passed` (and, with a run lifetime, `service_peak_memory` and, on macOS, `service_peak_footprint`), and the spec goes on to the next cell.
 - **Its program cannot be started:** the spec stops, and the runs before it stay.
 
 ## Use as a library
@@ -34,11 +47,11 @@ The runner is composed by the program that uses it: it takes the ports, the cloc
 | Port | Is | Implemented by |
 |---|---|---|
 | `Program` | Starting programs and services | [`ledgerbook-run`](../ledgerbook-run/README.md) |
-| `HttpClient` | One timed GET request. Defined here | [`ledgerbook-http`](../ledgerbook-http/README.md) |
+| `HttpClient` | One timed request (`Request`: a method, a URL and a body of bytes with its content type). Defined here | [`ledgerbook-http`](../ledgerbook-http/README.md) |
 | `RunStore` | Storing runs | [`ledgerbook-sqlite`](../ledgerbook-sqlite/README.md) |
 
 The caller also passes the clock, the machine's conditions, the spec's hash, how long to wait between readiness requests, and a function that says whether the user interrupted.
 
 ## Test
 
-Tests use fakes for all three ports. The fake program logs starts, runs and stops in order, so the tests check when a service is started and stopped. No test starts a process or opens a socket.
+Tests use fakes for all three ports. The fake program logs predictors, starts, runs and stops in order, and a fake HTTP port logs its requests into the same log, so the tests check the order of a run, when a service is started and stopped, each way a predictor fails, the pairing and conversion of predictions, a run without a command, the footprint only with a run lifetime and only when the port gives it, and a body file read with its placeholders, its path recorded, and a missing or oversized file failing the run. The body-file tests write small (or sparse) files in the temporary folder. No test starts a process or opens a socket.

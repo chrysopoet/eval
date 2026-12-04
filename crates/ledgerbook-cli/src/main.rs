@@ -399,8 +399,9 @@ enum SpecAction {
     },
     /// Run every cell of a spec: its warm-up runs, then its recorded runs. Each run is stored as it
     /// finishes, and progress goes to standard error. A run that does not pass is recorded too. A
-    /// `[service]` in the spec is started before the command and stopped after it. Ctrl-C stops what
-    /// is running and exits 130.
+    /// `[service]` in the spec is started before the command and stopped after it, and each
+    /// `[[prediction]]` runs its predictor before the run. Ctrl-C stops what is running and exits
+    /// 130.
     Run {
         /// The spec file (TOML).
         file: PathBuf,
@@ -408,10 +409,13 @@ enum SpecAction {
 }
 
 /// Reads a spec file, checks it, and returns it with its text (which identifies it in the store).
+/// The runner checks what the spec says of the observations it records, so `spec check` refuses
+/// what `spec run` would.
 fn load_spec(file: &Path) -> Result<(Spec, String), CliError> {
     let text = fs::read_to_string(file)
         .map_err(|error| CliError::SpecUnreadable(file.display().to_string(), error))?;
     let spec = Spec::parse(&text)?;
+    ledgerbook_runner::check(&spec)?;
     Ok((spec, text))
 }
 

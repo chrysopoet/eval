@@ -1,6 +1,6 @@
 # ledgerbook-http
 
-The HTTP adapter of the runner's `HttpClient` port: one timed GET request. It depends on [`ledgerbook-runner`](../ledgerbook-runner/README.md) only, and uses `ureq` ([ADR 0007](../../docs/adr/0007-observers.md)).
+The HTTP adapter of the runner's `HttpClient` port: one timed request, a GET, or a POST with its body's bytes and its `Content-Type`. It depends on [`ledgerbook-runner`](../ledgerbook-runner/README.md) only, and uses `ureq` ([ADR 0007](../../docs/adr/0007-observers.md), [ADR 0015](../../docs/adr/0015-service-memory-requests-and-predictions.md), [ADR 0017](../../docs/adr/0017-service-footprint-and-request-body-file.md)).
 
 - **The time limit** covers the whole request. A request that is slower is an error at the limit.
 - **A status outside 2xx is a reply,** not an error. The runner decides what it means.
@@ -9,4 +9,4 @@ The HTTP adapter of the runner's `HttpClient` port: one timed GET request. It de
 
 ## Test
 
-Tests serve fixed responses from a local socket on a thread: a 200 with a body, a 500, a refused connection, and a response slower than the limit. No test uses the network.
+Tests serve fixed responses from a local socket on a thread: a 200 with a body, a 500, a refused connection, and a response slower than the limit. Others read the request as it arrived: a POST with its body (bytes that are not UTF-8 text) and content type, a POST without a body, and a GET. No test uses the network.

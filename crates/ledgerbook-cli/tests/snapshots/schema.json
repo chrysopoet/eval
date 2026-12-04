@@ -375,10 +375,17 @@
             "additionalProperties": false,
             "properties": {
               "command": {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ]
               },
               "group": {
                 "anyOf": [
@@ -394,6 +401,16 @@
                 "additionalProperties": {
                   "type": "string"
                 },
+                "type": "object"
+              },
+              "predictions": {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "description": "Each prediction's predictor, by its name.",
                 "type": "object"
               },
               "service": {
@@ -414,7 +431,8 @@
               "params",
               "group",
               "command",
-              "service"
+              "service",
+              "predictions"
             ],
             "type": "object"
           },
@@ -671,12 +689,13 @@
     "type": "object"
   },
   "observations": {
-    "description": "What `spec run` records with every run, besides what the command prints. Read one back with `summary` or `compare`, as --observation NAME. A command may not use these names.",
+    "description": "What `spec run` records with every run, besides what the command prints. Read one back with `summary` or `compare`, as --observation NAME. A command may not use these names. os, when not null, is the only operating system an observation is recorded on.",
     "recorded": [
       {
         "better": "lower",
         "kind": "number",
         "name": "wall_time",
+        "os": null,
         "recorded": "Whenever the command ran: the time from starting it until it ended.",
         "unit": "ms"
       },
@@ -684,6 +703,7 @@
         "better": "lower",
         "kind": "number",
         "name": "peak_memory",
+        "os": null,
         "recorded": "Whenever the command ran: the largest resident memory it used.",
         "unit": "MiB"
       },
@@ -691,20 +711,39 @@
         "better": "none",
         "kind": "flag",
         "name": "passed",
-        "recorded": "Always: true when the command exited 0 in time, printed a run, and the spec's http request, if any, answered 2xx.",
+        "os": null,
+        "recorded": "Always: true when the service, if any, was ready, the command, if any, exited 0 in time and printed a run, the spec's http request, if any, answered 2xx, and every predictor gave its number.",
         "unit": null
       },
       {
         "better": "lower",
         "kind": "number",
         "name": "service_ready",
+        "os": null,
         "recorded": "When the spec's service has lifetime run: the time from starting the service until its ready URL answered 2xx.",
         "unit": "ms"
       },
       {
         "better": "lower",
         "kind": "number",
+        "name": "service_peak_memory",
+        "os": null,
+        "recorded": "When the spec's service has lifetime run, whether the run passed or not: the largest resident memory of the service's own process, from its start until it was stopped. A process the service starts is not counted.",
+        "unit": "MiB"
+      },
+      {
+        "better": "lower",
+        "kind": "number",
+        "name": "service_peak_footprint",
+        "os": "macos",
+        "recorded": "On macOS only, when the spec's service has lifetime run, whether the run passed or not: the kernel's lifetime peak of the physical footprint of the service's own process, as /usr/bin/time -l reports it, read after it ended. It counts the GPU memory the process held, which resident memory does not. A process the service starts is not counted.",
+        "unit": "MiB"
+      },
+      {
+        "better": "lower",
+        "kind": "number",
         "name": "http_first_byte",
+        "os": null,
         "recorded": "When the spec has http and the run passed: the time from sending the request until the response headers arrived.",
         "unit": "ms"
       },
@@ -712,6 +751,7 @@
         "better": "lower",
         "kind": "number",
         "name": "http_total",
+        "os": null,
         "recorded": "When the spec has http and the run passed: the time from sending the request until the whole body was read.",
         "unit": "ms"
       }
@@ -824,10 +864,22 @@
   "spec": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
-    "description": "A TOML file. `ledgerbook spec run FILE` runs it over its grid; each run is recorded.",
+    "anyOf": [
+      {
+        "required": [
+          "command"
+        ]
+      },
+      {
+        "required": [
+          "service"
+        ]
+      }
+    ],
+    "description": "A TOML file. `ledgerbook spec run FILE` runs it over its grid; each run is recorded. Rules across fields are checked when the spec is read and are not in this schema: placeholders name grid parameters, a grid parameter is not also a condition, the grid has at most 1000 cells, prediction names are unique and are neither an observation the runner records nor any prediction's `of`, `of` is a number this spec's runs record on this system, and the units of a prediction and its `of` are the same or both memory units.",
     "properties": {
       "command": {
-        "description": "The program and its arguments; no shell. `{name}` is replaced by the cell's value of grid parameter `name`.",
+        "description": "The program and its arguments; no shell. `{name}` is replaced by the cell's value of grid parameter `name`. It may be left out when the spec has a service: the run is then the service, its request and its predictions.",
         "items": {
           "type": "string"
         },
@@ -869,13 +921,131 @@
         "type": "string"
       },
       "http": {
-        "description": "A URL the runner requests with a GET after each command that passes; its timings are recorded (ADR 0007).",
-        "pattern": "^https?://\\S+$",
-        "type": "string"
+        "additionalProperties": false,
+        "dependentSchemas": {
+          "body": {
+            "properties": {
+              "method": {
+                "const": "POST"
+              }
+            },
+            "required": [
+              "method"
+            ]
+          },
+          "body_file": {
+            "properties": {
+              "method": {
+                "const": "POST"
+              }
+            },
+            "required": [
+              "method"
+            ]
+          },
+          "content_type": {
+            "anyOf": [
+              {
+                "required": [
+                  "body"
+                ]
+              },
+              {
+                "required": [
+                  "body_file"
+                ]
+              }
+            ]
+          }
+        },
+        "description": "A request the runner sends after each command that passes, or, without a command, once the service is ready; its timings are recorded (ADR 0007, ADR 0015).",
+        "not": {
+          "required": [
+            "body",
+            "body_file"
+          ]
+        },
+        "properties": {
+          "body": {
+            "description": "The body, only with POST. Placeholders as in command, so a literal brace is {{ or }}. Not with body_file.",
+            "type": "string"
+          },
+          "body_file": {
+            "description": "The path of a file whose bytes are the body, only with POST, relative to the folder the spec is run from. Placeholders as in command. Read when the request is sent, up to 64 MiB; a file that cannot be read, or is larger, fails the run. The path, not the contents, is recorded as the condition http_body_file (ADR 0017). Not with body.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "content_type": {
+            "description": "The type of the body; only with body or body_file. Default: application/json.",
+            "pattern": "^[!-~]([ -~]*[!-~])?$",
+            "type": "string"
+          },
+          "method": {
+            "description": "GET (default) or POST.",
+            "enum": [
+              "GET",
+              "POST"
+            ]
+          },
+          "url": {
+            "description": "The URL; literal, no placeholders.",
+            "pattern": "^https?://\\S+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
       },
       "measurement": {
         "pattern": "^[A-Za-z0-9_.-]{1,128}$",
         "type": "string"
+      },
+      "prediction": {
+        "description": "Predictors (ADR 0015). Each runs before every run, prints JSON, and its number is recorded as a predicted observation against the run's value of `of`.",
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "description": "The predictor and its arguments; no shell. Placeholders as in command. It prints JSON on standard output.",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "name": {
+              "description": "The recorded observation, of kind predicted. Its predictor is the condition prediction.NAME.",
+              "pattern": "^[A-Za-z0-9_.-]{1,117}$",
+              "type": "string"
+            },
+            "of": {
+              "description": "The observation whose value is the measured number: one the runner records, or one the command prints. A number.",
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+              "type": "string"
+            },
+            "unit": {
+              "description": "The unit of the predicted number. It is converted to the unit of `of` when both are memory units (bytes, KiB, MiB, GiB).",
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "value": {
+              "description": "A JSON Pointer (RFC 6901) to the predicted number in the predictor's output.",
+              "pattern": "^(/([^~]|~[01])*)*$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "of",
+            "command",
+            "value",
+            "unit"
+          ],
+          "type": "object"
+        },
+        "type": "array"
       },
       "repeat": {
         "description": "Recorded runs per cell.",
@@ -937,7 +1107,6 @@
     "required": [
       "spec",
       "measurement",
-      "command",
       "timeout",
       "repeat"
     ],

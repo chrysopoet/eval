@@ -9,6 +9,7 @@ The core of the product: what a measurement is, and the rules for recording and 
 | `domain` | `RunData` and `Run`, `Observation`, `Value` (the kinds), `Direction`, `Conditions`, and the validation of a run |
 | `store` | The `RunStore` port (`insert`, `get`, `list`), the `Filter`, and `record`, the one way a run enters a store |
 | `summary` | `spread`, `compare` and `summarise`: a group's spread, and `compare_groups`, the comparison of two groups |
+| `unit` | `convert` and `convertible`: the one rule for giving a number in another unit. Memory units (`bytes`, `KiB`, `MiB`, `GiB`) convert by powers of 1,024; other units only to themselves ([ADR 0015](../../docs/adr/0015-service-memory-requests-and-predictions.md)) |
 | `error` | The errors of each, as variants a caller can match |
 
 ## Use as a library

@@ -10,6 +10,8 @@ ledgerbook = { path = "../ledgerbook" }
 ledgerbook-json = { path = "../ledgerbook-json" }
 ledgerbook-run = { path = "../ledgerbook-run" }
 ledgerbook-spec = { path = "../ledgerbook-spec" }
+# A predictor prints JSON, and its number is read with a JSON Pointer (ADR 0015).
+serde_json.workspace = true
 
 [dev-dependencies]
 ledgerbook-testkit = { path = "../ledgerbook-testkit" }

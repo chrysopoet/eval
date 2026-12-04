@@ -46,11 +46,29 @@ pub enum ServiceState {
     Exited(Option<i32>),
 }
 
+/// What a stopped service used (ADR 0015, ADR 0017).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stopped {
+    /// The largest resident memory of the service's own process, from its start until it ended, in
+    /// bytes. A process the service started is not counted.
+    pub peak_memory: u64,
+    /// On macOS, the kernel's lifetime peak of the physical footprint of the service's own process,
+    /// in bytes (`ri_lifetime_max_phys_footprint`, as `/usr/bin/time -l` reports it). It counts the
+    /// GPU memory the process held, which resident memory does not. Read after the process has
+    /// ended and before it is reaped, so it covers its whole life. `None` on every other system.
+    pub peak_footprint: Option<u64>,
+}
+
 /// A service started for a measurement. Dropping it stops the service and everything it started, so
 /// no code path can forget to stop it.
 pub trait Service {
     /// Whether the service is still running, and with what code it ended if it is not.
     fn state(&mut self) -> io::Result<ServiceState>;
+
+    /// Stops the service and everything it started, waits until its process has ended, and returns
+    /// what it used. A service that has already ended is not an error. An error means its memory
+    /// could not be read; the service is stopped all the same.
+    fn stop(&mut self) -> io::Result<Stopped>;
 }
 
 /// The port for starting programs. The system adapter is [`System`]; tests use a fake that can fail
@@ -64,6 +82,10 @@ pub trait Program {
     /// Starts a program that keeps running, and returns without waiting for it.
     fn start_service(&self, argv: &[OsString]) -> io::Result<Box<dyn Service>>;
 }
+
+/// Whether the footprint of a service's process is read when it ends: a service's is, a command's
+/// is not, because nothing records it.
+const FOOTPRINT: bool = true;
 
 /// How often a running program is checked against its time limit and for an interruption.
 const POLL: Duration = Duration::from_millis(5);
@@ -132,7 +154,12 @@ impl Program for System {
             .stdout(Stdio::null())
             .stderr(Stdio::inherit());
         let (child, group) = platform::spawn(&mut command)?;
-        Ok(Box::new(Running { child, group }))
+        Ok(Box::new(Running {
+            child,
+            group,
+            ended: None,
+            stopped: None,
+        }))
     }
 }
 
@@ -141,35 +168,86 @@ fn split(argv: &[OsString]) -> io::Result<(&OsString, &[OsString])> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no command"))
 }
 
-/// A service started by [`System`].
+/// A service started by [`System`]. Its first process is reaped by [`platform::try_reap`] and
+/// [`platform::reap`], which read its peak memory and footprint as they do; never through `Child`.
 struct Running {
     child: Child,
     group: platform::Group,
+    /// How its first process ended, once it has been reaped.
+    ended: Option<Ended>,
+    /// Once it has been stopped: what it used, or `None` when that could not be read.
+    stopped: Option<Option<Stopped>>,
+}
+
+/// How a process ended: its status, its peak memory in bytes, and, on macOS and when it was asked
+/// for, its lifetime peak physical footprint in bytes.
+struct Ended {
+    status: ExitStatus,
+    peak_memory: u64,
+    peak_footprint: Option<u64>,
 }
 
 impl Service for Running {
     fn state(&mut self) -> io::Result<ServiceState> {
-        Ok(match self.child.try_wait()? {
-            Some(status) => ServiceState::Exited(status.code()),
+        if self.ended.is_none() {
+            self.ended = platform::try_reap(&mut self.child, FOOTPRINT)?;
+        }
+        Ok(match &self.ended {
+            Some(ended) => ServiceState::Exited(ended.status.code()),
             None => ServiceState::Running,
+        })
+    }
+
+    /// Asks the group to end. When its first process has ended, or after [`GRACE`], whatever
+    /// remains is killed, and the first process is reaped for its peak memory.
+    fn stop(&mut self) -> io::Result<Stopped> {
+        match self.stopped {
+            Some(Some(stopped)) => Ok(stopped),
+            Some(None) => Err(io::Error::other(
+                "the memory of the service could not be read when it was stopped",
+            )),
+            None => {
+                let result = self.end();
+                // Whatever happened, the service is not stopped twice.
+                self.stopped = Some(result.as_ref().ok().copied());
+                result
+            }
+        }
+    }
+}
+
+impl Running {
+    fn end(&mut self) -> io::Result<Stopped> {
+        if self.ended.is_none() {
+            self.group.terminate();
+            let deadline = Instant::now() + GRACE;
+            while self.ended.is_none() && Instant::now() < deadline {
+                match platform::try_reap(&mut self.child, FOOTPRINT) {
+                    Ok(Some(ended)) => self.ended = Some(ended),
+                    Ok(None) => thread::sleep(POLL),
+                    Err(error) => {
+                        self.group.kill();
+                        return Err(error);
+                    }
+                }
+            }
+        }
+        self.group.kill();
+        let ended = match self.ended.take() {
+            Some(ended) => ended,
+            None => platform::reap(&mut self.child, FOOTPRINT)?,
+        };
+        Ok(Stopped {
+            peak_memory: ended.peak_memory,
+            peak_footprint: ended.peak_footprint,
         })
     }
 }
 
 impl Drop for Running {
-    /// Asks the group to end. When its first process has ended, or after [`GRACE`], whatever
-    /// remains is killed.
+    /// Stops the service, unless [`Service::stop`] already has.
     fn drop(&mut self) {
-        self.group.terminate();
-        let deadline = Instant::now() + GRACE;
-        while Instant::now() < deadline {
-            match self.child.try_wait() {
-                Ok(None) => thread::sleep(POLL),
-                Ok(Some(_)) | Err(_) => break,
-            }
-        }
-        self.group.kill();
-        let _ = self.child.wait();
+        let _ = self.stop();
     }
 }
 
@@ -181,10 +259,12 @@ struct Waited {
     interrupted: bool,
 }
 
-/// Process groups, waiting, and peak memory, for each system. Unix: a process group, and `wait4`,
-/// which returns the child's own resource use when it is reaped. Windows: a job object that ends
-/// its processes when it closes, and the peak working set read from the process handle after the
-/// process exits. Both memory figures are the largest resident memory of the process.
+/// Process groups, waiting, and peak memory, for each system, for a command and a service alike.
+/// Unix: a process group, and `wait4`, which returns the child's own resource use when it is reaped.
+/// Windows: a job object that ends its processes when it closes, and the peak working set read from
+/// the process handle after the process exits. Both memory figures are the largest resident memory
+/// of the process. macOS also: a service's lifetime peak physical footprint, read with `waitid`
+/// (`WNOWAIT`) and `proc_pid_rusage` after it has ended and before `wait4` reaps it.
 #[cfg(unix)]
 mod platform {
     use std::io;
@@ -194,7 +274,96 @@ mod platform {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use super::{Waited, POLL};
+    use super::{Ended, Waited, POLL};
+
+    /// Reaps the child if it has ended, with its own resource use, without waiting. With
+    /// `footprint`, its peak footprint is read first, on macOS.
+    pub fn try_reap(child: &mut Child, footprint: bool) -> io::Result<Option<Ended>> {
+        wait4(child, libc::WNOHANG, footprint)
+    }
+
+    /// Waits until the child has ended, and reaps it with its own resource use. With `footprint`,
+    /// its peak footprint is read first, on macOS.
+    pub fn reap(child: &mut Child, footprint: bool) -> io::Result<Ended> {
+        loop {
+            match wait4(child, 0, footprint) {
+                Ok(Some(ended)) => return Ok(ended),
+                Ok(None) => continue,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    fn wait4(child: &Child, options: libc::c_int, footprint: bool) -> io::Result<Option<Ended>> {
+        let pid = libc::pid_t::try_from(child.id())
+            .map_err(|_| io::Error::other("a process id out of range"))?;
+        #[cfg(target_os = "macos")]
+        let peak_footprint = if footprint {
+            match footprint_at_end(pid, options)? {
+                Some(bytes) => Some(bytes),
+                // It has not ended.
+                None => return Ok(None),
+            }
+        } else {
+            None
+        };
+        // Other Unix systems keep no lifetime peak footprint.
+        #[cfg(not(target_os = "macos"))]
+        let peak_footprint = {
+            let _ = footprint;
+            None
+        };
+        let mut status: libc::c_int = 0;
+        // SAFETY: `pid` is our own child, reaped only here; `status` and `usage` are valid for
+        // writes for the duration of the call.
+        let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+        let reaped = unsafe { libc::wait4(pid, &mut status, options, &mut usage) };
+        if reaped == pid {
+            Ok(Some(Ended {
+                status: ExitStatus::from_raw(status),
+                peak_memory: peak_bytes(&usage),
+                peak_footprint,
+            }))
+        } else if reaped == -1 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Waits until the child `pid` has ended (or, with `WNOHANG` in `options`, sees whether it has),
+    /// without reaping it, and reads the lifetime peak of its physical footprint, which the kernel
+    /// keeps on macOS only, while it is a zombie. `None` when it has not ended. The caller reaps it.
+    #[cfg(target_os = "macos")]
+    fn footprint_at_end(pid: libc::pid_t, options: libc::c_int) -> io::Result<Option<u64>> {
+        let id =
+            libc::id_t::try_from(pid).map_err(|_| io::Error::other("a process id out of range"))?;
+        // SAFETY: `info` is valid for writes for the call. WNOWAIT leaves the child to be reaped by
+        // `wait4`, so its process id stays ours while it is read below.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let flags = libc::WEXITED | libc::WNOWAIT | (options & libc::WNOHANG);
+        if unsafe { libc::waitid(libc::P_PID, id, &mut info, flags) } == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        if info.si_pid != pid {
+            return Ok(None);
+        }
+        // SAFETY: `usage` is a `rusage_info_v4`, the struct the flavor RUSAGE_INFO_V4 writes, valid
+        // for writes for the call; `pid` is our child, ended and not yet reaped.
+        let mut usage: libc::rusage_info_v4 = unsafe { std::mem::zeroed() };
+        let read = unsafe {
+            libc::proc_pid_rusage(
+                pid,
+                libc::RUSAGE_INFO_V4,
+                (&mut usage as *mut libc::rusage_info_v4).cast::<libc::rusage_info_t>(),
+            )
+        };
+        if read != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Some(usage.ri_lifetime_max_phys_footprint))
+    }
 
     /// The process group of a started program. Its id is the id of its first process.
     pub struct Group(libc::pid_t);
@@ -237,25 +406,15 @@ mod platform {
         limit: Option<Duration>,
         interrupted: &AtomicBool,
     ) -> io::Result<Waited> {
-        let pid = libc::pid_t::try_from(child.id())
-            .map_err(|_| io::Error::other("a process id out of range"))?;
         let (mut timed_out, mut was_interrupted) = (false, false);
         loop {
-            let mut status: libc::c_int = 0;
-            // SAFETY: `pid` is our own child, not reaped by anyone else; `status` and `usage` are
-            // valid for writes for the duration of the call.
-            let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
-            let reaped = unsafe { libc::wait4(pid, &mut status, libc::WNOHANG, &mut usage) };
-            if reaped == pid {
+            if let Some(ended) = try_reap(child, false)? {
                 return Ok(Waited {
-                    status: ExitStatus::from_raw(status),
-                    peak_memory: peak_bytes(&usage),
+                    status: ended.status,
+                    peak_memory: ended.peak_memory,
                     timed_out,
                     interrupted: was_interrupted,
                 });
-            }
-            if reaped == -1 {
-                return Err(io::Error::last_os_error());
             }
             if !timed_out && !was_interrupted {
                 if interrupted.load(Ordering::SeqCst) {
@@ -301,7 +460,30 @@ mod platform {
         GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
     };
 
-    use super::{Waited, POLL};
+    use super::{Ended, Waited, POLL};
+
+    /// Reaps the child if it has ended, with its peak working set, without waiting. Windows keeps
+    /// no lifetime peak footprint, so none is read.
+    pub fn try_reap(child: &mut Child, _footprint: bool) -> io::Result<Option<Ended>> {
+        match child.try_wait()? {
+            Some(status) => Ok(Some(Ended {
+                status,
+                peak_memory: peak_working_set(child)?,
+                peak_footprint: None,
+            })),
+            None => Ok(None),
+        }
+    }
+
+    /// Waits until the child has ended, with its peak working set.
+    pub fn reap(child: &mut Child, _footprint: bool) -> io::Result<Ended> {
+        let status = child.wait()?;
+        Ok(Ended {
+            status,
+            peak_memory: peak_working_set(child)?,
+            peak_footprint: None,
+        })
+    }
 
     /// A job object that holds a started program and everything it starts. Closing it ends them.
     pub struct Group(HANDLE);
@@ -377,10 +559,10 @@ mod platform {
     ) -> io::Result<Waited> {
         let (mut timed_out, mut was_interrupted) = (false, false);
         loop {
-            if let Some(status) = child.try_wait()? {
+            if let Some(ended) = try_reap(child, false)? {
                 return Ok(Waited {
-                    status,
-                    peak_memory: peak_working_set(child)?,
+                    status: ended.status,
+                    peak_memory: ended.peak_memory,
                     timed_out,
                     interrupted: was_interrupted,
                 });
@@ -925,6 +1107,91 @@ mod tests {
             drop(service);
             assert!(gone(own), "the service outlived its handle");
             assert!(gone(child), "the service's child outlived its handle");
+        }
+
+        #[test]
+        fn a_stopped_service_reports_at_least_the_memory_it_allocated() {
+            // The shell keeps the text in memory, says so, and waits to be stopped.
+            let mut service = holding("service-memory", 40);
+            let stopped = service.stop().expect("the service stops");
+            assert!(
+                stopped.peak_memory >= 40 << 20,
+                "{} bytes for a 40 MiB string",
+                stopped.peak_memory
+            );
+            assert_eq!(
+                service.stop().unwrap(),
+                stopped,
+                "a second stop gives the same answer"
+            );
+        }
+
+        /// Starts a service that keeps `megabytes` MiB of text in memory, and waits until it has.
+        fn holding(name: &str, megabytes: u64) -> Box<dyn Service> {
+            let dir = scratch(name);
+            let file = dir.join("allocated");
+            let script = format!(
+                "x=$(head -c {} /dev/zero | tr '\\0' a); test -n \"$x\"; touch {}; while :; do sleep 1; done",
+                megabytes * 1_048_576,
+                file.display()
+            );
+            let service = System::default().start_service(&sh(&script)).unwrap();
+            for _ in 0..1000 {
+                if file.exists() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            assert!(file.exists(), "the service did not allocate in time");
+            service
+        }
+
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn a_stopped_service_reports_at_least_the_footprint_it_allocated() {
+            let mut service = holding("service-footprint", 100);
+            let stopped = service.stop().expect("the service stops");
+            let footprint = stopped.peak_footprint.expect("macOS reads a footprint");
+            assert!(
+                footprint >= 100 << 20,
+                "{footprint} bytes for a 100 MiB string"
+            );
+            assert!(footprint < 1 << 34, "{footprint} is not a byte count");
+        }
+
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn a_service_that_ended_before_it_was_stopped_still_reports_its_footprint() {
+            let mut service = System::default().start_service(&sh("exit 0")).unwrap();
+            for _ in 0..400 {
+                if service.state().unwrap() != ServiceState::Running {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            let stopped = service.stop().expect("an ended service stops");
+            assert!(stopped.peak_footprint.is_some_and(|bytes| bytes > 0));
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        #[test]
+        fn a_service_has_no_footprint_off_macos() {
+            let mut service = holding("service-no-footprint", 1);
+            assert_eq!(service.stop().unwrap().peak_footprint, None);
+        }
+
+        #[test]
+        fn a_service_that_ended_before_it_was_stopped_still_reports_its_memory() {
+            let mut service = System::default().start_service(&sh("exit 3")).unwrap();
+            for _ in 0..400 {
+                if service.state().unwrap() != ServiceState::Running {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(service.state().unwrap(), ServiceState::Exited(Some(3)));
+            let stopped = service.stop().expect("an ended service stops");
+            assert!(stopped.peak_memory > 0, "a process always uses some memory");
         }
 
         #[test]
