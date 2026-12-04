@@ -17,6 +17,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use clap::{Args, Parser, Subcommand};
 use ledgerbook::domain::{layer_conditions, Conditions, Run, RunId};
+use ledgerbook::error::SummaryError;
 use ledgerbook::store::{record, Filter, RunStore};
 use ledgerbook::summary::{self, GroupSummary, Runs};
 use ledgerbook_json as json;
@@ -330,9 +331,10 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             let store = open()?;
             let runs = measurement_runs(&store, &filter)?;
             let groups = summary::summarise(&runs, &observation, which_runs(include_failed))?;
-            let group_a = find_comparable(&groups, &a)?;
-            let group_b = find_comparable(&groups, &b)?;
-            let compared = summary::compare_groups(&observation, group_a, group_b)?;
+            let group_a = find_group(&groups, &a)?;
+            let group_b = find_group(&groups, &b)?;
+            let compared = summary::compare_groups(&observation, group_a, group_b)
+                .map_err(|error| not_comparable(error, group_a, group_b))?;
             Ok(output::comparison(
                 &observation,
                 group_a,
@@ -369,18 +371,27 @@ fn which_runs(include_failed: bool) -> Runs {
     }
 }
 
-fn find_comparable<'a>(
-    groups: &'a [GroupSummary],
-    key: &str,
-) -> Result<&'a GroupSummary, CliError> {
-    let group = groups
+fn find_group<'a>(groups: &'a [GroupSummary], key: &str) -> Result<&'a GroupSummary, CliError> {
+    groups
         .iter()
         .find(|group| group.key == key)
-        .ok_or_else(|| CliError::NoSuchGroup(key.to_string()))?;
-    if group.number.is_none() && group.predicted.is_none() {
-        return Err(CliError::NotNumeric(key.to_string(), group.not_passed));
+        .ok_or_else(|| CliError::NoSuchGroup(key.to_string()))
+}
+
+/// The library's refusal of a group that cannot be compared, with the group's name and the count
+/// of runs left out, so the command can say what to do: pass `--include-failed`.
+fn not_comparable(error: SummaryError, a: &GroupSummary, b: &GroupSummary) -> CliError {
+    let side = if a.number.is_none() && a.predicted.is_none() {
+        a
+    } else {
+        b
+    };
+    match error {
+        SummaryError::NotNumeric(_) | SummaryError::NoFigures(_) => {
+            CliError::NotNumeric(side.key.clone(), side.not_passed)
+        }
+        other => CliError::Summary(other),
     }
-    Ok(group)
 }
 
 /// The runs of one measurement. Summaries always need one measurement: observations of different
