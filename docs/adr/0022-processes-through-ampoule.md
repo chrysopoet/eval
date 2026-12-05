@@ -2,7 +2,7 @@
 number: 0022
 title: "Programs are started through ampoule: ledgerbook keeps no process code"
 type: piece
-status: Proposed
+status: Approved
 date: 2026-12-04
 amends: [0005, 0006, 0008]
 needs: [0005, 0006, 0008, 0021]
