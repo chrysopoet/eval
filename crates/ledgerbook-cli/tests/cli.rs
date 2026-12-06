@@ -153,7 +153,9 @@ fn summary_reports_the_spread_of_each_group() {
     let text = stdout(&summary);
     assert_eq!(code(&summary), Some(0));
     assert!(
-        text.starts_with("g1\truns=3\tn=3\tmin=1\tmedian=2\tmax=3\tms (lower is better)"),
+        text.starts_with(
+            "prompt_ms\n  g1\truns=3\tn=3\tmin=1\tmedian=2\tmax=3\tms (lower is better)"
+        ),
         "{text}"
     );
 }
@@ -283,7 +285,7 @@ fn summary_leaves_out_failed_runs_and_says_how_many() {
 
     let left_out = store.summary_of("prompt_ms", &[]);
     assert_matches(&document, "summary", &stdout(&left_out));
-    let group = &json_of(&stdout(&left_out))["groups"][0];
+    let group = &json_of(&stdout(&left_out))["summaries"][0]["groups"][0];
     assert_eq!(
         (&group["runs"], &group["not_passed"]),
         (&3.into(), &1.into())
@@ -293,15 +295,15 @@ fn summary_leaves_out_failed_runs_and_says_how_many() {
 
     let all = store.summary_of("prompt_ms", &["--include-failed"]);
     assert_matches(&document, "summary", &stdout(&all));
-    let group = &json_of(&stdout(&all))["groups"][0];
+    let group = &json_of(&stdout(&all))["summaries"][0]["groups"][0];
     assert_eq!(
         (&group["not_passed"], &group["number"]["count"]),
         (&0.into(), &3.into())
     );
 
     let passed = json_of(&stdout(&store.summary_of("passed", &[])));
-    assert_eq!(passed["groups"][0]["flags"]["total"], 3);
-    assert_eq!(passed["groups"][0]["not_passed"], 0);
+    assert_eq!(passed["summaries"][0]["groups"][0]["flags"]["total"], 3);
+    assert_eq!(passed["summaries"][0]["groups"][0]["not_passed"], 0);
 
     let text = store.run(
         &[
@@ -314,7 +316,7 @@ fn summary_leaves_out_failed_runs_and_says_how_many() {
         "",
     );
     assert!(
-        stdout(&text).starts_with("g\truns=3\tnot_passed=1\tn=2\t"),
+        stdout(&text).starts_with("prompt_ms\n  g\truns=3\tnot_passed=1\tn=2\t"),
         "{}",
         stdout(&text)
     );
@@ -330,7 +332,7 @@ fn summary_leaves_out_failed_runs_and_says_how_many() {
         "",
     );
     assert!(
-        stdout(&text).starts_with("g\truns=3\tn=3\t"),
+        stdout(&text).starts_with("prompt_ms\n  g\truns=3\tn=3\t"),
         "{}",
         stdout(&text)
     );
@@ -346,9 +348,12 @@ fn a_group_whose_every_run_failed_is_listed_and_not_compared() {
     let summary = store.summary_of("prompt_ms", &[]);
     assert_matches(&document, "summary", &stdout(&summary));
     let groups = json_of(&stdout(&summary));
-    assert_eq!(groups["groups"][0]["group"], "bad");
-    assert_eq!(groups["groups"][0]["not_passed"], 1);
-    assert_eq!(groups["groups"][0]["number"], serde_json::Value::Null);
+    assert_eq!(groups["summaries"][0]["groups"][0]["group"], "bad");
+    assert_eq!(groups["summaries"][0]["groups"][0]["not_passed"], 1);
+    assert_eq!(
+        groups["summaries"][0]["groups"][0]["number"],
+        serde_json::Value::Null
+    );
 
     let compare = |extra: &[&str]| {
         let mut args = vec![
@@ -661,13 +666,16 @@ fn every_data_command_prints_json_with_a_fixed_shape() {
     assert_eq!(
         summary,
         serde_json::json!({
-            "observation": "prompt_ms",
-            "groups": [
-                { "group": "fast", "runs": 3, "not_passed": 0, "flags": null, "predicted": null,
-                  "number": { "unit": "ms", "better": "lower", "count": 3, "min": 1.0, "median": 2.0, "max": 3.0 } },
-                { "group": "slow", "runs": 2, "not_passed": 0, "flags": null, "predicted": null,
-                  "number": { "unit": "ms", "better": "lower", "count": 2, "min": 10.0, "median": 11.0, "max": 12.0 } },
-            ],
+            "measurement": "cold-load",
+            "summaries": [{
+                "observation": "prompt_ms",
+                "groups": [
+                    { "group": "fast", "runs": 3, "not_passed": 0, "flags": null, "predicted": null,
+                      "number": { "unit": "ms", "better": "lower", "count": 3, "min": 1.0, "median": 2.0, "max": 3.0 } },
+                    { "group": "slow", "runs": 2, "not_passed": 0, "flags": null, "predicted": null,
+                      "number": { "unit": "ms", "better": "lower", "count": 2, "min": 10.0, "median": 11.0, "max": 12.0 } },
+                ],
+            }],
         })
     );
 
@@ -690,8 +698,8 @@ fn every_data_command_prints_json_with_a_fixed_shape() {
     assert_eq!(compared["within_spread"], false);
     assert_eq!(compared["better"], "fast");
     assert_eq!(compared["signed_difference"], serde_json::Value::Null);
-    assert_eq!(compared["a"], summary["groups"][0]);
-    assert_eq!(compared["b"], summary["groups"][1]);
+    assert_eq!(compared["a"], summary["summaries"][0]["groups"][0]);
+    assert_eq!(compared["b"], summary["summaries"][0]["groups"][1]);
 }
 
 #[test]
@@ -1662,7 +1670,7 @@ mod services {
         );
         assert_eq!(code(&summary), Some(0), "{}", stderr(&summary));
         let groups: serde_json::Value = serde_json::from_str(&stdout(&summary)).unwrap();
-        for group in groups["groups"].as_array().unwrap() {
+        for group in groups["summaries"][0]["groups"].as_array().unwrap() {
             assert_eq!(group["predicted"]["unit"], "MiB", "{group}");
             assert_eq!(group["predicted"]["count"], 2, "{group}");
         }
@@ -2284,7 +2292,7 @@ fn summary_gives_the_error_and_the_signed_error_of_predictions() {
     );
     assert_eq!(code(&text), Some(0), "{}", stderr(&text));
     assert!(
-        stdout(&text).starts_with("formula\truns=3\tn=3\terror_min=0\terror_median=1\terror_max=4\tsigned_error_min=-4\tsigned_error_median=0\tsigned_error_max=1\t% of predicted GB"),
+        stdout(&text).starts_with("memory\n  formula\truns=3\tn=3\terror_min=0\terror_median=1\terror_max=4\tsigned_error_min=-4\tsigned_error_median=0\tsigned_error_max=1\t% of predicted GB"),
         "{}",
         stdout(&text)
     );
@@ -2294,7 +2302,7 @@ fn summary_gives_the_error_and_the_signed_error_of_predictions() {
     let document = json_of(&stdout(&store.run(&["schema"], "")));
     assert_matches(&document, "summary", &stdout(&json));
     assert_eq!(
-        json_of(&stdout(&json))["groups"][0],
+        json_of(&stdout(&json))["summaries"][0]["groups"][0],
         serde_json::json!({
             "group": "formula", "runs": 3, "not_passed": 0, "number": null, "flags": null,
             "predicted": {
@@ -2640,7 +2648,7 @@ fn runs_are_tagged_left_out_and_removed_with_confirmation() {
         "",
     );
     assert_eq!(
-        json_of(&stdout(&summary))["groups"][0]["number"]["count"],
+        json_of(&stdout(&summary))["summaries"][0]["groups"][0]["number"]["count"],
         1
     );
     let untagged = store.run(&["tag", "--tag", "excluded", "--remove", "2"], "");
@@ -2764,4 +2772,316 @@ fn a_background_run_is_followed_with_status_until_it_ends() {
     assert_eq!(code(&unknown), Some(2));
     let jobs = store.path.parent().unwrap().join("jobs");
     let _ = std::fs::remove_dir_all(jobs);
+}
+
+// ---- ADR 0027: what a store holds, wrong names, and plain text ----
+
+/// A store with two measurements: `m` with runs that passed and failed in groups `a` and `b`, and
+/// `other` with one run.
+fn store_of_two_measurements(name: &str) -> Store {
+    let store = Store::new(name);
+    store.record_with_passed("a", 1.0, true);
+    store.record_with_passed("a", 2.0, true);
+    store.record_with_passed("b", 9.0, false);
+    store.record_ms("other", "x", 5.0);
+    store
+}
+
+#[test]
+fn measurement_list_says_what_the_store_holds() {
+    let store = store_of_two_measurements("measurement-list");
+    let document = schema_document();
+    let listed = store.run(&["--json", "measurement", "list"], "");
+    assert_eq!(code(&listed), Some(0), "{}", stderr(&listed));
+    assert_matches(&document, "measurement_list", &stdout(&listed));
+    let all = json_of(&stdout(&listed));
+    let m = &all["measurements"][0];
+    assert_eq!(m["measurement"], "m");
+    assert_eq!(m["runs"], 3);
+    assert_eq!(m["groups"], serde_json::json!(["a", "b"]));
+    assert_eq!(m["batches"], 0);
+    assert_eq!(m["last_batch"], serde_json::Value::Null);
+    assert_eq!(
+        m["observations"],
+        serde_json::json!([
+            { "name": "prompt_ms", "kind": "number", "unit": "ms", "better": "lower", "runs": 3 },
+            { "name": "passed", "kind": "flag", "unit": null, "better": null, "runs": 3 },
+        ])
+    );
+    assert_eq!(all["measurements"][1]["measurement"], "other");
+
+    let one = json_of(&stdout(&store.run(
+        &["--json", "measurement", "list", "--measurement", "other"],
+        "",
+    )));
+    assert_eq!(one["measurements"].as_array().unwrap().len(), 1);
+
+    let text = stdout(&store.run(&["measurement", "list"], ""));
+    assert!(text.starts_with("m\t3 runs\t"), "{text}");
+    assert!(text.contains("  groups: a, b\n"), "{text}");
+    assert!(
+        text.contains("  observations: prompt_ms (number, ms, lower is better), passed (flag)\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn measurement_list_names_the_last_batch_of_a_spec_run() {
+    let store = Store::new("measurement-list-batch");
+    let dir = tempfile::tempdir().unwrap();
+    let spec = dir.path().join("spec.toml");
+    std::fs::write(
+        &spec,
+        "spec = 1\nmeasurement = \"echo\"\ncommand = [\"sh\", \"-c\", \"echo '{{\\\"x\\\": 1}}'\"]\ntimeout = \"10s\"\nrepeat = 1\n\n[[observe]]\nname = \"x\"\npointer = \"/x\"\nunit = \"count\"\n",
+    )
+    .unwrap();
+    let ran = store.run(&["--json", "spec", "run", spec.to_str().unwrap()], "");
+    assert_eq!(code(&ran), Some(0), "{}", stderr(&ran));
+    let batch = json_of(&stdout(&ran))["batch"].clone();
+    let listed = json_of(&stdout(&store.run(&["--json", "measurement", "list"], "")));
+    assert_eq!(listed["measurements"][0]["last_batch"], batch);
+    assert_eq!(listed["measurements"][0]["batches"], 1);
+}
+
+#[test]
+fn a_wrong_measurement_or_observation_is_refused_with_the_names_that_exist() {
+    let store = store_of_two_measurements("wrong-names");
+    let document = schema_document();
+    for (args, wanted, known) in [
+        (
+            &["summary", "--measurement", "mm"][..],
+            "unknown_measurement",
+            serde_json::json!(["m", "other"]),
+        ),
+        (
+            &["summary", "--measurement", "m", "--observation", "prompt"],
+            "unknown_observation",
+            serde_json::json!(["passed", "prompt_ms"]),
+        ),
+        (
+            &[
+                "compare",
+                "--measurement",
+                "m",
+                "--observation",
+                "prompt",
+                "--a",
+                "a",
+                "--b",
+                "b",
+            ],
+            "unknown_observation",
+            serde_json::json!(["passed", "prompt_ms"]),
+        ),
+        (
+            &[
+                "report",
+                "--measurement",
+                "mm",
+                "--observation",
+                "prompt_ms",
+            ],
+            "unknown_measurement",
+            serde_json::json!(["m", "other"]),
+        ),
+        (
+            &[
+                "report",
+                "--measurement",
+                "m",
+                "--observation",
+                "prompt_ms",
+                "--baseline",
+                "c",
+            ],
+            "no_such_group",
+            serde_json::json!(["a", "b"]),
+        ),
+        (
+            &[
+                "compare",
+                "--measurement",
+                "m",
+                "--observation",
+                "prompt_ms",
+                "--a",
+                "a",
+                "--b",
+                "c",
+            ],
+            "no_such_group",
+            serde_json::json!(["a", "b"]),
+        ),
+    ] {
+        let mut with_json = vec!["--json"];
+        with_json.extend_from_slice(args);
+        let refused = store.run(&with_json, "");
+        assert_eq!(code(&refused), Some(2), "{args:?}");
+        assert!(stdout(&refused).is_empty(), "{args:?}");
+        assert_matches(&document, "error", &stderr(&refused));
+        let error = json_of(&stderr(&refused));
+        assert_eq!(error["error"]["code"], wanted, "{args:?}");
+        assert_eq!(error["error"]["known"], known, "{args:?}");
+
+        let plain = stderr(&store.run(args, ""));
+        assert_eq!(plain.lines().count(), 1, "{plain}");
+        for name in known.as_array().unwrap() {
+            assert!(plain.contains(name.as_str().unwrap()), "{plain}");
+        }
+    }
+}
+
+#[test]
+fn names_that_exist_with_filters_that_leave_no_run_are_an_empty_answer() {
+    let store = store_of_two_measurements("empty-filter");
+    let empty = store.run(
+        &["--json", "summary", "--measurement", "m", "--group", "nope"],
+        "",
+    );
+    assert_eq!(code(&empty), Some(0), "{}", stderr(&empty));
+    assert!(
+        stderr(&empty).contains("no run of 'm'"),
+        "{}",
+        stderr(&empty)
+    );
+    assert_matches(&schema_document(), "summary", &stdout(&empty));
+}
+
+#[test]
+fn summary_without_an_observation_summarises_each_one() {
+    let store = store_of_two_measurements("summary-all");
+    let all = store.run(&["--json", "summary", "--measurement", "m"], "");
+    assert_eq!(code(&all), Some(0), "{}", stderr(&all));
+    assert_matches(&schema_document(), "summary", &stdout(&all));
+    let answer = json_of(&stdout(&all));
+    assert_eq!(answer["measurement"], "m");
+    let names: Vec<&str> = answer["summaries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["observation"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["prompt_ms", "passed"]);
+    let text = stdout(&store.run(&["summary", "--measurement", "m"], ""));
+    assert!(text.starts_with("prompt_ms\n  a\t"), "{text}");
+    assert!(text.contains("\npassed\n  a\t"), "{text}");
+}
+
+#[test]
+fn a_usage_error_names_what_is_missing() {
+    let store = Store::new("usage-missing");
+    let refused = store.run(&["summary", "--observation", "x"], "");
+    assert_eq!(code(&refused), Some(2));
+    let line = stderr(&refused);
+    assert_eq!(line.lines().count(), 1, "{line:?}");
+    assert!(line.contains("--measurement <MEASUREMENT>"), "{line:?}");
+    let as_json = json_of(&stderr(
+        &store.run(&["--json", "compare", "--measurement", "m"], ""),
+    ));
+    assert_eq!(as_json["error"]["code"], "usage");
+    let message = as_json["error"]["message"].as_str().unwrap();
+    assert!(message.contains("--observation <OBSERVATION>"), "{message}");
+}
+
+#[test]
+fn the_commands_that_read_one_measurement_show_it_as_required() {
+    for command in ["summary", "compare", "report"] {
+        let help = Command::new(env!("CARGO_BIN_EXE_ledgerbook"))
+            .args([command, "--help"])
+            .output()
+            .unwrap();
+        let usage = stdout(&help)
+            .lines()
+            .find(|line| line.starts_with("Usage:"))
+            .unwrap()
+            .to_string();
+        assert!(usage.contains(" --measurement <MEASUREMENT>"), "{usage}");
+        assert!(!usage.contains("[--measurement"), "{usage}");
+    }
+}
+
+#[test]
+fn help_text_names_no_adr() {
+    fn check(path: &[&str]) {
+        let help = Command::new(env!("CARGO_BIN_EXE_ledgerbook"))
+            .args(path)
+            .arg("--help")
+            .output()
+            .unwrap();
+        let text = stdout(&help);
+        assert!(!text.contains("ADR"), "{path:?}: {text}");
+    }
+    check(&[]);
+    for path in [
+        &["record"][..],
+        &["run"],
+        &["spec"],
+        &["spec", "check"],
+        &["spec", "run"],
+        &["measurement"],
+        &["measurement", "list"],
+        &["list"],
+        &["show"],
+        &["summary"],
+        &["report"],
+        &["tag"],
+        &["rm"],
+        &["status"],
+        &["compare"],
+        &["schema"],
+    ] {
+        check(path);
+    }
+}
+
+#[test]
+fn times_are_shown_in_utc_and_list_shows_the_time_and_batch() {
+    let store = Store::new("times");
+    let run = r#"{"measurement":"m","recorded_at_ms":1796570376310,"conditions":{"batch":"b1"},"observations":[{"name":"x","kind":"flag","value":true}]}"#;
+    assert_eq!(code(&store.run(&["record"], run)), Some(0));
+    let shown = stdout(&store.run(&["show", "1"], ""));
+    assert!(
+        shown.contains("recorded at: 2026-12-06T15:19:36.310Z\n"),
+        "{shown}"
+    );
+    let listed = stdout(&store.run(&["list"], ""));
+    assert!(
+        listed.starts_with("1\t2026-12-06T15:19:36Z\tm\t-\tb1\tx=pass"),
+        "{listed}"
+    );
+}
+
+#[test]
+fn a_cut_list_counts_its_runs_in_words() {
+    let store = Store::new("cut-words");
+    store.record_ms("m", "g", 1.0);
+    store.record_ms("m", "g", 2.0);
+    let one = stderr(&store.run(&["list", "--limit", "1"], ""));
+    assert!(one.contains("showing the newest run;"), "{one}");
+}
+
+#[test]
+fn a_report_without_a_baseline_has_no_column_against_one() {
+    let store = Store::new("report-no-baseline");
+    store.record_ms("m", "g", 1.0);
+    let markdown = stdout(&store.run(
+        &[
+            "report",
+            "--measurement",
+            "m",
+            "--observation",
+            "prompt_ms",
+            "--markdown",
+        ],
+        "",
+    ));
+    assert_eq!(
+        markdown,
+        "| Group | n | Median | Range | Unit | Drift |\n|---|---|---|---|---|---|\n| g | 1 | 1 | 1–1 | ms |  |\n"
+    );
+    let text = stdout(&store.run(
+        &["report", "--measurement", "m", "--observation", "prompt_ms"],
+        "",
+    ));
+    assert_eq!(text, "g\tn=1\tmedian=1\trange=1–1\tms\n");
 }

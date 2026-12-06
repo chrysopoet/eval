@@ -97,6 +97,38 @@ impl SqliteStore {
     }
 }
 
+impl SqliteStore {
+    /// Gives each run that matches the filter to `take`, by id, the newest first when `newest_first`,
+    /// until `take` returns false. The limit of the filter is the caller's to apply.
+    fn each(
+        &self,
+        filter: &Filter,
+        newest_first: bool,
+        take: &mut dyn FnMut(Run) -> bool,
+    ) -> Result<(), StoreError> {
+        let order = if newest_first { "DESC" } else { "ASC" };
+        let mut statement = self
+            .conn
+            .prepare(&format!(
+                "SELECT {COLUMNS} FROM runs
+                 WHERE (?1 IS NULL OR measurement = ?1) AND (?2 IS NULL OR grp = ?2)
+                 ORDER BY id {order}"
+            ))
+            .map_err(unreachable)?;
+        let rows = statement
+            .query_map(params![filter.measurement, filter.group], read_row)
+            .map_err(unreachable)?;
+        let tagged = self.tagged_with(&filter.without_tags)?;
+        for row in rows {
+            let run = to_run(row.map_err(unreachable)?)?;
+            if filter.matches(&run) && !tagged.contains(&run.id.0) && !take(run) {
+                break;
+            }
+        }
+        Ok(())
+    }
+}
+
 type Row = (
     i64,
     String,
@@ -188,37 +220,33 @@ impl RunStore for SqliteStore {
     fn list(&self, filter: &Filter) -> Result<Vec<Run>, StoreError> {
         // With a limit the newest are read first and reading stops at the limit, so no more runs
         // are held than are returned. They are put back in time order at the end.
-        let order = if filter.limit.is_some() {
-            "DESC"
-        } else {
-            "ASC"
-        };
-        let mut statement = self
-            .conn
-            .prepare(&format!(
-                "SELECT {COLUMNS} FROM runs
-                 WHERE (?1 IS NULL OR measurement = ?1) AND (?2 IS NULL OR grp = ?2)
-                 ORDER BY id {order}"
-            ))
-            .map_err(unreachable)?;
-        let rows = statement
-            .query_map(params![filter.measurement, filter.group], read_row)
-            .map_err(unreachable)?;
-        let tagged = self.tagged_with(&filter.without_tags)?;
         let mut runs = Vec::new();
-        for row in rows {
-            if filter.limit.is_some_and(|limit| runs.len() >= limit) {
-                break;
-            }
-            let run = to_run(row.map_err(unreachable)?)?;
-            if filter.matches(&run) && !tagged.contains(&run.id.0) {
-                runs.push(run);
-            }
+        if filter.limit == Some(0) {
+            return Ok(runs);
         }
+        self.each(filter, filter.limit.is_some(), &mut |run| {
+            runs.push(run);
+            filter.limit.is_none_or(|limit| runs.len() < limit)
+        })?;
         if filter.limit.is_some() {
             runs.reverse();
         }
         Ok(runs)
+    }
+
+    /// Reads the rows one at a time, so only the run being visited is held (ADR 0027). With a
+    /// limit, the newest runs are wanted, oldest first, so they are read through `list`.
+    fn scan(&self, filter: &Filter, visit: &mut dyn FnMut(&Run)) -> Result<(), StoreError> {
+        if filter.limit.is_some() {
+            for run in self.list(filter)? {
+                visit(&run);
+            }
+            return Ok(());
+        }
+        self.each(filter, false, &mut |run| {
+            visit(&run);
+            true
+        })
     }
 
     fn delete(&mut self, ids: &[RunId]) -> Result<usize, StoreError> {

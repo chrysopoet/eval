@@ -25,6 +25,16 @@ pub trait RunStore {
     fn untag(&mut self, ids: &[RunId], tag: &str) -> Result<usize, StoreError>;
     /// The tags of the run with this id, in order.
     fn tags_of(&self, id: RunId) -> Result<BTreeSet<String>, StoreError>;
+    /// Calls `visit` with each run that matches the filter, oldest first, as [`RunStore::list`]
+    /// would give them, its limit included. A store that can read one run at a time does, so a
+    /// caller that keeps less than the runs reads a large store in little memory (ADR 0027). The
+    /// default reads `list`.
+    fn scan(&self, filter: &Filter, visit: &mut dyn FnMut(&Run)) -> Result<(), StoreError> {
+        for run in self.list(filter)? {
+            visit(&run);
+        }
+        Ok(())
+    }
 }
 
 /// Which runs to list. Each set field must match; an unset field matches everything.

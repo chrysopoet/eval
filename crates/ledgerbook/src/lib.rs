@@ -6,6 +6,7 @@
 
 pub mod domain;
 pub mod error;
+pub mod overview;
 pub mod store;
 pub mod summary;
 pub mod unit;

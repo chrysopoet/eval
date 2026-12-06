@@ -7,11 +7,12 @@ The core of the product: what a measurement is, and the rules for recording and 
 | Module | Holds |
 |---|---|
 | `domain` | `RunData` and `Run`, `Observation`, `Value` (the kinds), `Direction`, `Conditions`, and the validation of a run |
-| `store` | The `RunStore` port (`insert`, `get`, `list`, and `delete`, `tag`, `untag`, `tags_of` of [ADR 0026](../../docs/adr/0026-a-measurement-workflow-without-wrappers.md)), the `Filter` (with `without_tags`), and `record`, the one way a run enters a store |
-| `summary` | `spread`, `compare` and `summarise`: a group's spread, and `compare_groups`, the comparison of two groups |
-| `workflow` | The rules of [ADR 0026](../../docs/adr/0026-a-measurement-workflow-without-wrappers.md): `latest_batch` (what `--batch last` selects), `report` (one row per group, with the percent and the overlap against a baseline), `drifted` (a group whose earlier and later halves do not overlap), and `run_order` with `Order` (cells, interleaved, or shuffled by a seed) |
+| `store` | The `RunStore` port (`insert`, `get`, `list`, and `delete`, `tag`, `untag`, `tags_of` of [ADR 0026](../../docs/adr/0026-a-measurement-workflow-without-wrappers.md), and `scan`, which visits the runs `list` would give, one at a time, of [ADR 0027](../../docs/adr/0027-discovery-and-plain-errors.md)), the `Filter` (with `without_tags`), and `record`, the one way a run enters a store |
+| `summary` | `spread`, `compare` and `summarise`: a group's spread; `summarise_all`, every observation but text, in the order they first appear ([ADR 0027](../../docs/adr/0027-discovery-and-plain-errors.md)); and `compare_groups`, the comparison of two groups |
+| `overview` | `describe`: what the runs that match hold, one `MeasurementOverview` per measurement (runs, first and last time, groups, batches, the last batch, and each observation's kind, unit and direction), read through `scan`; and `check_names`, which tells a wrong measurement or observation from filters that left no run, with the names that exist ([ADR 0027](../../docs/adr/0027-discovery-and-plain-errors.md)) |
+| `workflow` | The rules of [ADR 0026](../../docs/adr/0026-a-measurement-workflow-without-wrappers.md): `latest_batch` (what `--batch last` selects), `report` (one row per group, with the percent and the overlap against a baseline), `drifted` (a group whose earlier and later halves do not overlap), `run_order` with `Order` (cells, interleaved, or shuffled by a seed), and `new_batch` (a batch's id and seed, from the time and the caller's entropy) with `utc` (the date and time of an instant), of [ADR 0027](../../docs/adr/0027-discovery-and-plain-errors.md) |
 | `unit` | `convert` and `convertible`: the one rule for giving a number in another unit. Memory units (`bytes`, `KiB`, `MiB`, `GiB`) convert by powers of 1,024; other units only to themselves ([ADR 0015](../../docs/adr/0015-service-memory-requests-and-predictions.md)) |
-| `error` | The errors of each, as variants a caller can match |
+| `error` | The errors of each, as variants a caller can match; `LookupError` carries the names that exist |
 
 ## Use as a library
 

@@ -9,6 +9,94 @@ use crate::summary::{self, compare, spread, GroupSummary, Runs};
 /// The condition that names the batch a run belongs to: one `spec run`.
 pub const BATCH: &str = "batch";
 
+/// A new batch: its id, and the seed a shuffled order draws from when the spec gives none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Batch {
+    /// The id, the condition `batch` of each run: the time the batch started, in UTC, and four hex
+    /// digits of the seed, such as `20261206T153012-4f2a`.
+    pub id: String,
+    /// The seed, from the time and the entropy.
+    pub seed: u64,
+}
+
+/// A new batch, started at `now_ms` (milliseconds since 1970). `entropy` is any number the caller
+/// reads from its system, such as the clock's nanoseconds and its process id, so two batches
+/// started in one millisecond differ; the same inputs give the same batch (ADR 0027).
+pub fn new_batch(now_ms: i64, entropy: u64) -> Batch {
+    let seed = (now_ms as u64)
+        .wrapping_mul(6_364_136_223_846_793_005)
+        .wrapping_add(entropy);
+    let t = utc(now_ms);
+    Batch {
+        id: format!(
+            "{:04}{:02}{:02}T{:02}{:02}{:02}-{:04x}",
+            t.year,
+            t.month,
+            t.day,
+            t.hour,
+            t.minute,
+            t.second,
+            seed >> 48
+        ),
+        seed,
+    }
+}
+
+/// A date and time in UTC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UtcTime {
+    /// The year.
+    pub year: i64,
+    /// The month, 1 to 12.
+    pub month: u8,
+    /// The day of the month, 1 to 31.
+    pub day: u8,
+    /// The hour, 0 to 23.
+    pub hour: u8,
+    /// The minute, 0 to 59.
+    pub minute: u8,
+    /// The second, 0 to 59.
+    pub second: u8,
+    /// The millisecond, 0 to 999.
+    pub millisecond: u16,
+}
+
+impl std::fmt::Display for UtcTime {
+    /// ISO 8601 with milliseconds: `2026-12-06T15:19:36.310Z`.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
+            self.year, self.month, self.day, self.hour, self.minute, self.second, self.millisecond
+        )
+    }
+}
+
+/// The date and time, in UTC, of an instant given in milliseconds since 1970, as a run's
+/// `recorded_at_ms` is (Howard Hinnant's algorithm for the date).
+pub fn utc(ms: i64) -> UtcTime {
+    let secs = ms.div_euclid(1000);
+    let (days, rest) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    // Every field below is in range by construction, so the casts cannot cut.
+    UtcTime {
+        year: yoe + era * 400 + i64::from(month <= 2),
+        month: month as u8,
+        day: day as u8,
+        hour: (rest / 3600) as u8,
+        minute: (rest % 3600 / 60) as u8,
+        second: (rest % 60) as u8,
+        millisecond: ms.rem_euclid(1000) as u16,
+    }
+}
+
 /// The batch of the newest run that has one, among `runs`: what `--batch last` selects. A run is
 /// newer when it was recorded later, and, at the same time, when the store gave it a larger id.
 pub fn latest_batch(runs: &[Run]) -> Option<String> {
@@ -179,6 +267,30 @@ pub fn run_order(cells: usize, rounds: u32, order: Order) -> Vec<(usize, u32)> {
 mod tests {
     use super::*;
     use crate::domain::{Conditions, Direction, Observation, RunData, RunId};
+
+    #[test]
+    fn utc_gives_the_date_and_time_of_an_instant() {
+        assert_eq!(utc(0).to_string(), "1970-01-01T00:00:00.000Z");
+        assert_eq!(utc(951_782_400_000).to_string(), "2000-02-29T00:00:00.000Z");
+        assert_eq!(
+            utc(1_796_570_376_310).to_string(),
+            "2026-12-06T15:19:36.310Z"
+        );
+        assert_eq!(utc(-1).to_string(), "1969-12-31T23:59:59.999Z");
+    }
+
+    #[test]
+    fn a_batch_id_is_its_start_in_utc_and_four_digits_of_its_seed() {
+        let batch = new_batch(1_796_570_376_310, 7);
+        assert!(batch.id.starts_with("20261206T151936-"), "{}", batch.id);
+        assert_eq!(batch.id.len(), "20261206T151936-0000".len());
+        assert_eq!(
+            new_batch(1_796_570_376_310, 7),
+            batch,
+            "the same inputs give the same batch"
+        );
+        assert_ne!(new_batch(1_796_570_376_310, 8).seed, batch.seed);
+    }
 
     fn run(id: i64, group: &str, at: i64, value: f64, batch: Option<&str>) -> Run {
         let mut conditions = Conditions::new();

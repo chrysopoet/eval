@@ -1,23 +1,27 @@
-//! The JSON Schema of every `--json` output and of the run input, as `ledgerbook schema` prints
-//! them. The input schema comes from `ledgerbook-json`, next to the parser it describes. The output
+//! The JSON Schema of every `--json` output and of every input, as `ledgerbook schema` prints
+//! them. The input schemas come from `ledgerbook-json` and `ledgerbook-spec`, next to the parsers
+//! they describe. The output
 //! schemas are written here, next to the printers they describe, and the tests check real output
 //! against them.
 
-use ledgerbook_json::{input_schema, DIRECTIONS};
+use ledgerbook_json::{input_schema, DIRECTIONS, KINDS};
 use ledgerbook_runner::{COMBINED, RECORDED};
 use serde_json::{json, Value as Json};
 
 use crate::error::CODES;
 
-/// The whole document: the run input, the shared definitions, and one schema per output.
+/// The whole document: one schema per input, the shared definitions, one schema per output, and
+/// the observations a spec run records.
 pub fn document() -> Json {
     let nullable = |schema: Json| json!({ "anyOf": [{ "type": "null" }, schema] });
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "ledgerbook JSON interface",
-        "description": "Every --json output, the run input and the spec. Each output schema lives under outputs; its definitions are in $defs. observations lists what a spec run records with every run.",
-        "input": input_schema(),
-        "spec": ledgerbook_spec::schema(),
+        "description": "Every input and every --json output. input.run is the run that record reads and that the command of run prints; input.spec is the spec that spec check and spec run read; each is complete in itself. Each output schema lives under outputs, by command; its definitions are in $defs. observations lists what a spec run records with every run.",
+        "input": {
+            "run": input_schema(),
+            "spec": ledgerbook_spec::schema(),
+        },
         "observations": observations(),
         "$defs": definitions(),
         "outputs": {
@@ -29,11 +33,17 @@ pub fn document() -> Json {
                     "runs": { "type": "array", "items": { "$ref": "#/$defs/run" } },
                     "truncated": { "type": "boolean", "description": "True when more runs matched than are listed: the oldest were left out. Pass --limit or --all." },
                 } },
-            "summary": { "type": "object", "required": ["observation", "groups"], "additionalProperties": false,
+            "summary": { "type": "object", "required": ["measurement", "summaries"], "additionalProperties": false,
+                "description": "One entry per observation: the one --observation names, or every observation of the measurement's runs but text, in the order they first appear.",
                 "properties": {
-                    "observation": { "type": "string" },
-                    "groups": { "type": "array", "items": { "$ref": "#/$defs/group" } },
+                    "measurement": { "type": "string" },
+                    "summaries": { "type": "array", "items": { "type": "object", "required": ["observation", "groups"], "additionalProperties": false,
+                        "properties": {
+                            "observation": { "type": "string" },
+                            "groups": { "type": "array", "items": { "$ref": "#/$defs/group" } },
+                        } } },
                 } },
+            "measurement_list": measurement_list(),
             "compare": { "type": "object", "required": ["observation", "a", "b", "difference", "within_spread", "better", "signed_difference"],
                 "additionalProperties": false,
                 "properties": {
@@ -77,6 +87,36 @@ pub fn document() -> Json {
             "error": { "$ref": "#/$defs/error" },
         },
     })
+}
+
+/// The output of `measurement list` (ADR 0027).
+fn measurement_list() -> Json {
+    let nullable = |schema: Json| json!({ "anyOf": [{ "type": "null" }, schema] });
+    json!({ "type": "object", "required": ["measurements"], "additionalProperties": false,
+                "description": "What the store holds, one entry per measurement of the runs that match, sorted by name. Its names are the ones summary, compare and report take.",
+                "properties": {
+                    "measurements": { "type": "array", "items": { "type": "object",
+                        "required": ["measurement", "runs", "first_recorded_ms", "last_recorded_ms", "groups", "batches", "last_batch", "observations"],
+                        "additionalProperties": false,
+                        "properties": {
+                            "measurement": { "type": "string" },
+                            "runs": { "type": "integer" },
+                            "first_recorded_ms": { "type": "integer", "description": "When the first run was recorded, in milliseconds since 1970 (UTC)." },
+                            "last_recorded_ms": { "type": "integer", "description": "When the last run was recorded." },
+                            "groups": { "type": "array", "items": { "type": "string" }, "description": "Sorted. Runs with no group are in none." },
+                            "batches": { "type": "integer", "description": "How many batches the runs belong to." },
+                            "last_batch": nullable(json!({ "type": "string", "description": "The batch --batch last selects." })),
+                            "observations": { "type": "array", "description": "In the order they first appear. A name recorded as two kinds, or with two units or directions, is listed once for each.",
+                                "items": { "type": "object", "required": ["name", "kind", "unit", "better", "runs"], "additionalProperties": false,
+                                    "properties": {
+                                        "name": { "type": "string" },
+                                        "kind": { "enum": KINDS },
+                                        "unit": nullable(json!({ "type": "string", "description": "For a number or a prediction." })),
+                                        "better": nullable(json!({ "enum": DIRECTIONS, "description": "For a number." })),
+                                        "runs": { "type": "integer", "description": "How many runs carry it with this kind, unit and direction." },
+                                    } } },
+                        } } },
+                } })
 }
 
 /// What `spec run` records with every run, from the runner's own table, so it cannot drift.
@@ -209,6 +249,7 @@ fn definitions() -> Json {
                 "properties": {
                     "code": { "enum": CODES, "description": "Stable. Scripts match this, never the message." },
                     "message": { "type": "string", "description": "For people; its wording may change." },
+                    "known": { "type": "array", "items": { "type": "string" }, "description": "For unknown_measurement, unknown_observation and no_such_group only: the names that are there, sorted, to choose from." },
                 } } } },
     })
 }

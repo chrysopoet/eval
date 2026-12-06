@@ -4,7 +4,7 @@
 use std::fmt;
 use std::io;
 
-use ledgerbook::error::{RecordError, StoreError, SummaryError, ValidationError};
+use ledgerbook::error::{LookupError, RecordError, StoreError, SummaryError, ValidationError};
 use ledgerbook_json::JsonError;
 use ledgerbook_run::MeasureError;
 use ledgerbook_spec::SpecError;
@@ -52,7 +52,13 @@ pub enum CliError {
     Spec(SpecError),
     /// A spec file cannot be read: its path, and the reason.
     SpecUnreadable(String, io::Error),
-    NoSuchGroup(String),
+    /// A group that is not there: its name, and the groups that are.
+    NoSuchGroup(String, Vec<String>),
+    /// No run of the store has this measurement: its name, and the measurements there are.
+    UnknownMeasurement(String, Vec<String>),
+    /// No run of the measurement has this observation: the measurement, the name, and the
+    /// observations there are.
+    UnknownObservation(String, String, Vec<String>),
     NotNumeric(String, usize),
     /// What a spec runs once before its first run failed (ADR 0026): the reason.
     SetupFailed(String),
@@ -91,7 +97,9 @@ impl CliError {
             | Self::Spec(_)
             | Self::SpecUnreadable(..)
             | Self::Measure(MeasureError::NoCommand)
-            | Self::NoSuchGroup(_)
+            | Self::NoSuchGroup(..)
+            | Self::UnknownMeasurement(..)
+            | Self::UnknownObservation(..)
             | Self::NotConfirmed
             | Self::NoBatch
             | Self::NoSuchJob(_)
@@ -122,7 +130,9 @@ error_codes! {
     CliError::Summary(SummaryError::OutOfRange(_)) => "out_of_range", CliError::Summary(SummaryError::OutOfRange("x".into()));
     CliError::Summary(SummaryError::ZeroPrediction(_)) => "zero_prediction", CliError::Summary(SummaryError::ZeroPrediction("x".into()));
     CliError::Summary(SummaryError::NoFigures(_)) => "no_figures", CliError::Summary(SummaryError::NoFigures("x".into()));
-    CliError::NoSuchGroup(_) => "no_such_group", CliError::NoSuchGroup("x".into());
+    CliError::NoSuchGroup(..) => "no_such_group", CliError::NoSuchGroup("x".into(), vec![]);
+    CliError::UnknownMeasurement(..) => "unknown_measurement", CliError::UnknownMeasurement("x".into(), vec![]);
+    CliError::UnknownObservation(..) => "unknown_observation", CliError::UnknownObservation("m".into(), "x".into(), vec![]);
     CliError::NotNumeric(..) | CliError::Summary(SummaryError::NotNumeric(_)) => "not_numeric", CliError::NotNumeric("x".into(), 1);
     CliError::Spec(SpecError::Invalid(_)) => "spec_invalid", CliError::Spec(SpecError::Invalid("x".into()));
     CliError::Spec(SpecError::Placeholder(_)) => "spec_placeholder", CliError::Spec(SpecError::Placeholder("x".into()));
@@ -168,7 +178,25 @@ impl fmt::Display for CliError {
             Self::ServiceNotStarted(error) => {
                 write!(f, "the service could not be started: {error}")
             }
-            Self::NoSuchGroup(name) => write!(f, "no group named '{name}' has that observation"),
+            Self::NoSuchGroup(name, known) => write!(
+                f,
+                "no group named '{name}' has that observation; the groups are: {}",
+                names(known)
+            ),
+            // The core's words, so they are written once.
+            Self::UnknownMeasurement(name, known) => LookupError::UnknownMeasurement {
+                name: name.clone(),
+                known: known.clone(),
+            }
+            .fmt(f),
+            Self::UnknownObservation(measurement, name, known) => {
+                LookupError::UnknownObservation {
+                    measurement: measurement.clone(),
+                    name: name.clone(),
+                    known: known.clone(),
+                }
+                .fmt(f)
+            }
             Self::SetupFailed(reason) => write!(f, "{reason}; nothing was recorded"),
             Self::NotConfirmed => write!(
                 f,
@@ -191,6 +219,27 @@ impl fmt::Display for CliError {
                     "group '{name}' has no numbers or predictions for that observation: its {left_out} runs that did not pass were left out; pass --include-failed to read them"
                 )
             }
+        }
+    }
+}
+
+/// Names for a message, or "none".
+fn names(known: &[String]) -> String {
+    if known.is_empty() {
+        "none".to_string()
+    } else {
+        known.join(", ")
+    }
+}
+
+impl CliError {
+    /// The names that are there, for an error about a name that is not: the JSON error's `known`.
+    pub fn known(&self) -> Option<&[String]> {
+        match self {
+            Self::NoSuchGroup(_, known)
+            | Self::UnknownMeasurement(_, known)
+            | Self::UnknownObservation(_, _, known) => Some(known),
+            _ => None,
         }
     }
 }
@@ -244,6 +293,22 @@ impl From<MeasureError> for CliError {
 impl From<SpecError> for CliError {
     fn from(error: SpecError) -> Self {
         Self::Spec(error)
+    }
+}
+
+impl From<LookupError> for CliError {
+    fn from(error: LookupError) -> Self {
+        match error {
+            LookupError::UnknownMeasurement { name, known } => {
+                Self::UnknownMeasurement(name, known)
+            }
+            LookupError::UnknownObservation {
+                measurement,
+                name,
+                known,
+            } => Self::UnknownObservation(measurement, name, known),
+            LookupError::Store(error) => Self::Store(error),
+        }
     }
 }
 

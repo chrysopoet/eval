@@ -51,40 +51,14 @@ impl Job {
     }
 }
 
-/// A new batch identifier and a seed for a shuffled order, from the time and the process: the date
-/// and time in UTC, and four hex digits, such as `20261206T153012-4f2a`.
-pub fn new_batch(now_ms: i64) -> (String, u64) {
+/// A new batch (the core's rule), with entropy read from this process: the clock's nanoseconds and
+/// the process id, so two batches started in one millisecond differ.
+pub fn new_batch(now_ms: i64) -> ledgerbook::workflow::Batch {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.subsec_nanos());
-    let seed = (now_ms as u64)
-        .wrapping_mul(6_364_136_223_846_793_005)
-        .wrapping_add(u64::from(nanos))
-        ^ u64::from(std::process::id()).rotate_left(32);
-    let secs = now_ms.div_euclid(1000);
-    let (days, rest) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
-    let (year, month, day) = civil(days);
-    let batch = format!(
-        "{year:04}{month:02}{day:02}T{:02}{:02}{:02}-{:04x}",
-        rest / 3600,
-        rest % 3600 / 60,
-        rest % 60,
-        seed >> 48
-    );
-    (batch, seed)
-}
-
-/// The date of a day counted from 1970-01-01 (Howard Hinnant's algorithm).
-fn civil(days: i64) -> (i64, i64, i64) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    (yoe + era * 400 + i64::from(month <= 2), month, day)
+    let entropy = u64::from(nanos) ^ u64::from(std::process::id()).rotate_left(32);
+    ledgerbook::workflow::new_batch(now_ms, entropy)
 }
 
 /// Starts `ledgerbook --db STORE spec run FILE` as a process of its own, detached from this
@@ -94,7 +68,7 @@ fn civil(days: i64) -> (i64, i64, i64) {
 pub fn start(dir: &Path, store: &Path, spec: &Path) -> Result<Job, CliError> {
     fs::create_dir_all(dir).map_err(CliError::DataDir)?;
     let started_ms = crate::now_ms()?;
-    let id = format!("{}-{}", new_batch(started_ms).0, std::process::id());
+    let id = format!("{}-{}", new_batch(started_ms).id, std::process::id());
     let log = dir.join(format!("{id}.log"));
     let spec = fs::canonicalize(spec)
         .map_err(|error| CliError::SpecUnreadable(spec.display().to_string(), error))?;
@@ -220,13 +194,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_batch_names_the_time_in_utc_and_a_suffix() {
+    fn a_batch_of_this_process_names_the_time_in_utc_and_a_suffix() {
         // 2026-12-06 15:30:12 UTC.
-        let (batch, _) = new_batch(1_796_571_012_000);
+        let batch = new_batch(1_796_571_012_000).id;
         assert!(batch.starts_with("20261206T153012-"), "{batch}");
         assert_eq!(batch.len(), "20261206T153012-0000".len());
-        assert_eq!(civil(0), (1970, 1, 1));
-        assert_eq!(civil(11_016), (2000, 2, 29));
     }
 
     #[test]

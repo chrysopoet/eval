@@ -4,8 +4,10 @@
 use std::fmt::Write;
 
 use ledgerbook::domain::{Direction, Observation, Run, RunId, Value};
+use ledgerbook::overview::MeasurementOverview;
 use ledgerbook::summary::{GroupComparison, GroupSummary, Side};
-use ledgerbook_json as run_json;
+use ledgerbook::workflow::{utc, BATCH};
+use ledgerbook_json::{self as run_json, direction_name, kind_name};
 use ledgerbook_runner::RecordedRun;
 use serde_json::{json, Value as Json};
 
@@ -39,13 +41,16 @@ pub fn runs(runs: &[Run], tags: &[std::collections::BTreeSet<String>], truncated
     let mut text = String::new();
     for run in runs {
         let group = run.data.group.as_deref().unwrap_or("-");
+        let batch = run.data.conditions.get(BATCH).map_or("-", String::as_str);
         let observations: Vec<String> = run.data.observations.iter().map(describe).collect();
         let _ = writeln!(
             text,
-            "{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}\t{}",
             run.id.0,
+            time_text(run.data.recorded_at_ms),
             run.data.measurement,
             group,
+            batch,
             observations.join("  ")
         );
     }
@@ -66,7 +71,7 @@ pub fn run(run: &Run, tags: &std::collections::BTreeSet<String>) -> Answer {
     let _ = writeln!(text, "run {}", run.id.0);
     let _ = writeln!(text, "measurement: {}", data.measurement);
     let _ = writeln!(text, "group: {}", data.group.as_deref().unwrap_or("-"));
-    let _ = writeln!(text, "recorded at: {} ms since 1970", data.recorded_at_ms);
+    let _ = writeln!(text, "recorded at: {}", utc(data.recorded_at_ms));
     let _ = writeln!(text, "conditions:");
     for (key, value) in &data.conditions {
         let _ = writeln!(text, "  {key}={value}");
@@ -88,17 +93,99 @@ pub fn run(run: &Run, tags: &std::collections::BTreeSet<String>) -> Answer {
     }
 }
 
-pub fn summary(observation: &str, groups: &[GroupSummary]) -> Answer {
-    let text = if groups.is_empty() {
-        "no runs carry that observation\n".to_string()
-    } else {
-        groups.iter().map(group_line).collect()
-    };
-    let all: Vec<Json> = groups.iter().map(group_json).collect();
+/// The summaries of a measurement: for each observation, a line per group (ADR 0027).
+pub fn summary(measurement: &str, summaries: &[(String, Vec<GroupSummary>)]) -> Answer {
+    let mut text = String::new();
+    for (observation, groups) in summaries.iter().filter(|(_, groups)| !groups.is_empty()) {
+        let _ = writeln!(text, "{observation}");
+        for group in groups {
+            let _ = write!(text, "  {}", group_line(group));
+        }
+    }
+    let all: Vec<Json> = summaries
+        .iter()
+        .map(|(observation, groups)| {
+            json!({
+                "observation": observation,
+                "groups": groups.iter().map(group_json).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
     Answer {
         text,
-        json: json!({ "observation": observation, "groups": all }),
+        json: json!({ "measurement": measurement, "summaries": all }),
     }
+}
+
+/// What the store holds, one entry per measurement (ADR 0027).
+pub fn measurements(all: &[MeasurementOverview]) -> Answer {
+    let mut text = String::new();
+    for m in all {
+        let batches = match (&m.last_batch, m.batches) {
+            (Some(last), 1) => format!("1 batch, {last}"),
+            (Some(last), n) => format!("{n} batches, the last {last}"),
+            (None, _) => "no batch".to_string(),
+        };
+        let _ = writeln!(
+            text,
+            "{}\t{} runs\t{} to {}\t{batches}",
+            m.measurement,
+            m.runs,
+            time_text(m.first_recorded_ms),
+            time_text(m.last_recorded_ms),
+        );
+        let groups = if m.groups.is_empty() {
+            "none".to_string()
+        } else {
+            m.groups.join(", ")
+        };
+        let _ = writeln!(text, "  groups: {groups}");
+        let observations: Vec<String> = m
+            .observations
+            .iter()
+            .map(|o| {
+                let mut about = vec![kind_name(o.kind).to_string()];
+                about.extend(o.unit.clone());
+                if let Some(better) = o.better.filter(|b| *b != Direction::NoPreference) {
+                    about.push(better_text(better).to_string());
+                }
+                format!("{} ({})", o.name, about.join(", "))
+            })
+            .collect();
+        let _ = writeln!(text, "  observations: {}", observations.join(", "));
+    }
+    let json_all: Vec<Json> = all
+        .iter()
+        .map(|m| {
+            json!({
+                "measurement": m.measurement,
+                "runs": m.runs,
+                "first_recorded_ms": m.first_recorded_ms,
+                "last_recorded_ms": m.last_recorded_ms,
+                "groups": m.groups,
+                "batches": m.batches,
+                "last_batch": m.last_batch,
+                "observations": m.observations.iter().map(|o| json!({
+                    "name": o.name,
+                    "kind": kind_name(o.kind),
+                    "unit": o.unit,
+                    "better": o.better.map(direction_name),
+                    "runs": o.runs,
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    Answer {
+        text,
+        json: json!({ "measurements": json_all }),
+    }
+}
+
+/// An instant for a table: UTC to the second, `2026-12-06T15:19:36Z`.
+fn time_text(ms: i64) -> String {
+    let full = utc(ms).to_string();
+    // `2026-12-06T15:19:36.310Z` without its milliseconds.
+    format!("{}Z", &full[..full.len() - 5])
 }
 
 /// The comparison of two groups. `a` is the baseline; the difference is `b` minus `a`.
@@ -247,33 +334,41 @@ pub fn report(
             drift,
         )
     };
+    // Without a baseline there is nothing to be against, so that column is left out.
     let mut text = String::new();
     if markdown {
+        let against_head = baseline.map_or(String::new(), |b| format!(" Against {b} |"));
+        let against_rule = if baseline.is_some() { "---|" } else { "" };
         let _ = writeln!(
             text,
-            "| Group | n | Median | Range | Unit | Against {} | Drift |",
-            baseline.unwrap_or("-")
+            "| Group | n | Median | Range | Unit |{against_head} Drift |"
         );
-        let _ = writeln!(text, "|---|---|---|---|---|---|---|");
+        let _ = writeln!(text, "|---|---|---|---|---|{against_rule}---|");
         for row in rows {
             let (key, n, median, range, unit, against, drift) = cell(row);
+            let against = if baseline.is_some() {
+                format!(" {against} |")
+            } else {
+                String::new()
+            };
             let _ = writeln!(
                 text,
-                "| {key} | {n} | {median} | {range} | {unit} | {against} | {drift} |"
+                "| {key} | {n} | {median} | {range} | {unit} |{against} {drift} |"
             );
         }
     } else {
         for row in rows {
             let (key, n, median, range, unit, against, drift) = cell(row);
-            let _ = writeln!(
-                text,
-                "{key}\tn={n}\tmedian={median}\trange={range}\t{unit}\t{against}{}",
-                if drift.is_empty() {
-                    String::new()
-                } else {
-                    format!("\t{drift}")
-                }
-            );
+            let mut line = format!("{key}\tn={n}\tmedian={median}\trange={range}\t{unit}");
+            if baseline.is_some() {
+                line.push('\t');
+                line.push_str(&against);
+            }
+            if !drift.is_empty() {
+                line.push('\t');
+                line.push_str(drift);
+            }
+            let _ = writeln!(text, "{line}");
         }
     }
     let json_rows: Vec<Json> = rows
@@ -410,14 +505,6 @@ fn group_line(group: &GroupSummary) -> String {
         parts.push(format!("passed={}/{}", flags.passed, flags.total));
     }
     format!("{}\n", parts.join("\t"))
-}
-
-fn direction_name(direction: Direction) -> &'static str {
-    match direction {
-        Direction::LowerIsBetter => "lower",
-        Direction::HigherIsBetter => "higher",
-        Direction::NoPreference => "none",
-    }
 }
 
 fn better_text(direction: Direction) -> &'static str {

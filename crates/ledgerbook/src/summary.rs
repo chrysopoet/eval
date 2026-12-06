@@ -395,6 +395,27 @@ pub fn summarise(
     Ok(summaries)
 }
 
+/// Summarises every observation of the given runs (ADR 0027): one entry per name, in the order the
+/// names first appear, each as [`summarise`] gives it. A name that only text carries is left out,
+/// since text is not summarised. The first observation that cannot be summarised is the error.
+pub fn summarise_all(
+    runs: &[Run],
+    which: Runs,
+) -> Result<Vec<(String, Vec<GroupSummary>)>, SummaryError> {
+    let mut names: Vec<&str> = Vec::new();
+    for observation in runs.iter().flat_map(|run| run.data.observations.iter()) {
+        if !matches!(observation.value, Value::Text(_))
+            && !names.contains(&observation.name.as_str())
+        {
+            names.push(&observation.name);
+        }
+    }
+    names
+        .into_iter()
+        .map(|name| Ok((name.to_string(), summarise(runs, name, which)?)))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -528,6 +549,37 @@ mod tests {
                 raw: None,
             },
         }
+    }
+
+    #[test]
+    fn summarise_all_gives_every_observation_but_text_in_the_order_it_first_appears() {
+        let mut with_text = flag(3, "g1", true);
+        with_text.data.observations.push(Observation {
+            name: "note".into(),
+            value: Value::Text("hi".into()),
+        });
+        let runs = vec![timed(1, "g1", 1.0), flag(2, "g1", false), with_text];
+        let all = summarise_all(&runs, Runs::All).unwrap();
+        let names: Vec<&str> = all.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["prompt_ms", "ok"]);
+        assert_eq!(all[0].1, summarise(&runs, "prompt_ms", Runs::All).unwrap());
+        assert_eq!(all[1].1, summarise(&runs, "ok", Runs::All).unwrap());
+        assert!(summarise_all(&[], Runs::Passed).unwrap().is_empty());
+    }
+
+    #[test]
+    fn summarise_all_reports_the_first_observation_that_cannot_be_summarised() {
+        let mut mixed = timed(2, "g1", 2.0);
+        mixed.data.observations[0].value = Value::Number {
+            value: 2.0,
+            unit: "s".into(),
+            better: Direction::LowerIsBetter,
+        };
+        let runs = vec![timed(1, "g1", 1.0), mixed];
+        assert_eq!(
+            summarise_all(&runs, Runs::All),
+            Err(SummaryError::MixedUnits("prompt_ms".into()))
+        );
     }
 
     #[test]
