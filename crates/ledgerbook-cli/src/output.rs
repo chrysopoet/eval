@@ -311,18 +311,18 @@ pub fn report(
         let n = number.map_or(0, |n| n.spread.count);
         let against = match (row.percent, row.within_spread) {
             (Some(percent), Some(within)) => format!(
-                "{}{}% ({})",
-                if percent >= 0.0 { "+" } else { "" },
-                number_text((percent * 10.0).round() / 10.0),
+                "{} ({})",
+                percent_text(percent),
                 if within { "within the noise" } else { "apart" }
             ),
             (None, Some(within)) => (if within { "within the noise" } else { "apart" }).to_string(),
             _ if Some(row.summary.key.as_str()) == baseline => "baseline".to_string(),
             _ => "-".to_string(),
         };
-        let drift = match row.drifted {
-            Some(true) => "drifted",
-            _ => "",
+        let drift = match (row.drifted, row.drift_percent) {
+            (Some(true), Some(percent)) => format!("drifted {}", percent_text(percent)),
+            (Some(true), None) => "drifted".to_string(),
+            _ => String::new(),
         };
         (
             row.summary.key.clone(),
@@ -366,7 +366,7 @@ pub fn report(
             }
             if !drift.is_empty() {
                 line.push('\t');
-                line.push_str(drift);
+                line.push_str(&drift);
             }
             let _ = writeln!(text, "{line}");
         }
@@ -379,6 +379,7 @@ pub fn report(
                 "percent": row.percent,
                 "within_spread": row.within_spread,
                 "drifted": row.drifted,
+                "drift_percent": row.drift_percent,
             })
         })
         .collect();
@@ -513,6 +514,15 @@ fn better_text(direction: Direction) -> &'static str {
         Direction::HigherIsBetter => "higher is better",
         Direction::NoPreference => "no preference",
     }
+}
+
+/// A percent for people, signed and to one decimal: `+3.4%`, `-0.2%`.
+pub fn percent_text(percent: f64) -> String {
+    format!(
+        "{}{}%",
+        if percent >= 0.0 { "+" } else { "" },
+        number_text((percent * 10.0).round() / 10.0)
+    )
 }
 
 /// A number for people: at most three decimals, without trailing zeros. The stored value is kept as

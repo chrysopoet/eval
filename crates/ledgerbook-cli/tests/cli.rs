@@ -3085,3 +3085,61 @@ fn a_report_without_a_baseline_has_no_column_against_one() {
     ));
     assert_eq!(text, "g\tn=1\tmedian=1\trange=1–1\tms\n");
 }
+
+/// ADR 0028: drift is judged from eight numbers or more, and its size is given.
+#[test]
+fn a_report_flags_drift_from_eight_numbers_with_its_size() {
+    let store = Store::new("report-drift");
+    for value in [10.0, 10.0, 10.0, 10.0, 12.0, 12.0, 12.0, 12.0] {
+        store.record_ms("m", "eight", value);
+    }
+    for value in [10.0, 10.0, 12.0, 12.0, 12.0] {
+        store.record_ms("m", "five", value);
+    }
+    let json = store.run(
+        &[
+            "--json",
+            "report",
+            "--measurement",
+            "m",
+            "--observation",
+            "prompt_ms",
+        ],
+        "",
+    );
+    assert_eq!(code(&json), Some(0), "{}", stderr(&json));
+    assert_matches(&schema_document(), "report", &stdout(&json));
+    let rows = json_of(&stdout(&json))["rows"].clone();
+    let row = |group: &str| {
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["group"]["group"] == group)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(row("eight")["drifted"], true);
+    assert_eq!(row("eight")["drift_percent"], 20.0);
+    assert_eq!(
+        row("five")["drifted"],
+        serde_json::Value::Null,
+        "too few to tell"
+    );
+    assert_eq!(row("five")["drift_percent"], serde_json::Value::Null);
+
+    let text = store.run(
+        &["report", "--measurement", "m", "--observation", "prompt_ms"],
+        "",
+    );
+    assert!(
+        stdout(&text).contains("\tdrifted +20%\n"),
+        "{}",
+        stdout(&text)
+    );
+    assert!(
+        stderr(&text).contains("group 'eight' drifted, by +20%"),
+        "{}",
+        stderr(&text)
+    );
+    assert!(!stderr(&text).contains("'five'"), "{}", stderr(&text));
+}

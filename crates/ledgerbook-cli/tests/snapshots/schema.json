@@ -1761,7 +1761,7 @@
     },
     "report": {
       "additionalProperties": false,
-      "description": "One row per group (ADR 0026): the group's summary as summary gives it, and against the baseline the difference of medians in percent of the baseline's median and whether the spreads overlap; null for the baseline, without a baseline, or without numbers. drifted: whether the earlier and later halves of the group's runs, by time, do not overlap; null with fewer than four numbers.",
+      "description": "One row per group (ADR 0026): the group's summary as summary gives it, and against the baseline the difference of medians in percent of the baseline's median and whether the spreads overlap; null for the baseline, without a baseline, or without numbers. drifted: whether the earlier and later halves of the group's numbers, by time, do not overlap; null with fewer than eight numbers, too few to tell. drift_percent: the later half's median minus the earlier half's, in percent of the earlier median; null when drifted is, or the earlier median is 0.",
       "properties": {
         "baseline": {
           "anyOf": [
@@ -1780,6 +1780,16 @@
           "items": {
             "additionalProperties": false,
             "properties": {
+              "drift_percent": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ]
+              },
               "drifted": {
                 "anyOf": [
                   {
@@ -1818,7 +1828,8 @@
               "group",
               "percent",
               "within_spread",
-              "drifted"
+              "drifted",
+              "drift_percent"
             ],
             "type": "object"
           },
