@@ -149,8 +149,9 @@ enum Command {
     /// A table of one observation, one row per group, against a baseline.
     ///
     /// Each row has the count, the median, the range and the unit, and, against --baseline, the
-    /// difference in percent and whether the spreads overlap. A group whose earlier and later runs do
-    /// not overlap is flagged as drifted. With --markdown, a Markdown table for a document.
+    /// difference in percent and whether the spreads overlap. A group of eight numbers or more whose
+    /// earlier and later halves do not overlap is flagged as drifted, with how far its median moved.
+    /// With --markdown, a Markdown table for a document.
     Report {
         /// The observation to report.
         #[arg(long)]
@@ -455,8 +456,11 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
                 }
             }
             for row in rows.iter().filter(|row| row.drifted == Some(true)) {
+                let size = row.drift_percent.map_or(String::new(), |p| {
+                    format!(", by {}", output::percent_text(p))
+                });
                 eprintln!(
-                    "ledgerbook: group '{}' drifted: its earlier and later runs do not overlap",
+                    "ledgerbook: group '{}' drifted{size}: its earlier and later runs do not overlap",
                     row.summary.key
                 );
             }

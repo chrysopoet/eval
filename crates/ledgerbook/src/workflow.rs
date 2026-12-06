@@ -121,8 +121,11 @@ pub struct ReportRow {
     pub percent: Option<f64>,
     /// Against the baseline: whether the two spreads overlap, so the difference may be noise.
     pub within_spread: Option<bool>,
-    /// Whether the group drifted: see [`drifted`]. `None` when it has fewer than four numbers.
+    /// Whether the group drifted: see [`drift`]. `None` with fewer than [`DRIFT_MIN_NUMBERS`].
     pub drifted: Option<bool>,
+    /// How far the later half moved from the earlier one, in percent of the earlier median: see
+    /// [`drift`]. `None` when `drifted` is, or the earlier median is 0.
+    pub drift_percent: Option<f64>,
 }
 
 /// The rows of a report of one observation (ADR 0026): one per group, with the spread `summary`
@@ -152,20 +155,38 @@ pub fn report(
                 }
                 _ => (None, None),
             };
+            let drift = drift(runs, &group.key, observation, which);
             ReportRow {
                 summary: group.clone(),
                 percent: against.0,
                 within_spread: against.1,
-                drifted: drifted(runs, &group.key, observation, which),
+                drifted: drift.map(|d| d.apart),
+                drift_percent: drift.and_then(|d| d.percent),
             }
         })
         .collect())
 }
 
-/// Whether the numbers of `observation` in the group `key` drifted while they were recorded: with
-/// at least four, ordered by when they were recorded, the earlier and the later half do not overlap
-/// (the rule `compare` uses for two groups). `None` with fewer than four.
-pub fn drifted(runs: &[Run], key: &str, observation: &str, which: Runs) -> Option<bool> {
+/// The fewest numbers a group needs for a drift verdict (ADR 0028). Two halves of `h` numbers that
+/// did not change fail to overlap by chance in 2 of every C(2h, h) orders: 33% for halves of two,
+/// 10% of three, 2.9% of four. Eight is the first size under 5%.
+pub const DRIFT_MIN_NUMBERS: usize = 8;
+
+/// How a group's numbers moved while they were recorded.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Drift {
+    /// Whether the earlier and the later half do not overlap: the group drifted.
+    pub apart: bool,
+    /// The later half's median minus the earlier half's, in percent of the earlier median; `None`
+    /// when the earlier median is 0.
+    pub percent: Option<f64>,
+}
+
+/// How the numbers of `observation` in the group `key` moved while they were recorded (ADR 0026,
+/// ADR 0028): with at least [`DRIFT_MIN_NUMBERS`], ordered by when they were recorded, whether the
+/// earlier and the later half do not overlap (the rule `compare` uses for two groups), and by how
+/// much the median moved. `None` with fewer: too few to tell.
+pub fn drift(runs: &[Run], key: &str, observation: &str, which: Runs) -> Option<Drift> {
     let mut members: Vec<&Run> = runs
         .iter()
         .filter(|run| {
@@ -187,13 +208,18 @@ pub fn drifted(runs: &[Run], key: &str, observation: &str, which: Runs) -> Optio
             _ => None,
         })
         .collect();
-    if values.len() < 4 {
+    if values.len() < DRIFT_MIN_NUMBERS {
         return None;
     }
     let half = values.len() / 2;
     let earlier = spread(&values[..half])?;
     let later = spread(&values[values.len() - half..])?;
-    Some(!compare(&earlier, &later).within_spread)
+    let compared = compare(&earlier, &later);
+    Some(Drift {
+        apart: !compared.within_spread,
+        percent: (earlier.median != 0.0)
+            .then(|| compared.difference / earlier.median.abs() * 100.0),
+    })
 }
 
 fn failed(run: &Run) -> bool {
@@ -359,21 +385,77 @@ mod tests {
             .all(|r| r.percent.is_none() && r.within_spread.is_none()));
     }
 
+    fn group_of(values: &[f64]) -> Vec<Run> {
+        values
+            .iter()
+            .enumerate()
+            .map(|(n, v)| run(n as i64, "g", n as i64, *v, None))
+            .collect()
+    }
+
     #[test]
     fn a_group_drifts_when_its_earlier_and_later_halves_do_not_overlap() {
-        let steady: Vec<Run> = [10.0, 11.0, 10.5, 10.8]
-            .iter()
-            .enumerate()
-            .map(|(n, v)| run(n as i64, "g", n as i64, *v, None))
-            .collect();
-        assert_eq!(drifted(&steady, "g", "t", Runs::Passed), Some(false));
-        let climbing: Vec<Run> = [10.0, 11.0, 20.0, 21.0]
-            .iter()
-            .enumerate()
-            .map(|(n, v)| run(n as i64, "g", n as i64, *v, None))
-            .collect();
-        assert_eq!(drifted(&climbing, "g", "t", Runs::Passed), Some(true));
-        assert_eq!(drifted(&climbing[..3], "g", "t", Runs::Passed), None);
+        let steady = group_of(&[10.0, 11.0, 10.5, 10.8, 10.2, 10.9, 10.4, 10.7]);
+        let verdict = drift(&steady, "g", "t", Runs::Passed).unwrap();
+        assert!(!verdict.apart);
+        let climbing = group_of(&[10.0, 11.0, 10.5, 10.8, 20.0, 21.0, 20.5, 20.8]);
+        let verdict = drift(&climbing, "g", "t", Runs::Passed).unwrap();
+        assert!(verdict.apart);
+        // The halves' medians are 10.65 and 20.65: the later moved by 10 / 10.65.
+        let percent = verdict.percent.unwrap();
+        assert!((percent - 10.0 / 10.65 * 100.0).abs() < 1e-9, "{percent}");
+        let falling = group_of(&[0.0, 0.0, 0.0, 0.0, -1.0, -1.0, -1.0, -1.0]);
+        assert_eq!(
+            drift(&falling, "g", "t", Runs::Passed),
+            Some(Drift {
+                apart: true,
+                percent: None
+            }),
+            "an earlier median of 0 gives no percent"
+        );
+    }
+
+    #[test]
+    fn too_few_numbers_give_no_drift_verdict() {
+        let climbing = group_of(&[10.0, 11.0, 20.0, 21.0, 22.0, 23.0, 24.0, 25.0]);
+        for n in 0..DRIFT_MIN_NUMBERS {
+            assert_eq!(drift(&climbing[..n], "g", "t", Runs::Passed), None, "{n}");
+        }
+        assert!(drift(&climbing, "g", "t", Runs::Passed).is_some());
+    }
+
+    /// The reason for [`DRIFT_MIN_NUMBERS`] (ADR 0028): of every order of eight different numbers,
+    /// as unchanged runs give them, exactly 2 in C(8, 4) = 70 are flagged.
+    #[test]
+    fn unchanged_runs_are_flagged_by_chance_in_2_of_70_orders_at_eight() {
+        fn orders(rest: &mut Vec<f64>, done: &mut Vec<f64>, each: &mut dyn FnMut(&[f64])) {
+            if rest.is_empty() {
+                return each(done);
+            }
+            for i in 0..rest.len() {
+                let value = rest.remove(i);
+                done.push(value);
+                orders(rest, done, each);
+                done.pop();
+                rest.insert(i, value);
+            }
+        }
+        let (mut flagged, mut total) = (0, 0);
+        orders(
+            &mut (1..=8).map(f64::from).collect(),
+            &mut Vec::new(),
+            &mut |values| {
+                total += 1;
+                if drift(&group_of(values), "g", "t", Runs::Passed)
+                    .unwrap()
+                    .apart
+                {
+                    flagged += 1;
+                }
+            },
+        );
+        assert_eq!(total, 40_320);
+        assert_eq!(flagged * 70, total * 2);
     }
 
     #[test]
