@@ -771,7 +771,9 @@ impl Runner<'_> {
             let git = |args: &[&str]| -> Option<String> {
                 let mut argv: Vec<OsString> = vec!["git".into(), "-C".into(), dir.into()];
                 argv.extend(args.iter().map(OsString::from));
+                // Quietly: a folder that is not a repository is not an error to show.
                 let execution = Start::from_argv(&argv)
+                    .map(|start| start.stderr(ampoule::Stderr::Tail))
                     .and_then(|start| self.program.execute(&start, Some(spec.timeout)))
                     .ok()?;
                 (execution.code == Some(0)).then(|| {
