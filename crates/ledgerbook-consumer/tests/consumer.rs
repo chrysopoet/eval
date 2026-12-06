@@ -294,3 +294,64 @@ fn a_failed_run_is_left_out_of_a_summary_and_counted() {
         200.0
     );
 }
+
+/// A product that measures several workloads at once runs a tool that prints JSON of its own, as N
+/// copies released together, with no wrapper: the spec's `copies` grid and its `[[observe]]` entries
+/// are read by the libraries, and the copies' numbers come back combined, one group per N.
+#[test]
+fn copies_of_a_tool_that_prints_its_own_json_are_run_together_and_read_back_by_group() {
+    let machine = Machine::new("copies");
+    let tool = machine.project.join("tool.sh");
+    fs::write(
+        &tool,
+        "#!/bin/sh\nprintf '%s' '{\"result\": {\"memory_mib\": 64, \"ok\": true}, \"version\": \"1.0\"}'\n",
+    )
+    .unwrap();
+    let text = format!(
+        "spec = 1\nmeasurement = \"together\"\ngroup = \"n{{copies}}\"\ncommand = ['sh', '{}']\ntimeout = \"1m\"\nrepeat = 2\n\n[[observe]]\nname = \"memory\"\npointer = \"/result/memory_mib\"\nunit = \"MiB\"\nbetter = \"lower\"\n\n[[observe]]\nname = \"ok\"\npointer = \"/result/ok\"\nkind = \"flag\"\n\n[grid]\ncopies = [1, 3]\n",
+        tool.display()
+    );
+    let spec = Spec::parse(&text).expect("a valid spec");
+    ledgerbook_runner::check(&spec).expect("the runner accepts the spec");
+    let mut store = SqliteStore::open(&machine.project.join("copies.db")).expect("open the store");
+    let program = System::default();
+    let http = ledgerbook_http::System;
+    let clock = || 1_700_000_000_000;
+    let never = || false;
+    let runner = Runner {
+        program: &program,
+        clock: &clock,
+        machine: machine_conditions(),
+        spec_sha256: sha256_hex(text.as_bytes()),
+        http: &http,
+        poll: Duration::from_millis(20),
+        interrupted: &never,
+    };
+    let recorded = runner
+        .run(&spec, &mut store, &mut |_| {})
+        .expect("run the spec");
+    assert_eq!(recorded.len(), 4, "one run per repetition, not per copy");
+    assert!(recorded.iter().all(|run| run.passed));
+
+    let runs = store.list(&Filter::default()).expect("list the runs");
+    let copies: Vec<&str> = runs
+        .iter()
+        .map(|run| run.data.conditions["copies"].as_str())
+        .collect();
+    assert_eq!(copies, ["1", "1", "3", "3"], "copies is a condition");
+    let groups = summarise(&runs, "memory_sum", Runs::Passed).expect("summarise");
+    let sums: Vec<(&str, f64)> = groups
+        .iter()
+        .map(|g| (g.key.as_str(), g.number.as_ref().unwrap().spread.median))
+        .collect();
+    assert_eq!(sums, [("n1", 64.0), ("n3", 192.0)]);
+    let passed = summarise(&runs, "copies_passed", Runs::Passed).expect("summarise");
+    assert_eq!(passed[1].number.as_ref().unwrap().spread.max, 3.0);
+    let wall = summarise(&runs, "wall_time", Runs::Passed).expect("summarise");
+    compare_numbers(
+        "wall_time",
+        wall[0].number.as_ref().unwrap(),
+        wall[1].number.as_ref().unwrap(),
+    )
+    .expect("one copy and three copies compare");
+}

@@ -1,6 +1,6 @@
 # ledgerbook-spec
 
-Measurement specs: parses and checks a spec file, and expands its grid. It starts nothing and stores nothing. It depends on [`ledgerbook`](../ledgerbook/README.md) only, for the rules of names ([ADR 0006](../../docs/adr/0006-spec-and-runner.md), [ADR 0015](../../docs/adr/0015-service-memory-requests-and-predictions.md), [ADR 0017](../../docs/adr/0017-service-footprint-and-request-body-file.md)).
+Measurement specs: parses and checks a spec file, expands its grid, and reads the values a spec's `[[observe]]` entries name from a command's JSON output. It starts nothing and stores nothing. It depends on [`ledgerbook`](../ledgerbook/README.md), for the rules of names and the types of observations, and on `serde_json` to read JSON ([ADR 0006](../../docs/adr/0006-spec-and-runner.md), [ADR 0015](../../docs/adr/0015-service-memory-requests-and-predictions.md), [ADR 0017](../../docs/adr/0017-service-footprint-and-request-body-file.md), [ADR 0024](../../docs/adr/0024-concurrent-copies.md), [ADR 0025](../../docs/adr/0025-observations-read-from-a-commands-json.md)).
 
 ## The format
 
@@ -38,6 +38,30 @@ unit = "GiB"
 model = ["devstral-q3ks", "qwen-q4"]
 ```
 
+A spec that runs copies of a tool that prints JSON of its own:
+
+```toml
+spec = 1
+measurement = "sandboxes"
+command = ["./run-once", "--json"]
+timeout = "5m"
+repeat = 3
+
+[[observe]]
+name = "memory"
+pointer = "/result/memory_mib"
+unit = "MiB"
+better = "lower"
+
+[[observe]]
+name = "ok"
+pointer = "/result/ok"
+kind = "flag"
+
+[grid]
+copies = [1, 4, 8]
+```
+
 | Field | Required | Meaning |
 |---|---|---|
 | `spec` | yes | The format version, `1` |
@@ -51,6 +75,8 @@ model = ["devstral-q3ks", "qwen-q4"]
 | `[http]` | no | A request sent after each command that passes, or, without a command, once the service is ready ([ADR 0007](../../docs/adr/0007-observers.md)) |
 | `[service]` | no | A service started before the command and stopped after it ([ADR 0008](../../docs/adr/0008-services.md)) |
 | `[[prediction]]` | no | A predictor, run before each run, whose number is recorded against an observation of the run |
+| `copies` | no | How many copies of the command each run starts at once: a whole number from 1 to 64. Or a grid parameter named `copies` with such values, not both. Not with `[service]`, `[http]` or `[[prediction]]` ([ADR 0024](../../docs/adr/0024-concurrent-copies.md)) |
+| `[[observe]]` | no | A value read from the command's output, a JSON document of any shape, and recorded as one observation. With entries, the output is not read as a run. Not without a command ([ADR 0025](../../docs/adr/0025-observations-read-from-a-commands-json.md)) |
 | `[grid]` | no | The parameters, each a list of strings, integers, floats or booleans |
 
 | `[service]` field | Required | Meaning |
@@ -76,6 +102,14 @@ model = ["devstral-q3ks", "qwen-q4"]
 | `value` | yes | A JSON Pointer (RFC 6901) to the predicted number in that JSON, such as `/memory/total`; `""` is the whole output |
 | `unit` | yes | The unit of that number. It is converted to the unit of `of` when both are memory units (`bytes`, `KiB`, `MiB`, `GiB`) |
 
+| `[[observe]]` field | Required | Meaning |
+|---|---|---|
+| `name` | yes | The recorded observation. Unique, and not a prediction's name |
+| `pointer` | yes | A JSON Pointer (RFC 6901) into the command's output, such as `/result/memory_mib`; `""` is the whole output. Literal: no placeholders |
+| `kind` | no | `number` (default): a JSON number. `flag`: `true` or `false`. `text`: a string |
+| `unit` | for a number | The unit of the number. Not for a flag or text |
+| `better` | no | `lower`, `higher` or `none` (default), for a number. Not for a flag or text |
+
 ## Rules
 
 - **Placeholders:** `{name}` in `command`, in the service `command`, in a predictor's `command`, in the `http` body or body file path, and in `group`. A name that is not in `[grid]` is refused. A literal brace is `{{` or `}}`.
@@ -85,9 +119,11 @@ model = ["devstral-q3ks", "qwen-q4"]
 - **A spec holds no secret.** It is a shared file, and the commands in it are recorded as written, with the grid values filled in. Give a secret to a command through its environment, which is never recorded ([ADR 0009](../../docs/adr/0009-secrets-and-private-data.md)).
 - **`http` is a table.** The string form `http = "URL"` is refused, and the error names the table form.
 - **Predictions:** names are unique, and no name is any prediction's `of`. What a spec says of the observations the runner records (a name that is the runner's, an `of` that is not a number or that this spec's runs never record, units that do not convert) is checked by `check` of [`ledgerbook-runner`](../ledgerbook-runner/README.md), which owns that table; `spec check` and `spec run` call it when they read a spec.
+- **Copies** are a condition, `copies`, of every run: `conditions_for` adds it for `copies = N`, as a grid value is added for the grid parameter. `copies` is not also a key of `conditions`. `copies_for(cell)` gives a cell's copies, or `None` when the spec names none. How the runner starts and records them is in [`ledgerbook-runner`](../ledgerbook-runner/README.md).
+- **Observations from JSON:** `read_observations(stdout)` reads every entry's value from a command's output. It succeeds only when the output is JSON and every pointer finds a value of its entry's kind; otherwise `ObserveError` is `NotJson`, or `Unread` with one `Unread` per entry, naming its pointer and what it found (`JsonKind`, or nothing). A field that a tool renamed is a failure, never a gap. That an entry's name is not one the runner records is checked by `check` of the runner, as for predictions.
 - **An unknown field is an error.**
 - **The spec's identity:** `sha256_hex` hashes the file's bytes. The runner records it with each run.
 
 ## Test
 
-Unit tests cover each rule. Property tests (`tests/properties.rs`) check that a grid makes every combination of its values, or is refused when it is too large, that a time limit means its number and unit, that escaped braces come back unchanged, and that no text, and no valid spec with one character changed, makes the reader panic. A test changes one field of a spec at a time and checks that the schema and the parser accept and refuse the same specs. It does so for a full spec, for one without a command, and for one with a body file. The schema says the rules between the fields of `http` and that a spec needs a command or a service; it does not say the other rules that depend on more than one field (placeholders, name clashes, the cell limit, the names of predictions), which the parser checks.
+Unit tests cover each rule. Property tests (`tests/properties.rs`) check that a grid makes every combination of its values, or is refused when it is too large, that a time limit means its number and unit, that escaped braces come back unchanged, that copies are read only from 1 to 64 and become a condition, that a pointer escaped as RFC 6901 says reads the number at its path, and that no text, no valid spec with one character changed, and no command output makes the reader panic. A test changes one field of a spec at a time and checks that the schema and the parser accept and refuse the same specs. It does so for a full spec, for one without a command, for one with a body file, for one with copies and `[[observe]]` entries, and for one with a grid of copies; a few changes of two fields at once (both forms of copies, copies with a request or a prediction, `[[observe]]` without a command) are checked too. The schema says the rules between the fields of `http` and of an `[[observe]]` entry, what copies refuse, that `[[observe]]` needs a command, and that a spec needs a command or a service; it does not say the other rules that depend on more than one field (placeholders, name clashes, the cell limit, the names of predictions and of observe entries), which the parser checks.

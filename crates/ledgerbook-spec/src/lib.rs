@@ -1,7 +1,8 @@
 //! Measurement specs of ledgerbook (ADR 0006): a TOML file that names a command, a grid of
-//! parameters, the runs per cell and the time limit, and may name a service, a request and
-//! predictions (ADR 0008, ADR 0015). This crate parses and checks a spec and expands its grid. It
-//! starts nothing and stores nothing.
+//! parameters, the runs per cell and the time limit, and may name a service, a request,
+//! predictions, concurrent copies of the command and the values to read from its JSON output (ADR
+//! 0008, ADR 0015, ADR 0024, ADR 0025). This crate parses and checks a spec, expands its grid, and
+//! reads the values a spec names from a command's JSON output. It starts nothing and stores nothing.
 
 // Every public item is documented: a product that depends on ledgerbook reads this API in rustdoc.
 #![warn(missing_docs)]
@@ -10,7 +11,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
-use ledgerbook::domain::{check_name, Conditions};
+use ledgerbook::domain::{check_name, Conditions, Direction, Observation, Value as Observed};
 use serde::Deserialize;
 use serde_json::{json, Value as Json};
 use sha2::{Digest, Sha256};
@@ -20,6 +21,13 @@ pub const VERSION: u32 = 1;
 
 /// The most cells a grid may have. A larger grid is refused, so a typo cannot start days of work.
 pub const MAX_CELLS: usize = 1000;
+
+/// The most copies of the command a run may start at once (ADR 0024).
+pub const MAX_COPIES: u32 = 64;
+
+/// The name of the spec field, and of the grid parameter, that sets how many copies of the command
+/// a run starts at once. It is also the condition that records it (ADR 0024).
+pub const COPIES: &str = "copies";
 
 /// A grid value. Its text form is what placeholders and conditions show.
 #[derive(Debug, Clone, PartialEq)]
@@ -236,6 +244,147 @@ impl PredictionSpec {
 /// The prefix of the condition that records a predictor's command.
 const PREDICTION_CONDITION: &str = "prediction.";
 
+/// Where a spec sets its copies (ADR 0024).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Copies {
+    /// `copies = N`: every cell runs N copies.
+    Fixed(u32),
+    /// A grid parameter named `copies`: each cell runs as many copies as its value.
+    Grid,
+}
+
+/// The kind of value an `[[observe]]` entry reads, and how it is recorded (ADR 0025).
+#[derive(Debug, Clone, PartialEq)]
+pub enum ObserveKind {
+    /// A JSON number, recorded as a number in this unit, with this direction.
+    Number {
+        /// The unit of the number. Not blank.
+        unit: String,
+        /// Which way the number is better.
+        better: Direction,
+    },
+    /// `true` or `false`, recorded as a flag.
+    Flag,
+    /// A JSON string, recorded as text.
+    Text,
+}
+
+impl ObserveKind {
+    /// The kind's name, as a spec writes it: `number`, `flag` or `text`.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Number { .. } => "number",
+            Self::Flag => "flag",
+            Self::Text => "text",
+        }
+    }
+}
+
+/// An `[[observe]]` entry: one value of the command's JSON output, recorded as one observation
+/// (ADR 0025).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ObserveSpec {
+    /// The name of the recorded observation.
+    pub name: String,
+    /// A JSON Pointer (RFC 6901) into the command's standard output. Literal: no placeholders.
+    pub pointer: String,
+    /// What the pointer must find, and how it is recorded.
+    pub kind: ObserveKind,
+}
+
+/// The type of a JSON value, as an [`ObserveError`] names what a pointer found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JsonKind {
+    /// `null`.
+    Null,
+    /// `true` or `false`.
+    Flag,
+    /// A number.
+    Number,
+    /// A string.
+    Text,
+    /// An array.
+    Array,
+    /// An object.
+    Object,
+}
+
+impl JsonKind {
+    fn of(value: &Json) -> JsonKind {
+        match value {
+            Json::Null => Self::Null,
+            Json::Bool(_) => Self::Flag,
+            Json::Number(_) => Self::Number,
+            Json::String(_) => Self::Text,
+            Json::Array(_) => Self::Array,
+            Json::Object(_) => Self::Object,
+        }
+    }
+
+    fn describe(self) -> &'static str {
+        match self {
+            Self::Null => "null",
+            Self::Flag => "a flag",
+            Self::Number => "a number",
+            Self::Text => "a string",
+            Self::Array => "an array",
+            Self::Object => "an object",
+        }
+    }
+}
+
+/// An `[[observe]]` entry whose pointer found nothing, or a value of another kind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unread {
+    /// The entry's name.
+    pub name: String,
+    /// The entry's pointer.
+    pub pointer: String,
+    /// The kind the entry reads: `number`, `flag` or `text`.
+    pub wanted: &'static str,
+    /// What the pointer found: `None` when it found nothing.
+    pub found: Option<JsonKind>,
+}
+
+/// Why a command's output did not give every value its spec's `[[observe]]` entries name. A run
+/// whose output gives this does not pass (ADR 0025).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ObserveError {
+    /// The output is not a JSON document. The detail is the JSON reader's, for people.
+    NotJson(String),
+    /// Each entry whose pointer found nothing or a value of another kind, in the spec's order.
+    Unread(Vec<Unread>),
+}
+
+impl fmt::Display for ObserveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotJson(detail) => write!(f, "its output is not JSON: {detail}"),
+            Self::Unread(unread) => {
+                let each: Vec<String> = unread
+                    .iter()
+                    .map(|u| match u.found {
+                        None => format!(
+                            "'{}' found nothing where observe '{}' reads a {}",
+                            u.pointer, u.name, u.wanted
+                        ),
+                        Some(found) => format!(
+                            "'{}' found {} where observe '{}' reads a {}",
+                            u.pointer,
+                            found.describe(),
+                            u.name,
+                            u.wanted
+                        ),
+                    })
+                    .collect();
+                write!(f, "its output: {}", each.join("; "))
+            }
+        }
+    }
+}
+
+impl std::error::Error for ObserveError {}
+
 /// A parsed, checked spec.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Spec {
@@ -255,6 +404,10 @@ pub struct Spec {
     pub service: Option<ServiceSpec>,
     /// The predictors, in the order the spec gives them.
     pub predictions: Vec<PredictionSpec>,
+    copies: Option<Copies>,
+    /// The values read from the command's JSON output, in the order the spec gives them (ADR 0025).
+    /// When there are any, the output is read as any JSON document and not as a run.
+    pub observe: Vec<ObserveSpec>,
     /// Facts that hold for every run of the spec.
     pub conditions: Conditions,
     /// The parameters, in name order, each with its values in the order given.
@@ -310,6 +463,9 @@ struct Raw {
     service: Option<RawService>,
     #[serde(default)]
     prediction: Vec<RawPrediction>,
+    copies: Option<i64>,
+    #[serde(default)]
+    observe: Vec<RawObserve>,
     #[serde(default)]
     conditions: BTreeMap<String, String>,
     #[serde(default)]
@@ -345,6 +501,34 @@ struct RawPrediction {
     command: Vec<String>,
     value: String,
     unit: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawObserve {
+    name: String,
+    pointer: String,
+    #[serde(default)]
+    kind: RawKind,
+    unit: Option<String>,
+    better: Option<RawBetter>,
+}
+
+#[derive(Deserialize, Default, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum RawKind {
+    #[default]
+    Number,
+    Flag,
+    Text,
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum RawBetter {
+    Lower,
+    Higher,
+    None,
 }
 
 impl Spec {
@@ -388,14 +572,54 @@ impl Spec {
                 .iter()
                 .map(|value| grid_value(name, value))
                 .collect::<Result<Vec<_>, _>>()?;
+            if name == COPIES {
+                for value in &values {
+                    copies_value(value)?;
+                }
+            }
             grid.push((name.clone(), values));
         }
         for key in raw.conditions.keys() {
             check_name(key).map_err(|e| invalid(format!("condition: {e}")))?;
         }
 
+        let copies = match (raw.copies, raw.grid.contains_key(COPIES)) {
+            (Some(_), true) => {
+                return Err(invalid(
+                    "copies is set both as a number and as a grid parameter; set one".to_string(),
+                ))
+            }
+            (Some(number), false) => Some(Copies::Fixed(copies_value(&Value::Int(number))?)),
+            (None, true) => Some(Copies::Grid),
+            (None, false) => None,
+        };
+        if copies.is_some() {
+            for (present, what) in [
+                (raw.service.is_some(), "a [service]"),
+                (raw.http.is_some(), "an http request"),
+                (!raw.prediction.is_empty(), "a [[prediction]]"),
+            ] {
+                if present {
+                    return Err(invalid(format!(
+                        "a spec with copies has no {what}; each would need its own rule for several copies"
+                    )));
+                }
+            }
+        }
+        if matches!(copies, Some(Copies::Fixed(_))) && raw.conditions.contains_key(COPIES) {
+            return Err(invalid(
+                "copies is recorded as a condition of every run; leave it out of conditions"
+                    .to_string(),
+            ));
+        }
         let http = raw.http.map(http_spec).transpose()?;
         let predictions = predictions(raw.prediction)?;
+        let observe = observe_entries(raw.observe, &predictions)?;
+        if !observe.is_empty() && command.is_none() {
+            return Err(invalid(
+                "[[observe]] reads the command's output, and the spec has no command".to_string(),
+            ));
+        }
         let service = raw
             .service
             .map(|service| -> Result<ServiceSpec, SpecError> {
@@ -425,6 +649,8 @@ impl Spec {
             http,
             service,
             predictions,
+            copies,
+            observe,
             conditions: raw.conditions.into_iter().collect(),
             grid,
         };
@@ -558,10 +784,70 @@ impl Spec {
     /// The conditions of the runs of one cell: the spec's own, and the cell's grid values.
     pub fn conditions_for(&self, cell: &Cell) -> Conditions {
         let mut conditions = self.conditions.clone();
+        if let Some(Copies::Fixed(copies)) = self.copies {
+            conditions.insert(COPIES.to_string(), copies.to_string());
+        }
         for (name, value) in &cell.params {
             conditions.insert(name.clone(), value.render());
         }
         conditions
+    }
+
+    /// Whether each run of the spec starts copies of its command at once (ADR 0024).
+    pub fn has_copies(&self) -> bool {
+        self.copies.is_some()
+    }
+
+    /// How many copies of the command each run of one cell starts at once, or `None` when the spec
+    /// names no copies and a run starts the command once (ADR 0024).
+    pub fn copies_for(&self, cell: &Cell) -> Result<Option<u32>, SpecError> {
+        match self.copies {
+            None => Ok(None),
+            Some(Copies::Fixed(copies)) => Ok(Some(copies)),
+            Some(Copies::Grid) => copies_value(cell.value(COPIES)?).map(Some),
+        }
+    }
+
+    /// Reads the values the spec's `[[observe]]` entries name from a command's standard output, a
+    /// JSON document, as one observation each, in the spec's order (ADR 0025). Every pointer must
+    /// find a value of its entry's kind; the error names each one that does not.
+    pub fn read_observations(&self, stdout: &[u8]) -> Result<Vec<Observation>, ObserveError> {
+        let output: Json = serde_json::from_slice(stdout)
+            .map_err(|error| ObserveError::NotJson(error.to_string()))?;
+        let mut observations = Vec::new();
+        let mut unread = Vec::new();
+        for entry in &self.observe {
+            let found = output.pointer(&entry.pointer);
+            let value = match (&entry.kind, found) {
+                (ObserveKind::Number { unit, better }, Some(Json::Number(number))) => {
+                    number.as_f64().map(|value| Observed::Number {
+                        value,
+                        unit: unit.clone(),
+                        better: *better,
+                    })
+                }
+                (ObserveKind::Flag, Some(Json::Bool(flag))) => Some(Observed::Flag(*flag)),
+                (ObserveKind::Text, Some(Json::String(text))) => Some(Observed::Text(text.clone())),
+                _ => None,
+            };
+            match value {
+                Some(value) => observations.push(Observation {
+                    name: entry.name.clone(),
+                    value,
+                }),
+                None => unread.push(Unread {
+                    name: entry.name.clone(),
+                    pointer: entry.pointer.clone(),
+                    wanted: entry.kind.name(),
+                    found: found.map(JsonKind::of),
+                }),
+            }
+        }
+        if unread.is_empty() {
+            Ok(observations)
+        } else {
+            Err(ObserveError::Unread(unread))
+        }
     }
 
     /// The JSON form of the spec's grid cells, for `spec check`.
@@ -571,6 +857,7 @@ impl Spec {
             "group": self.group_for(cell)?,
             "command": self.command_for(cell)?,
             "service": self.service_command_for(cell)?,
+            "copies": self.copies_for(cell)?,
             "predictions": self
                 .predictions
                 .iter()
@@ -703,6 +990,83 @@ fn predictions(raw: Vec<RawPrediction>) -> Result<Vec<PredictionSpec>, SpecError
     Ok(checked)
 }
 
+/// The number of copies a value names: a whole number from 1 to [`MAX_COPIES`].
+fn copies_value(value: &Value) -> Result<u32, SpecError> {
+    match value {
+        Value::Int(number) => u32::try_from(*number)
+            .ok()
+            .filter(|copies| (1..=MAX_COPIES).contains(copies))
+            .ok_or_else(|| {
+                invalid(format!(
+                    "copies = {number} is out of range; it must be a whole number from 1 to {MAX_COPIES}"
+                ))
+            }),
+        other => Err(invalid(format!(
+            "copies '{}' must be a whole number from 1 to {MAX_COPIES}",
+            other.render()
+        ))),
+    }
+}
+
+/// The `[[observe]]` tables, each checked, and checked against each other and the predictions. That
+/// a name is not one the runner records is checked by the runner, which owns that table.
+fn observe_entries(
+    raw: Vec<RawObserve>,
+    predictions: &[PredictionSpec],
+) -> Result<Vec<ObserveSpec>, SpecError> {
+    let mut checked: Vec<ObserveSpec> = Vec::new();
+    for entry in raw {
+        let name = &entry.name;
+        check_name(name).map_err(|e| invalid(format!("observe name: {e}")))?;
+        if checked.iter().any(|other| other.name == *name) {
+            return Err(invalid(format!("observe name '{name}' is used twice")));
+        }
+        if predictions.iter().any(|p| p.name == *name) {
+            return Err(invalid(format!(
+                "observe name '{name}' is also the name of a prediction"
+            )));
+        }
+        if !is_pointer(&entry.pointer) {
+            return Err(invalid(format!(
+                "observe '{name}': pointer '{}' must be a JSON Pointer, such as \"/memory/peak\"",
+                entry.pointer
+            )));
+        }
+        let kind = match (entry.kind, entry.unit, entry.better) {
+            (RawKind::Number, None, _) => {
+                return Err(invalid(format!(
+                    "observe '{name}': a number needs a unit, such as unit = \"ms\""
+                )))
+            }
+            (RawKind::Number, Some(unit), _) if unit.trim().is_empty() => {
+                return Err(invalid(format!("observe '{name}': unit must not be blank")))
+            }
+            (RawKind::Number, Some(unit), better) => ObserveKind::Number {
+                unit,
+                better: match better {
+                    Some(RawBetter::Lower) => Direction::LowerIsBetter,
+                    Some(RawBetter::Higher) => Direction::HigherIsBetter,
+                    Some(RawBetter::None) | None => Direction::NoPreference,
+                },
+            },
+            (RawKind::Flag | RawKind::Text, Some(_), _)
+            | (RawKind::Flag | RawKind::Text, _, Some(_)) => {
+                return Err(invalid(format!(
+                    "observe '{name}': unit and better are for a number; a flag or text has neither"
+                )))
+            }
+            (RawKind::Flag, None, None) => ObserveKind::Flag,
+            (RawKind::Text, None, None) => ObserveKind::Text,
+        };
+        checked.push(ObserveSpec {
+            name: entry.name,
+            pointer: entry.pointer,
+            kind,
+        });
+    }
+    Ok(checked)
+}
+
 /// A JSON Pointer (RFC 6901): empty, for the whole document, or `/` and a path, in which `~` is
 /// only written `~0` or `~1`.
 fn is_pointer(text: &str) -> bool {
@@ -825,10 +1189,24 @@ pub fn schema() -> Json {
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "ledgerbook measurement spec",
-        "description": "A TOML file. `ledgerbook spec run FILE` runs it over its grid; each run is recorded. Rules across fields are checked when the spec is read and are not in this schema: placeholders name grid parameters, a grid parameter is not also a condition, the grid has at most 1000 cells, prediction names are unique and are neither an observation the runner records nor any prediction's `of`, `of` is a number this spec's runs record on this system, and the units of a prediction and its `of` are the same or both memory units.",
+        "description": "A TOML file. `ledgerbook spec run FILE` runs it over its grid; each run is recorded. Rules across fields are checked when the spec is read and are not in this schema: placeholders name grid parameters, a grid parameter is not also a condition, the grid has at most 1000 cells, prediction names are unique and are neither an observation the runner records nor any prediction's `of`, `of` is a number this spec's runs record on this system, the units of a prediction and its `of` are the same or both memory units, and observe names are unique and are neither an observation the runner records nor a prediction's name (with copies, nor is NAME_median, NAME_max or NAME_sum of a number).",
         "type": "object",
         "required": ["spec", "measurement", "timeout", "repeat"],
         "anyOf": [{ "required": ["command"] }, { "required": ["service"] }],
+        "allOf": [
+            { "not": { "required": ["copies", "grid"], "properties": { "grid": { "required": [COPIES] } } } },
+            {
+                "if": { "required": ["grid"], "properties": { "grid": { "required": [COPIES] } } },
+                "then": { "not": { "anyOf": [{ "required": ["service"] }, { "required": ["http"] }, { "required": ["prediction"] }] } },
+            },
+        ],
+        "dependentSchemas": {
+            "copies": {
+                "not": { "anyOf": [{ "required": ["service"] }, { "required": ["http"] }, { "required": ["prediction"] }] },
+                "properties": { "conditions": { "not": { "required": [COPIES] } } },
+            },
+            "observe": { "required": ["command"] },
+        },
         "additionalProperties": false,
         "properties": {
             "spec": { "const": VERSION, "description": "The format version." },
@@ -899,6 +1277,32 @@ pub fn schema() -> Json {
                     },
                 },
             },
+            "copies": {
+                "type": "integer", "minimum": 1, "maximum": MAX_COPIES,
+                "description": "How many copies of the command each run starts at once, released together (ADR 0024). One run is recorded for them, and copies is a condition of it. Not with a grid parameter named copies, a service, http or a prediction; copies is not also a condition.",
+            },
+            "observe": {
+                "type": "array",
+                "description": "Values read from the command's standard output, a JSON document of any shape (ADR 0025). With them, the output is not read as a run. A run passes only when the command exits 0 in time, its output is JSON, and every pointer finds a value of its entry's kind. Not without a command.",
+                "items": {
+                    "type": "object",
+                    "required": ["name", "pointer"],
+                    "additionalProperties": false,
+                    "properties": {
+                        "name": { "type": "string", "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+                            "description": "The recorded observation." },
+                        "pointer": { "type": "string", "pattern": "^(/([^~]|~[01])*)*$",
+                            "description": "A JSON Pointer (RFC 6901) into the command's output, such as \"/memory/peak\"; \"\" is the whole output. Literal: no placeholders." },
+                        "kind": { "enum": ["number", "flag", "text"],
+                            "description": "number (default): a JSON number. flag: true or false. text: a string." },
+                        "unit": { "type": "string", "pattern": "\\S", "description": "The unit of a number. Required for a number; not for a flag or text." },
+                        "better": { "enum": ["lower", "higher", "none"], "description": "Which way a number is better. Default none. Not for a flag or text." },
+                    },
+                    "if": { "required": ["kind"], "properties": { "kind": { "enum": ["flag", "text"] } } },
+                    "then": { "not": { "anyOf": [{ "required": ["unit"] }, { "required": ["better"] }] } },
+                    "else": { "required": ["unit"] },
+                },
+            },
             "group": { "type": "string", "pattern": "^([A-Za-z0-9_.-]|\\{[A-Za-z0-9_.-]+\\})+$", "description": "The group of the runs; placeholders allowed. Default: the grid values joined by `_`." },
             "conditions": {
                 "type": "object", "additionalProperties": { "type": "string" },
@@ -908,6 +1312,10 @@ pub fn schema() -> Json {
             "grid": {
                 "type": "object",
                 "propertyNames": { "pattern": "^[A-Za-z0-9_.-]{1,128}$" },
+                "properties": {
+                    COPIES: { "type": "array", "minItems": 1, "items": { "type": "integer", "minimum": 1, "maximum": MAX_COPIES },
+                        "description": "A grid parameter named copies sets the copies of each cell, as the spec's copies does (ADR 0024)." },
+                },
                 "additionalProperties": { "type": "array", "minItems": 1, "items": scalar },
                 "description": "The parameters. The runner runs every combination; at most 1000 cells.",
             },
@@ -1550,5 +1958,430 @@ model = ["devstral-q3ks", "qwen-q4"]
         let value: Json =
             serde_json::to_value(toml::from_str::<toml::Table>(&text).unwrap()).unwrap();
         assert!(!validator.is_valid(&value), "the schema refuses it too");
+    }
+
+    // ---- concurrent copies (ADR 0024) ----
+
+    #[test]
+    fn copies_are_read_and_recorded_as_a_condition_of_every_cell() {
+        let spec = Spec::parse(&format!("{BASE}copies = 4\n")).expect("a valid spec");
+        let cell = first_cell(&spec);
+        assert!(spec.has_copies());
+        assert_eq!(spec.copies_for(&cell).unwrap(), Some(4));
+        assert_eq!(
+            spec.conditions_for(&cell).get("copies").map(String::as_str),
+            Some("4")
+        );
+        assert_eq!(spec.describe(&cell).unwrap()["copies"], json!(4));
+        let plain = Spec::parse(BASE).unwrap();
+        assert!(!plain.has_copies());
+        assert_eq!(plain.copies_for(&first_cell(&plain)).unwrap(), None);
+        assert!(!plain
+            .conditions_for(&first_cell(&plain))
+            .contains_key("copies"));
+        assert_eq!(
+            plain.describe(&first_cell(&plain)).unwrap()["copies"],
+            Json::Null
+        );
+    }
+
+    #[test]
+    fn a_grid_parameter_named_copies_sets_the_copies_of_each_cell() {
+        let spec = Spec::parse(&format!(
+            "{BASE}group = \"n{{copies}}\"\n[grid]\ncopies = [1, 4]\n"
+        ))
+        .expect("a valid spec");
+        assert!(spec.has_copies());
+        let cells = spec.cells().unwrap();
+        let copies: Vec<Option<u32>> = cells.iter().map(|c| spec.copies_for(c).unwrap()).collect();
+        assert_eq!(copies, [Some(1), Some(4)]);
+        assert_eq!(
+            spec.conditions_for(&cells[1])
+                .get("copies")
+                .map(String::as_str),
+            Some("4")
+        );
+        assert_eq!(spec.group_for(&cells[1]).unwrap().as_deref(), Some("n4"));
+    }
+
+    #[test]
+    fn copies_outside_1_to_64_or_not_whole_are_refused() {
+        for bad in ["0", "65", "-1", "1.5", "\"4\"", "true"] {
+            let error = Spec::parse(&format!("{BASE}copies = {bad}\n")).unwrap_err();
+            assert!(matches!(error, SpecError::Invalid(_)), "{bad}: {error}");
+            let error = Spec::parse(&format!("{BASE}[grid]\ncopies = [2, {bad}]\n")).unwrap_err();
+            assert!(
+                matches!(error, SpecError::Invalid(_)),
+                "grid {bad}: {error}"
+            );
+        }
+        for good in ["1", "64"] {
+            assert!(Spec::parse(&format!("{BASE}copies = {good}\n")).is_ok());
+            assert!(Spec::parse(&format!("{BASE}[grid]\ncopies = [{good}]\n")).is_ok());
+        }
+    }
+
+    #[test]
+    fn copies_as_a_number_and_a_grid_parameter_at_once_are_refused() {
+        let error =
+            Spec::parse(&format!("{BASE}copies = 2\n[grid]\ncopies = [1, 4]\n")).unwrap_err();
+        assert!(
+            matches!(&error, SpecError::Invalid(detail) if detail.contains("set one")),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn copies_refuse_a_service_a_request_and_a_prediction() {
+        let others = [
+            "http = { url = \"http://h.test/ready\" }\n".to_string(),
+            "[service]\ncommand = [\"srv\"]\nready = \"http://h.test/health\"\nready_timeout = \"1m\"\n".to_string(),
+            PREDICTION.replace("{model}", "x"),
+        ];
+        for other in &others {
+            assert!(Spec::parse(&format!("{BASE}{other}")).is_ok(), "{other}");
+            for copies in ["copies = 2\n", ""] {
+                let grid = if copies.is_empty() {
+                    "[grid]\ncopies = [2]\n"
+                } else {
+                    ""
+                };
+                let text = format!("{BASE}{copies}{other}{grid}");
+                let error = Spec::parse(&text).unwrap_err();
+                assert!(
+                    matches!(&error, SpecError::Invalid(detail) if detail.contains("copies")),
+                    "{text}: {error}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn copies_is_not_also_a_condition() {
+        let fixed = format!("{BASE}copies = 2\nconditions = {{ copies = \"8\" }}\n");
+        assert!(matches!(Spec::parse(&fixed), Err(SpecError::Invalid(_))));
+        let grid = format!("{BASE}conditions = {{ copies = \"8\" }}\n[grid]\ncopies = [2]\n");
+        assert_eq!(
+            Spec::parse(&grid),
+            Err(SpecError::NameClash("copies".into()))
+        );
+        let without = format!("{BASE}conditions = {{ copies = \"8\" }}\n");
+        assert!(Spec::parse(&without).is_ok(), "only a fact without copies");
+    }
+
+    // ---- observations read from a command's JSON (ADR 0025) ----
+
+    const OBSERVE: &str = "[[observe]]\nname = \"peak\"\npointer = \"/memory/peak\"\nunit = \"MiB\"\nbetter = \"lower\"\n\n[[observe]]\nname = \"rate\"\npointer = \"/rate\"\nunit = \"tok/s\"\nbetter = \"higher\"\n\n[[observe]]\nname = \"size\"\npointer = \"/size\"\nunit = \"bytes\"\n\n[[observe]]\nname = \"ok\"\npointer = \"/ok\"\nkind = \"flag\"\n\n[[observe]]\nname = \"engine\"\npointer = \"/engine/name\"\nkind = \"text\"\n";
+
+    fn observed(extra: &str) -> Result<Spec, SpecError> {
+        Spec::parse(&format!("{BASE}{extra}"))
+    }
+
+    #[test]
+    fn observe_entries_read_their_kinds_units_and_directions() {
+        let spec = observed(OBSERVE).expect("a valid spec");
+        let kinds: Vec<(&str, &str, ObserveKind)> = spec
+            .observe
+            .iter()
+            .map(|o| (o.name.as_str(), o.pointer.as_str(), o.kind.clone()))
+            .collect();
+        let number = |unit: &str, better| ObserveKind::Number {
+            unit: unit.into(),
+            better,
+        };
+        assert_eq!(
+            kinds,
+            [
+                (
+                    "peak",
+                    "/memory/peak",
+                    number("MiB", Direction::LowerIsBetter)
+                ),
+                ("rate", "/rate", number("tok/s", Direction::HigherIsBetter)),
+                ("size", "/size", number("bytes", Direction::NoPreference)),
+                ("ok", "/ok", ObserveKind::Flag),
+                ("engine", "/engine/name", ObserveKind::Text),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_observe_entry_that_is_not_well_formed_is_refused() {
+        let entry = "[[observe]]\nname = \"peak\"\npointer = \"/memory/peak\"\nunit = \"MiB\"\n";
+        assert!(observed(entry).is_ok());
+        for (from, to, says) in [
+            ("name = \"peak\"", "name = \"a peak\"", "observe name"),
+            ("\"/memory/peak\"", "\"memory/peak\"", "JSON Pointer"),
+            ("\"/memory/peak\"", "\"/a~2\"", "JSON Pointer"),
+            ("unit = \"MiB\"\n", "", "needs a unit"),
+            ("unit = \"MiB\"", "unit = \" \"", "blank"),
+            (
+                "unit = \"MiB\"",
+                "unit = \"MiB\"\nkind = \"flag\"",
+                "flag or text",
+            ),
+            (
+                "unit = \"MiB\"",
+                "kind = \"text\"\nbetter = \"lower\"",
+                "flag or text",
+            ),
+            (
+                "unit = \"MiB\"",
+                "kind = \"flag\"\nunit = \"x\"",
+                "flag or text",
+            ),
+            (
+                "unit = \"MiB\"",
+                "unit = \"MiB\"\nbetter = \"up\"",
+                "better",
+            ),
+            (
+                "unit = \"MiB\"",
+                "unit = \"MiB\"\nkind = \"predicted\"",
+                "kind",
+            ),
+            (
+                "unit = \"MiB\"",
+                "unit = \"MiB\"\ncolour = \"red\"",
+                "colour",
+            ),
+        ] {
+            let text = entry.replace(from, to);
+            assert_ne!(text, entry, "{from} is in the entry");
+            let error = observed(&text).unwrap_err();
+            assert!(
+                matches!(&error, SpecError::Invalid(detail) if detail.contains(says)),
+                "{to}: {error}"
+            );
+        }
+        assert!(observed(&entry.replace("\"/memory/peak\"", "\"\"")).is_ok());
+        assert!(observed(&entry.replace("\"/memory/peak\"", "\"/a~0b/c~1d\"")).is_ok());
+        assert!(
+            observed(&entry.replace("\"/memory/peak\"", "\"/{model}\"")).is_ok(),
+            "a pointer is literal: a brace is a character of a key, not a placeholder"
+        );
+    }
+
+    #[test]
+    fn observe_names_are_unique_and_not_a_predictions_name() {
+        let entry = "[[observe]]\nname = \"peak\"\npointer = \"/p\"\nunit = \"MiB\"\n";
+        let twice = observed(&format!("{entry}{entry}")).unwrap_err();
+        assert!(
+            matches!(&twice, SpecError::Invalid(detail) if detail.contains("twice")),
+            "{twice}"
+        );
+        let clash = format!(
+            "{}{entry}",
+            PREDICTION
+                .replace("{model}", "x")
+                .replace("estimate", "peak")
+        );
+        let error = observed(&clash).unwrap_err();
+        assert!(
+            matches!(&error, SpecError::Invalid(detail) if detail.contains("prediction")),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn observe_needs_a_command() {
+        let text = format!(
+            "spec = 1\nmeasurement = \"m\"\ntimeout = \"5s\"\nrepeat = 1\n[[observe]]\nname = \"x\"\npointer = \"/x\"\nunit = \"ms\"\n{SERVICE}"
+        );
+        let error = Spec::parse(&text).unwrap_err();
+        assert!(
+            matches!(&error, SpecError::Invalid(detail) if detail.contains("no command")),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn observations_are_read_from_any_json_by_their_pointers() {
+        let spec = observed(OBSERVE).unwrap();
+        let output =
+            br#"{"memory": {"peak": 812.5}, "rate": 31, "size": 7, "ok": true, "engine": {"name": "llama"}, "other": [1]}"#;
+        let observations = spec
+            .read_observations(output)
+            .expect("every pointer finds its value");
+        let number = |name: &str, value, unit: &str, better| Observation {
+            name: name.into(),
+            value: Observed::Number {
+                value,
+                unit: unit.into(),
+                better,
+            },
+        };
+        assert_eq!(
+            observations,
+            [
+                number("peak", 812.5, "MiB", Direction::LowerIsBetter),
+                number("rate", 31.0, "tok/s", Direction::HigherIsBetter),
+                number("size", 7.0, "bytes", Direction::NoPreference),
+                Observation {
+                    name: "ok".into(),
+                    value: Observed::Flag(true)
+                },
+                Observation {
+                    name: "engine".into(),
+                    value: Observed::Text("llama".into())
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_pointer_that_finds_nothing_or_another_kind_is_named_in_the_error() {
+        let spec = observed(OBSERVE).unwrap();
+        let output = br#"{"memory": {"peak": "812"}, "rate": 31, "size": null, "ok": 1, "engine": {"name": "llama"}}"#;
+        let error = spec.read_observations(output).unwrap_err();
+        let ObserveError::Unread(unread) = &error else {
+            panic!("{error:?}")
+        };
+        let found: Vec<(&str, Option<JsonKind>)> = unread
+            .iter()
+            .map(|u| (u.pointer.as_str(), u.found))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("/memory/peak", Some(JsonKind::Text)),
+                ("/size", Some(JsonKind::Null)),
+                ("/ok", Some(JsonKind::Number)),
+            ]
+        );
+        let renamed = br#"{"memory": {"peak_mib": 812}, "rate": 31, "size": 7, "ok": true, "engine": {"name": "x"}}"#;
+        let error = spec.read_observations(renamed).unwrap_err();
+        assert_eq!(
+            error,
+            ObserveError::Unread(vec![Unread {
+                name: "peak".into(),
+                pointer: "/memory/peak".into(),
+                wanted: "number",
+                found: None,
+            }]),
+            "a renamed field is a failure, never a gap"
+        );
+        assert!(
+            error.to_string().contains("'/memory/peak' found nothing"),
+            "{error}"
+        );
+        for not_json in [
+            &b"took 8 ms"[..],
+            b"",
+            b"{\"a\": 1} trailing",
+            &[0xff, 0xfe],
+        ] {
+            assert!(
+                matches!(
+                    spec.read_observations(not_json),
+                    Err(ObserveError::NotJson(_))
+                ),
+                "{not_json:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_escaped_pointer_and_the_empty_pointer_read_what_they_name() {
+        let spec = observed(
+            "[[observe]]\nname = \"a\"\npointer = \"/a~1b/c~0d/1\"\nunit = \"ms\"\n[[observe]]\nname = \"all\"\npointer = \"\"\nkind = \"text\"\n",
+        )
+        .unwrap();
+        let error = spec
+            .read_observations(br#"{"a/b": {"c~d": [0, 5]}}"#)
+            .unwrap_err();
+        assert!(
+            matches!(&error, ObserveError::Unread(u) if u.len() == 1 && u[0].name == "all"),
+            "{error:?}"
+        );
+        let whole = Spec::parse(&format!(
+            "{BASE}[[observe]]\nname = \"all\"\npointer = \"\"\nunit = \"ms\"\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            whole.read_observations(b"42").unwrap()[0].value,
+            Observed::Number {
+                value: 42.0,
+                unit: "ms".into(),
+                better: Direction::NoPreference
+            }
+        );
+        let nested =
+            observed("[[observe]]\nname = \"a\"\npointer = \"/a~1b/c~0d/1\"\nunit = \"ms\"\n")
+                .unwrap();
+        assert_eq!(
+            nested
+                .read_observations(br#"{"a/b": {"c~d": [0, 5]}}"#)
+                .unwrap()[0]
+                .value,
+            Observed::Number {
+                value: 5.0,
+                unit: "ms".into(),
+                better: Direction::NoPreference
+            }
+        );
+    }
+
+    const WITH_COPIES_AND_OBSERVE: &str = r#"
+spec = 1
+measurement = "sandboxes"
+command = ["./run-once", "--fixed"]
+timeout = "10m"
+repeat = 3
+copies = 4
+conditions = { image = "small" }
+
+[[observe]]
+name = "peak"
+pointer = "/memory/peak"
+unit = "MiB"
+better = "lower"
+
+[[observe]]
+name = "ok"
+pointer = "/ok"
+kind = "flag"
+
+[[observe]]
+name = "engine"
+pointer = "/engine"
+kind = "text"
+"#;
+
+    const WITH_GRID_COPIES: &str = r#"
+spec = 1
+measurement = "sandboxes"
+command = ["./run-once"]
+timeout = "10m"
+repeat = 3
+
+[grid]
+copies = [1, 4]
+image = ["small"]
+"#;
+
+    /// The same agreement of schema and parser, for copies and observe entries.
+    #[test]
+    fn the_schema_and_the_parser_agree_on_copies_and_observe() {
+        let checked = agree_on_every_one_field_change(WITH_COPIES_AND_OBSERVE);
+        assert!(checked > 100, "only {checked} changes checked");
+        let checked = agree_on_every_one_field_change(WITH_GRID_COPIES);
+        assert!(checked > 50, "only {checked} changes checked");
+        // Changes no one-field change of these bases makes: two fields at once.
+        let validator = jsonschema::validator_for(&schema()).expect("a valid schema");
+        for text in [
+            format!("{BASE}copies = 2\n[grid]\ncopies = [1]\n"),
+            format!("{BASE}copies = 2\nhttp = {{ url = \"http://h.test\" }}\n"),
+            format!("{BASE}http = {{ url = \"http://h.test\" }}\n[grid]\ncopies = [1]\n"),
+            format!("{BASE}copies = 2\nconditions = {{ copies = \"1\" }}\n"),
+            format!("{BASE}copies = 2\n{}", PREDICTION.replace("{model}", "x")),
+            format!(
+                "spec = 1\nmeasurement = \"m\"\ntimeout = \"5s\"\nrepeat = 1\n[[observe]]\nname = \"x\"\npointer = \"/x\"\nunit = \"ms\"\n{SERVICE}"
+            ),
+        ] {
+            let value = serde_json::to_value(toml::from_str::<toml::Table>(&text).unwrap()).unwrap();
+            assert!(Spec::parse(&text).is_err(), "{text}");
+            assert!(!validator.is_valid(&value), "the schema accepts {text}");
+        }
     }
 }

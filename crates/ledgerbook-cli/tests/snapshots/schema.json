@@ -394,6 +394,18 @@
                   }
                 ]
               },
+              "copies": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "description": "How many copies of the command each run of the cell starts at once; null without copies.",
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                ]
+              },
               "group": {
                 "anyOf": [
                   {
@@ -439,6 +451,7 @@
               "group",
               "command",
               "service",
+              "copies",
               "predictions"
             ],
             "type": "object"
@@ -696,34 +709,52 @@
     "type": "object"
   },
   "observations": {
-    "description": "What `spec run` records with every run, besides what the command prints. Read one back with `summary` or `compare`, as --observation NAME. A command may not use these names. os, when not null, is the only operating system an observation is recorded on.",
+    "combined": [
+      {
+        "recorded": "The median of the number over the copies that passed.",
+        "suffix": "_median"
+      },
+      {
+        "recorded": "The largest of the number over the copies that passed.",
+        "suffix": "_max"
+      },
+      {
+        "recorded": "The sum of the number over the copies that passed. For memory peaks it is an upper bound of the memory held at one time: the peaks need not coincide.",
+        "suffix": "_sum"
+      }
+    ],
+    "description": "What `spec run` records with every run, besides what the command prints or its [[observe]] entries read. Read one back with `summary` or `compare`, as --observation NAME. A command may not use these names. os, when not null, is the only operating system an observation is recorded on. copies says whether it is recorded by a spec with copies (with), by one without (without), or by both. With copies, combined lists how each number that every passing copy gave, in one unit, is recorded: as NAME followed by the suffix, in that unit and with that direction; a copy's flags, texts and other numbers are not recorded, and a command may not use a name whose combined name is one of these.",
     "recorded": [
       {
         "better": "lower",
+        "copies": "both",
         "kind": "number",
         "name": "wall_time",
         "os": null,
-        "recorded": "Whenever the command ran: the time from starting it until it ended.",
+        "recorded": "Whenever the command ran: the time from starting it until it ended. With copies: from releasing the copies until the last one ended.",
         "unit": "ms"
       },
       {
         "better": "lower",
+        "copies": "without",
         "kind": "number",
         "name": "peak_memory",
         "os": null,
-        "recorded": "Whenever the command ran: the largest resident memory it used.",
+        "recorded": "Whenever the command ran, without copies: the largest resident memory it used. Not with copies, since one process's memory does not stand for the copies.",
         "unit": "MiB"
       },
       {
         "better": "none",
+        "copies": "both",
         "kind": "flag",
         "name": "passed",
         "os": null,
-        "recorded": "Always: true when the service, if any, was ready, the command, if any, exited 0 in time and printed a run, the spec's http request, if any, answered 2xx, and every predictor gave its number.",
+        "recorded": "Always: true when the service, if any, was ready, the command, if any, exited 0 in time and printed a run (with [[observe]], JSON in which every pointer found a value of its kind), the spec's http request, if any, answered 2xx, and every predictor gave its number. With copies: true only when every copy passed.",
         "unit": null
       },
       {
         "better": "lower",
+        "copies": "without",
         "kind": "number",
         "name": "service_ready",
         "os": null,
@@ -732,6 +763,7 @@
       },
       {
         "better": "lower",
+        "copies": "without",
         "kind": "number",
         "name": "service_peak_memory",
         "os": null,
@@ -740,6 +772,7 @@
       },
       {
         "better": "lower",
+        "copies": "without",
         "kind": "number",
         "name": "service_peak_footprint",
         "os": "macos",
@@ -748,6 +781,7 @@
       },
       {
         "better": "lower",
+        "copies": "without",
         "kind": "number",
         "name": "http_first_byte",
         "os": null,
@@ -756,11 +790,39 @@
       },
       {
         "better": "lower",
+        "copies": "without",
         "kind": "number",
         "name": "http_total",
         "os": null,
         "recorded": "When the spec has http and the run passed: the time from sending the request until the whole body was read.",
         "unit": "ms"
+      },
+      {
+        "better": "lower",
+        "copies": "with",
+        "kind": "number",
+        "name": "copy_time_median",
+        "os": null,
+        "recorded": "With copies: the median of the copies' times, each from the copy's start until it ended.",
+        "unit": "ms"
+      },
+      {
+        "better": "lower",
+        "copies": "with",
+        "kind": "number",
+        "name": "copy_time_max",
+        "os": null,
+        "recorded": "With copies: the largest of the copies' times, each from the copy's start until it ended.",
+        "unit": "ms"
+      },
+      {
+        "better": "higher",
+        "copies": "with",
+        "kind": "number",
+        "name": "copies_passed",
+        "os": null,
+        "recorded": "With copies: how many copies passed, each exiting 0 in time and printing a run (with [[observe]], JSON in which every pointer found a value of its kind).",
+        "unit": "copies"
       }
     ]
   },
@@ -871,6 +933,58 @@
   "spec": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
+    "allOf": [
+      {
+        "not": {
+          "properties": {
+            "grid": {
+              "required": [
+                "copies"
+              ]
+            }
+          },
+          "required": [
+            "copies",
+            "grid"
+          ]
+        }
+      },
+      {
+        "if": {
+          "properties": {
+            "grid": {
+              "required": [
+                "copies"
+              ]
+            }
+          },
+          "required": [
+            "grid"
+          ]
+        },
+        "then": {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "service"
+                ]
+              },
+              {
+                "required": [
+                  "http"
+                ]
+              },
+              {
+                "required": [
+                  "prediction"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    ],
     "anyOf": [
       {
         "required": [
@@ -883,7 +997,44 @@
         ]
       }
     ],
-    "description": "A TOML file. `ledgerbook spec run FILE` runs it over its grid; each run is recorded. Rules across fields are checked when the spec is read and are not in this schema: placeholders name grid parameters, a grid parameter is not also a condition, the grid has at most 1000 cells, prediction names are unique and are neither an observation the runner records nor any prediction's `of`, `of` is a number this spec's runs record on this system, and the units of a prediction and its `of` are the same or both memory units.",
+    "dependentSchemas": {
+      "copies": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "service"
+              ]
+            },
+            {
+              "required": [
+                "http"
+              ]
+            },
+            {
+              "required": [
+                "prediction"
+              ]
+            }
+          ]
+        },
+        "properties": {
+          "conditions": {
+            "not": {
+              "required": [
+                "copies"
+              ]
+            }
+          }
+        }
+      },
+      "observe": {
+        "required": [
+          "command"
+        ]
+      }
+    },
+    "description": "A TOML file. `ledgerbook spec run FILE` runs it over its grid; each run is recorded. Rules across fields are checked when the spec is read and are not in this schema: placeholders name grid parameters, a grid parameter is not also a condition, the grid has at most 1000 cells, prediction names are unique and are neither an observation the runner records nor any prediction's `of`, `of` is a number this spec's runs record on this system, the units of a prediction and its `of` are the same or both memory units, and observe names are unique and are neither an observation the runner records nor a prediction's name (with copies, nor is NAME_median, NAME_max or NAME_sum of a number).",
     "properties": {
       "command": {
         "description": "The program and its arguments; no shell. `{name}` is replaced by the cell's value of grid parameter `name`. It may be left out when the spec has a service: the run is then the service, its request and its predictions.",
@@ -903,6 +1054,12 @@
         },
         "type": "object"
       },
+      "copies": {
+        "description": "How many copies of the command each run starts at once, released together (ADR 0024). One run is recorded for them, and copies is a condition of it. Not with a grid parameter named copies, a service, http or a prediction; copies is not also a condition.",
+        "maximum": 64,
+        "minimum": 1,
+        "type": "integer"
+      },
       "grid": {
         "additionalProperties": {
           "items": {
@@ -917,6 +1074,18 @@
           "type": "array"
         },
         "description": "The parameters. The runner runs every combination; at most 1000 cells.",
+        "properties": {
+          "copies": {
+            "description": "A grid parameter named copies sets the copies of each cell, as the spec's copies does (ADR 0024).",
+            "items": {
+              "maximum": 64,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
         "propertyNames": {
           "pattern": "^[A-Za-z0-9_.-]{1,128}$"
         },
@@ -1008,6 +1177,85 @@
       "measurement": {
         "pattern": "^[A-Za-z0-9_.-]{1,128}$",
         "type": "string"
+      },
+      "observe": {
+        "description": "Values read from the command's standard output, a JSON document of any shape (ADR 0025). With them, the output is not read as a run. A run passes only when the command exits 0 in time, its output is JSON, and every pointer finds a value of its entry's kind. Not without a command.",
+        "items": {
+          "additionalProperties": false,
+          "else": {
+            "required": [
+              "unit"
+            ]
+          },
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "flag",
+                  "text"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "properties": {
+            "better": {
+              "description": "Which way a number is better. Default none. Not for a flag or text.",
+              "enum": [
+                "lower",
+                "higher",
+                "none"
+              ]
+            },
+            "kind": {
+              "description": "number (default): a JSON number. flag: true or false. text: a string.",
+              "enum": [
+                "number",
+                "flag",
+                "text"
+              ]
+            },
+            "name": {
+              "description": "The recorded observation.",
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+              "type": "string"
+            },
+            "pointer": {
+              "description": "A JSON Pointer (RFC 6901) into the command's output, such as \"/memory/peak\"; \"\" is the whole output. Literal: no placeholders.",
+              "pattern": "^(/([^~]|~[01])*)*$",
+              "type": "string"
+            },
+            "unit": {
+              "description": "The unit of a number. Required for a number; not for a flag or text.",
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "pointer"
+          ],
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "unit"
+                  ]
+                },
+                {
+                  "required": [
+                    "better"
+                  ]
+                }
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "type": "array"
       },
       "prediction": {
         "description": "Predictors (ADR 0015). Each runs before every run, prints JSON, and its number is recorded as a predicted observation against the run's value of `of`.",

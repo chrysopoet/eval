@@ -92,7 +92,7 @@ enum Command {
         command: Vec<std::ffi::OsString>,
     },
     /// Check and run measurement specs: a TOML file that names a command, a grid of parameters and
-    /// the runs per cell (ADR 0006).
+    /// the runs per cell (ADR 0006). The format is in `ledgerbook schema`, under spec.
     Spec {
         #[command(subcommand)]
         action: SpecAction,
@@ -422,7 +422,8 @@ const DEFAULT_LIST_LIMIT: usize = 1000;
 /// The actions on specs.
 #[derive(Subcommand)]
 enum SpecAction {
-    /// Check a spec and list its cells. Runs nothing.
+    /// Check a spec and list its cells, with each cell's command, service, copies and predictors.
+    /// Runs nothing. The spec format is in `ledgerbook schema`, under spec.
     Check {
         /// The spec file (TOML).
         file: PathBuf,
@@ -430,8 +431,11 @@ enum SpecAction {
     /// Run every cell of a spec: its warm-up runs, then its recorded runs. Each run is stored as it
     /// finishes, and progress goes to standard error. A run that does not pass is recorded too. A
     /// `[service]` in the spec is started before the command and stopped after it, and each
-    /// `[[prediction]]` runs its predictor before the run. Ctrl-C stops what is running and exits
-    /// 130.
+    /// `[[prediction]]` runs its predictor before the run. With `copies = N` (or a grid parameter
+    /// `copies`), each run starts N copies of the command at once and records one run for them. With
+    /// `[[observe]]` entries, the command's output is read as any JSON, and each entry's JSON Pointer
+    /// names a value to record; without them, the command prints a run. Ctrl-C stops what is running
+    /// and exits 130. The spec format is in `ledgerbook schema`, under spec.
     Run {
         /// The spec file (TOML).
         file: PathBuf,
