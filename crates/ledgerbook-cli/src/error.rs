@@ -54,6 +54,14 @@ pub enum CliError {
     SpecUnreadable(String, io::Error),
     NoSuchGroup(String),
     NotNumeric(String, usize),
+    /// What a spec runs once before its first run failed (ADR 0026): the reason.
+    SetupFailed(String),
+    /// Removing runs was not confirmed: no terminal to ask and no `--yes`, or a wrong answer.
+    NotConfirmed,
+    /// `--batch last` found no run of the measurement with a batch.
+    NoBatch,
+    /// `status` was asked about a job that is not there.
+    NoSuchJob(String),
 }
 
 impl CliError {
@@ -69,6 +77,7 @@ impl CliError {
             | Self::Record(RecordError::Store(_))
             | Self::Store(_)
             | Self::ServiceNotStarted(_)
+            | Self::SetupFailed(_)
             | Self::Measure(
                 MeasureError::NotStarted(_) | MeasureError::Failed { .. } | MeasureError::Output(_),
             ) => 1,
@@ -83,6 +92,9 @@ impl CliError {
             | Self::SpecUnreadable(..)
             | Self::Measure(MeasureError::NoCommand)
             | Self::NoSuchGroup(_)
+            | Self::NotConfirmed
+            | Self::NoBatch
+            | Self::NoSuchJob(_)
             | Self::NotNumeric(..) => 2,
         }
     }
@@ -118,6 +130,10 @@ error_codes! {
     CliError::Spec(SpecError::NameClash(_)) => "spec_name_clash", CliError::Spec(SpecError::NameClash("x".into()));
     CliError::SpecUnreadable(..) => "spec_unreadable", CliError::SpecUnreadable("x".into(), io::Error::other("x"));
     CliError::ServiceNotStarted(_) => "service_not_started", CliError::ServiceNotStarted(ampoule::Error::Machine(io::Error::other("x")));
+    CliError::SetupFailed(_) => "setup_failed", CliError::SetupFailed("x".into());
+    CliError::NotConfirmed => "not_confirmed", CliError::NotConfirmed;
+    CliError::NoBatch => "no_batch", CliError::NoBatch;
+    CliError::NoSuchJob(_) => "no_such_job", CliError::NoSuchJob("x".into());
     CliError::Measure(MeasureError::Interrupted) => "interrupted", CliError::Measure(MeasureError::Interrupted);
     CliError::Measure(MeasureError::NoCommand) => "no_command", CliError::Measure(MeasureError::NoCommand);
     CliError::Measure(MeasureError::NotStarted(_)) => "command_not_started", CliError::Measure(MeasureError::NotStarted(ampoule::Error::Machine(io::Error::other("x"))));
@@ -153,6 +169,16 @@ impl fmt::Display for CliError {
                 write!(f, "the service could not be started: {error}")
             }
             Self::NoSuchGroup(name) => write!(f, "no group named '{name}' has that observation"),
+            Self::SetupFailed(reason) => write!(f, "{reason}; nothing was recorded"),
+            Self::NotConfirmed => write!(
+                f,
+                "nothing was removed: confirm by typing the number of runs on a terminal, or pass --yes"
+            ),
+            Self::NoBatch => write!(
+                f,
+                "no run of that measurement has a batch; a batch is recorded by `spec run`"
+            ),
+            Self::NoSuchJob(id) => write!(f, "no job '{id}'; `ledgerbook status` lists them"),
             Self::NotNumeric(name, 0) => {
                 write!(
                     f,

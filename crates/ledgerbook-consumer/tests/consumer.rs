@@ -102,6 +102,9 @@ fn a_product_finds_the_store_of_its_project_runs_a_spec_and_reads_the_results() 
         http: &http,
         poll: Duration::from_millis(50),
         interrupted: &never,
+        batch: "b1".to_string(),
+        seed: 1,
+        spec_dir: None,
     };
     let recorded = runner
         .run(&spec, &mut store, &mut |_| {})
@@ -220,6 +223,9 @@ fn a_predictor_of_the_memory_of_a_service_is_checked_with_a_spec_without_a_comma
         http: &http,
         poll: Duration::from_millis(20),
         interrupted: &never,
+        batch: "b1".to_string(),
+        seed: 1,
+        spec_dir: None,
     };
     let recorded = runner
         .run(&spec, &mut store, &mut |_| {})
@@ -326,6 +332,9 @@ fn copies_of_a_tool_that_prints_its_own_json_are_run_together_and_read_back_by_g
         http: &http,
         poll: Duration::from_millis(20),
         interrupted: &never,
+        batch: "b1".to_string(),
+        seed: 1,
+        spec_dir: None,
     };
     let recorded = runner
         .run(&spec, &mut store, &mut |_| {})
@@ -354,4 +363,73 @@ fn copies_of_a_tool_that_prints_its_own_json_are_run_together_and_read_back_by_g
         wall[1].number.as_ref().unwrap(),
     )
     .expect("one copy and three copies compare");
+}
+
+/// A product that measures in sittings (ADR 0026): it runs a spec twice, interleaved, with an untimed
+/// step before each run, reads back the last batch only, gets a report against a baseline, tags the
+/// runs of a mistaken batch, and removes them, all through the libraries.
+#[test]
+fn a_product_runs_batches_reports_the_last_and_takes_a_mistake_back() {
+    use ledgerbook::workflow::{latest_batch, report, BATCH};
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("bench.sh");
+    fs::write(
+        &script,
+        "#!/bin/sh\nprintf '{\"measurement\":\"x\",\"observations\":[{\"name\":\"ok\",\"kind\":\"flag\",\"value\":true}]}'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let text = format!(
+        "spec = 1\nmeasurement = \"sittings\"\ncommand = [\"{}\"]\ntimeout = \"1m\"\nrepeat = 2\norder = \"interleaved\"\nprepare = [\"true\"]\n[[cell]]\nname = \"a\"\n[[cell]]\nname = \"b\"\n",
+        script.display()
+    );
+    let spec = Spec::parse(&text).unwrap();
+    let mut store = SqliteStore::in_memory().unwrap();
+    let program = System::default();
+    let http = ledgerbook_http::System;
+    let never = || false;
+    for (batch, at) in [("first", 1_000), ("second", 2_000)] {
+        let clock = move || at;
+        let runner = Runner {
+            program: &program,
+            clock: &clock,
+            machine: machine_conditions(),
+            spec_sha256: sha256_hex(text.as_bytes()),
+            http: &http,
+            poll: Duration::from_millis(50),
+            interrupted: &never,
+            batch: batch.to_string(),
+            seed: 1,
+            spec_dir: None,
+        };
+        runner.run(&spec, &mut store, &mut |_| {}).unwrap();
+    }
+    let all = store.list(&Filter::default()).unwrap();
+    assert_eq!(all.len(), 8);
+    let last = latest_batch(&all).unwrap();
+    assert_eq!(last, "second");
+    let only_last = Filter {
+        conditions: [(BATCH.to_string(), last)].into_iter().collect(),
+        ..Filter::default()
+    };
+    let runs = store.list(&only_last).unwrap();
+    assert_eq!(runs.len(), 4);
+    let rows = report(&runs, "wall_time", Runs::Passed, Some("a")).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows[1].within_spread.is_some(), "b is compared with a");
+
+    // The first batch was a mistake: tagged, left out, then removed.
+    let first: Vec<_> = all
+        .iter()
+        .filter(|run| run.data.conditions.get(BATCH).map(String::as_str) == Some("first"))
+        .map(|run| run.id)
+        .collect();
+    store.tag(&first, "mistake").unwrap();
+    let kept = Filter {
+        without_tags: vec!["mistake".into()],
+        ..Filter::default()
+    };
+    assert_eq!(store.list(&kept).unwrap().len(), 4);
+    assert_eq!(store.delete(&first).unwrap(), 4);
+    assert_eq!(store.list(&Filter::default()).unwrap().len(), 4);
 }

@@ -9,6 +9,7 @@ The command adapter. It runs a measurement command and reads the run the command
 | `measure(program, argv, time)` | Runs a command through a `Program` and reads the run it printed, in the form of [`ledgerbook-json`](../ledgerbook-json/README.md). It adds the program, never its arguments, as the condition `command`, because an argument may hold a secret ([ADR 0009](../../docs/adr/0009-secrets-and-private-data.md)) |
 | `read_run(stdout, time)` | Reads a run from a command's standard output, which must be UTF-8 text |
 | `machine_conditions()` | The conditions every run has: `os`, `arch` and `ledgerbook_version` |
+| `machine_details(program)` | More of the machine, where the system offers it ([ADR 0026](../../docs/adr/0026-a-measurement-workflow-without-wrappers.md)): `cpu`, `cpus`, `memory_bytes`, `os_version`; from `sysctl` and `sw_vers` through `program` on macOS, from `/proc` and `/etc/os-release` on Linux. A failure leaves a condition out |
 | `command_line(argv)` | A command as it would be typed, for the condition a spec records |
 | `MeasureError` | No command, not started (with ampoule's reason), failed, output that is not a run, interrupted |
 

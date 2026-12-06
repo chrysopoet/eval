@@ -1,0 +1,294 @@
+//! The rules of a measurement's workflow that every caller must answer the same (ADR 0026): which
+//! batch is the last, what a report says of each group, whether a group drifted, and in which order
+//! a spec's runs go.
+
+use crate::domain::{Run, Value};
+use crate::error::SummaryError;
+use crate::summary::{self, compare, spread, GroupSummary, Runs};
+
+/// The condition that names the batch a run belongs to: one `spec run`.
+pub const BATCH: &str = "batch";
+
+/// The batch of the newest run that has one, among `runs`: what `--batch last` selects. A run is
+/// newer when it was recorded later, and, at the same time, when the store gave it a larger id.
+pub fn latest_batch(runs: &[Run]) -> Option<String> {
+    runs.iter()
+        .filter_map(|run| {
+            run.data
+                .conditions
+                .get(BATCH)
+                .map(|batch| ((run.data.recorded_at_ms, run.id), batch))
+        })
+        .max_by_key(|(at, _)| *at)
+        .map(|(_, batch)| batch.clone())
+}
+
+/// One group's row of a report.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReportRow {
+    /// The group's summary, as `summary` gives it.
+    pub summary: GroupSummary,
+    /// Against the baseline: the difference of medians in percent of the baseline's median, or
+    /// `None` for the baseline itself, a group with no numbers, or a baseline median of 0.
+    pub percent: Option<f64>,
+    /// Against the baseline: whether the two spreads overlap, so the difference may be noise.
+    pub within_spread: Option<bool>,
+    /// Whether the group drifted: see [`drifted`]. `None` when it has fewer than four numbers.
+    pub drifted: Option<bool>,
+}
+
+/// The rows of a report of one observation (ADR 0026): one per group, with the spread `summary`
+/// gives, and, when `baseline` names a group, each group's difference from it in percent and the
+/// overlap verdict `compare` gives. A baseline that is not a group is [`SummaryError::NoFigures`]
+/// when it is there without numbers; the caller checks that it exists.
+pub fn report(
+    runs: &[Run],
+    observation: &str,
+    which: Runs,
+    baseline: Option<&str>,
+) -> Result<Vec<ReportRow>, SummaryError> {
+    let groups = summary::summarise(runs, observation, which)?;
+    let base = baseline
+        .and_then(|key| groups.iter().find(|group| group.key == key))
+        .and_then(|group| group.number.as_ref().map(|n| n.spread.clone()));
+    Ok(groups
+        .iter()
+        .map(|group| {
+            let numbers = group.number.as_ref().map(|n| n.spread.clone());
+            let against = match (&base, &numbers, baseline) {
+                (Some(base), Some(numbers), Some(key)) if group.key != key => {
+                    let compared = compare(base, numbers);
+                    let percent = (base.median != 0.0)
+                        .then(|| compared.difference / base.median.abs() * 100.0);
+                    (percent, Some(compared.within_spread))
+                }
+                _ => (None, None),
+            };
+            ReportRow {
+                summary: group.clone(),
+                percent: against.0,
+                within_spread: against.1,
+                drifted: drifted(runs, &group.key, observation, which),
+            }
+        })
+        .collect())
+}
+
+/// Whether the numbers of `observation` in the group `key` drifted while they were recorded: with
+/// at least four, ordered by when they were recorded, the earlier and the later half do not overlap
+/// (the rule `compare` uses for two groups). `None` with fewer than four.
+pub fn drifted(runs: &[Run], key: &str, observation: &str, which: Runs) -> Option<bool> {
+    let mut members: Vec<&Run> = runs
+        .iter()
+        .filter(|run| {
+            run.data
+                .group
+                .clone()
+                .unwrap_or_else(|| format!("run {}", run.id.0))
+                == key
+        })
+        .filter(|run| which == Runs::All || !failed(run))
+        .collect();
+    members.sort_by_key(|run| (run.data.recorded_at_ms, run.id));
+    let values: Vec<f64> = members
+        .iter()
+        .flat_map(|run| run.data.observations.iter())
+        .filter(|o| o.name == observation)
+        .filter_map(|o| match o.value {
+            Value::Number { value, .. } => Some(value),
+            _ => None,
+        })
+        .collect();
+    if values.len() < 4 {
+        return None;
+    }
+    let half = values.len() / 2;
+    let earlier = spread(&values[..half])?;
+    let later = spread(&values[values.len() - half..])?;
+    Some(!compare(&earlier, &later).within_spread)
+}
+
+fn failed(run: &Run) -> bool {
+    run.data
+        .observations
+        .iter()
+        .any(|o| o.name == "passed" && o.value == Value::Flag(false))
+}
+
+/// The order in which a spec runs its cells (ADR 0026).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Order {
+    /// Every run of a cell, then the next cell: the order before ADR 0026.
+    Cells,
+    /// Round after round, each round every cell once, in grid order.
+    Interleaved,
+    /// As interleaved, each round in an order drawn from the seed.
+    Shuffled {
+        /// The seed of the draw; the same seed gives the same order.
+        seed: u64,
+    },
+}
+
+impl Order {
+    /// The name the spec and the condition `order` use.
+    pub fn name(self) -> &'static str {
+        match self {
+            Order::Cells => "cells",
+            Order::Interleaved => "interleaved",
+            Order::Shuffled { .. } => "shuffled",
+        }
+    }
+}
+
+/// The runs of a spec in order, as `(cell, repetition)` pairs, repetitions counted from 1. `rounds`
+/// is how many runs each cell has. With [`Order::Cells`] each cell's runs come together; otherwise
+/// round by round, each round holding every cell once.
+pub fn run_order(cells: usize, rounds: u32, order: Order) -> Vec<(usize, u32)> {
+    match order {
+        Order::Cells => (0..cells)
+            .flat_map(|cell| (1..=rounds).map(move |round| (cell, round)))
+            .collect(),
+        Order::Interleaved => (1..=rounds)
+            .flat_map(|round| (0..cells).map(move |cell| (cell, round)))
+            .collect(),
+        Order::Shuffled { seed } => {
+            let mut state = seed ^ 0x9E37_79B9_7F4A_7C15;
+            let mut next = move || {
+                // splitmix64: a small generator whose sequence depends on the seed alone.
+                state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+                let mut z = state;
+                z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+                z ^ (z >> 31)
+            };
+            let mut runs = Vec::new();
+            for round in 1..=rounds {
+                let mut order: Vec<usize> = (0..cells).collect();
+                for i in (1..order.len()).rev() {
+                    let j = (next() % (i as u64 + 1)) as usize;
+                    order.swap(i, j);
+                }
+                runs.extend(order.into_iter().map(|cell| (cell, round)));
+            }
+            runs
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::{Conditions, Direction, Observation, RunData, RunId};
+
+    fn run(id: i64, group: &str, at: i64, value: f64, batch: Option<&str>) -> Run {
+        let mut conditions = Conditions::new();
+        if let Some(batch) = batch {
+            conditions.insert(BATCH.into(), batch.into());
+        }
+        Run {
+            id: RunId(id),
+            data: RunData {
+                measurement: "m".into(),
+                group: Some(group.into()),
+                recorded_at_ms: at,
+                conditions,
+                observations: vec![Observation {
+                    name: "t".into(),
+                    value: Value::Number {
+                        value,
+                        unit: "ms".into(),
+                        better: Direction::LowerIsBetter,
+                    },
+                }],
+                raw: None,
+            },
+        }
+    }
+
+    #[test]
+    fn the_last_batch_is_the_newest_runs_and_a_tie_goes_to_the_larger_id() {
+        let runs = vec![
+            run(1, "a", 10, 1.0, Some("one")),
+            run(2, "a", 30, 1.0, Some("two")),
+            run(3, "a", 20, 1.0, Some("three")),
+            run(4, "a", 40, 1.0, None),
+        ];
+        assert_eq!(latest_batch(&runs).as_deref(), Some("two"));
+        let tie = vec![
+            run(5, "a", 30, 1.0, Some("x")),
+            run(6, "a", 30, 1.0, Some("y")),
+        ];
+        assert_eq!(latest_batch(&tie).as_deref(), Some("y"));
+        assert_eq!(latest_batch(&[run(7, "a", 1, 1.0, None)]), None);
+    }
+
+    #[test]
+    fn a_report_gives_each_groups_percent_and_verdict_against_the_baseline() {
+        let mut runs = vec![];
+        for (n, v) in [100.0, 101.0, 102.0].iter().enumerate() {
+            runs.push(run(n as i64, "host", n as i64, *v, None));
+        }
+        for (n, v) in [150.0, 151.0, 152.0].iter().enumerate() {
+            runs.push(run(10 + n as i64, "slow", 10 + n as i64, *v, None));
+        }
+        for (n, v) in [100.5, 101.5, 99.0].iter().enumerate() {
+            runs.push(run(20 + n as i64, "same", 20 + n as i64, *v, None));
+        }
+        let rows = report(&runs, "t", Runs::Passed, Some("host")).unwrap();
+        let row = |key: &str| rows.iter().find(|r| r.summary.key == key).unwrap();
+        assert_eq!(row("host").percent, None, "the baseline has no difference");
+        let slow = row("slow");
+        assert!((slow.percent.unwrap() - 49.50495).abs() < 0.001);
+        assert_eq!(slow.within_spread, Some(false));
+        assert_eq!(row("same").within_spread, Some(true));
+        let none = report(&runs, "t", Runs::Passed, None).unwrap();
+        assert!(none
+            .iter()
+            .all(|r| r.percent.is_none() && r.within_spread.is_none()));
+    }
+
+    #[test]
+    fn a_group_drifts_when_its_earlier_and_later_halves_do_not_overlap() {
+        let steady: Vec<Run> = [10.0, 11.0, 10.5, 10.8]
+            .iter()
+            .enumerate()
+            .map(|(n, v)| run(n as i64, "g", n as i64, *v, None))
+            .collect();
+        assert_eq!(drifted(&steady, "g", "t", Runs::Passed), Some(false));
+        let climbing: Vec<Run> = [10.0, 11.0, 20.0, 21.0]
+            .iter()
+            .enumerate()
+            .map(|(n, v)| run(n as i64, "g", n as i64, *v, None))
+            .collect();
+        assert_eq!(drifted(&climbing, "g", "t", Runs::Passed), Some(true));
+        assert_eq!(drifted(&climbing[..3], "g", "t", Runs::Passed), None);
+    }
+
+    #[test]
+    fn runs_go_cell_by_cell_round_by_round_or_shuffled_by_a_seed() {
+        assert_eq!(
+            run_order(2, 2, Order::Cells),
+            [(0, 1), (0, 2), (1, 1), (1, 2)]
+        );
+        assert_eq!(
+            run_order(2, 2, Order::Interleaved),
+            [(0, 1), (1, 1), (0, 2), (1, 2)]
+        );
+        let shuffled = run_order(5, 3, Order::Shuffled { seed: 7 });
+        assert_eq!(
+            shuffled,
+            run_order(5, 3, Order::Shuffled { seed: 7 }),
+            "the same seed, the same order"
+        );
+        assert_ne!(shuffled, run_order(5, 3, Order::Shuffled { seed: 8 }));
+        for round in 1..=3 {
+            let mut cells: Vec<usize> = shuffled
+                .iter()
+                .filter(|(_, r)| *r == round)
+                .map(|(c, _)| *c)
+                .collect();
+            cells.sort_unstable();
+            assert_eq!(cells, [0, 1, 2, 3, 4], "every cell once in each round");
+        }
+    }
+}

@@ -3,12 +3,13 @@
 //! on standard error, and `--json` for scripts.
 
 mod error;
+mod jobs;
 mod output;
 mod schema;
 
 use std::ffi::OsString;
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,7 +23,7 @@ use ledgerbook::error::SummaryError;
 use ledgerbook::store::{record, Filter, RunStore};
 use ledgerbook::summary::{self, GroupSummary, Runs};
 use ledgerbook_json as json;
-use ledgerbook_run::machine_conditions;
+use ledgerbook_run::{machine_conditions, machine_details};
 use ledgerbook_runner::{Runner, RunnerError};
 use ledgerbook_spec::{sha256_hex, Spec};
 use ledgerbook_sqlite::SqliteStore;
@@ -45,6 +46,7 @@ and the runs per cell. Every run is kept, with its conditions.
   ledgerbook spec run bench.toml                 run every cell and record every run
   ledgerbook summary --measurement M --observation OBSERVATION
   ledgerbook compare --measurement M --observation OBSERVATION --a GROUP --b GROUP
+  ledgerbook report --measurement M --observation OBSERVATION --batch last --markdown
 
 `ledgerbook schema` prints the formats (the spec, a run, every --json output) and the
 observations that every spec run records.";
@@ -129,6 +131,66 @@ enum Command {
         #[arg(long)]
         include_failed: bool,
     },
+    /// One row per group of one observation: the count, the median, the range and the unit, and,
+    /// against --baseline, the difference in percent and whether the spreads overlap; drift within a
+    /// group is flagged (ADR 0026). With --markdown, a Markdown table. Needs --measurement.
+    Report {
+        /// The observation to report.
+        #[arg(long)]
+        observation: String,
+        /// The group the others are compared with.
+        #[arg(long)]
+        baseline: Option<String>,
+        /// Print the table as Markdown, ready for a document.
+        #[arg(long)]
+        markdown: bool,
+        #[command(flatten)]
+        filter: FilterArgs,
+        /// Read every run, including those that failed (`passed` false).
+        #[arg(long)]
+        include_failed: bool,
+    },
+    /// Put a tag on runs, or take it off with --remove (ADR 0026). A tag leaves a run as it is;
+    /// --without-tag leaves tagged runs out of list, summary, compare and report.
+    Tag {
+        /// The tag: a name of letters, digits, `_`, `-` and `.`.
+        #[arg(long)]
+        tag: String,
+        /// Take the tag off instead.
+        #[arg(long)]
+        remove: bool,
+        /// The runs' ids, as `list` prints them.
+        #[arg(value_name = "RUN")]
+        ids: Vec<i64>,
+        /// Every run of this batch, as `--batch` of list names it: an id, or `last`.
+        #[arg(long)]
+        batch: Option<String>,
+        /// With --batch last: the measurement whose last batch is meant.
+        #[arg(long)]
+        measurement: Option<String>,
+    },
+    /// Remove runs, by id or by batch (ADR 0026). On a terminal the user types the number of runs to
+    /// confirm; --yes skips that. Without a terminal and without --yes nothing is removed (exit 2).
+    Rm {
+        /// The runs' ids, as `list` prints them.
+        #[arg(value_name = "RUN")]
+        ids: Vec<i64>,
+        /// Every run of this batch: an id, or `last`.
+        #[arg(long)]
+        batch: Option<String>,
+        /// With --batch last: the measurement whose last batch is meant.
+        #[arg(long)]
+        measurement: Option<String>,
+        /// Remove without asking.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// The jobs `spec run --background` started, or one of them: running or finished, its exit
+    /// code, its last line of progress and how many runs passed.
+    Status {
+        /// A job's id, as `spec run --background` printed it.
+        job: Option<String>,
+    },
     /// Compare two groups of one observation. Needs --measurement.
     Compare {
         /// The observation to compare.
@@ -149,7 +211,7 @@ enum Command {
     },
 }
 
-#[derive(Args)]
+#[derive(Args, Clone)]
 struct FilterArgs {
     /// Only runs of this measurement.
     #[arg(long)]
@@ -160,6 +222,13 @@ struct FilterArgs {
     /// Only runs with this condition, as KEY=VALUE. Can be repeated.
     #[arg(long = "condition", value_name = "KEY=VALUE")]
     conditions: Vec<String>,
+    /// Only runs of one batch (one `spec run`): its id, or `last` for the batch of the measurement's
+    /// newest run.
+    #[arg(long)]
+    batch: Option<String>,
+    /// Leave out runs that carry this tag. Can be repeated.
+    #[arg(long = "without-tag", value_name = "TAG")]
+    without_tags: Vec<String>,
 }
 
 fn main() -> ExitCode {
@@ -168,17 +237,23 @@ fn main() -> ExitCode {
         Err(error) => return parse_failure(error, wants_json(std::env::args_os())),
     };
     let as_json = cli.json;
-    match run(cli) {
-        Ok(answer) => write_out(&if as_json {
-            output::json_text(&answer.json)
-        } else {
-            answer.text
-        }),
+    let (code, exit) = match run(cli) {
+        Ok(answer) => {
+            let exit = write_out(&if as_json {
+                output::json_text(&answer.json)
+            } else {
+                answer.text
+            });
+            (0, exit)
+        }
         Err(error) => {
             report(&error, as_json);
-            ExitCode::from(error.exit_code())
+            (error.exit_code(), ExitCode::from(error.exit_code()))
         }
-    }
+    };
+    // A background job (ADR 0026) says that it ended, and how.
+    jobs::finish_if_job(code);
+    exit
 }
 
 /// Writes the result. A closed output, as when piped into `head`, is exit code 141, not a crash.
@@ -255,7 +330,83 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
         Ok(SqliteStore::open(&file)?)
     };
     match command {
-        Command::Spec { action } => spec_command(action, &open),
+        Command::Spec { action } => spec_command(action, &open, db.as_deref()),
+        Command::Report {
+            observation,
+            baseline,
+            markdown,
+            filter,
+            include_failed,
+        } => {
+            let store = open()?;
+            let runs = measurement_runs(&store, &filter)?;
+            if let Some(base) = &baseline {
+                if !runs
+                    .iter()
+                    .any(|run| run.data.group.as_deref() == Some(base))
+                {
+                    return Err(CliError::NoSuchGroup(base.clone()));
+                }
+            }
+            let rows = ledgerbook::workflow::report(
+                &runs,
+                &observation,
+                which_runs(include_failed),
+                baseline.as_deref(),
+            )?;
+            for row in rows.iter().filter(|row| row.drifted == Some(true)) {
+                eprintln!(
+                    "ledgerbook: group '{}' drifted: its earlier and later runs do not overlap",
+                    row.summary.key
+                );
+            }
+            Ok(output::report(
+                &observation,
+                baseline.as_deref(),
+                &rows,
+                markdown,
+            ))
+        }
+        Command::Tag {
+            tag,
+            remove,
+            ids,
+            batch,
+            measurement,
+        } => {
+            ledgerbook::domain::check_name(&tag)
+                .map_err(|_| CliError::Usage(format!("'{tag}' is not a tag name")))?;
+            let mut store = open()?;
+            let ids = chosen_runs(&store, ids, batch, measurement)?;
+            let changed = if remove {
+                store.untag(&ids, &tag)?
+            } else {
+                store.tag(&ids, &tag)?
+            };
+            Ok(output::tagged(&tag, remove, ids.len(), changed))
+        }
+        Command::Rm {
+            ids,
+            batch,
+            measurement,
+            yes,
+        } => {
+            let mut store = open()?;
+            let ids = chosen_runs(&store, ids, batch, measurement)?;
+            if !yes && !confirmed(ids.len())? {
+                return Err(CliError::NotConfirmed);
+            }
+            let removed = store.delete(&ids)?;
+            Ok(output::removed(removed))
+        }
+        Command::Status { job } => {
+            let (file, _hold) = store_file(db.clone())?;
+            let dir = jobs::dir(&file);
+            match job {
+                Some(id) => Ok(output::job(&jobs::read(&dir, &id)?)),
+                None => Ok(output::jobs(&jobs::list(&dir)?)),
+            }
+        }
         Command::Record { file, conditions } => {
             let mut store = open()?;
             let text = read_input(file)?;
@@ -285,6 +436,7 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
         }),
         Command::List { filter, limit, all } => {
             let store = open()?;
+            let filter = resolve_batch(&store, filter)?;
             let shown = if all {
                 None
             } else {
@@ -304,11 +456,17 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
                     runs.len()
                 );
             }
-            Ok(output::runs(&runs, truncated))
+            let tags = runs
+                .iter()
+                .map(|run| store.tags_of(run.id))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(output::runs(&runs, &tags, truncated))
         }
         Command::Show { id } => {
             let store = open()?;
-            Ok(output::run(&store.get(RunId(id))?))
+            let run = store.get(RunId(id))?;
+            let tags = store.tags_of(run.id)?;
+            Ok(output::run(&run, &tags))
         }
         Command::Summary {
             observation,
@@ -400,19 +558,82 @@ fn not_comparable(error: SummaryError, a: &GroupSummary, b: &GroupSummary) -> Cl
 fn measurement_runs(store: &impl RunStore, filter: &FilterArgs) -> Result<Vec<Run>, CliError> {
     if filter.measurement.is_none() {
         return Err(CliError::Usage(
-            "--measurement is required for summary and compare".into(),
+            "--measurement is required for summary, compare and report".into(),
         ));
     }
-    Ok(store.list(&filter_from(filter)?)?)
+    let filter = resolve_batch(store, FilterArgs { ..filter.clone() })?;
+    Ok(store.list(&filter_from(&filter)?)?)
 }
 
 fn filter_from(args: &FilterArgs) -> Result<Filter, CliError> {
+    let mut conditions = parse_conditions(&args.conditions)?;
+    if let Some(batch) = &args.batch {
+        conditions.insert(ledgerbook::workflow::BATCH.to_string(), batch.clone());
+    }
     Ok(Filter {
         measurement: args.measurement.clone(),
         group: args.group.clone(),
-        conditions: parse_conditions(&args.conditions)?,
+        conditions,
         limit: None,
+        without_tags: args.without_tags.clone(),
     })
+}
+
+/// The filter with `--batch last` replaced by the batch of the newest run that the rest of the
+/// filter selects (the core's rule).
+fn resolve_batch(store: &impl RunStore, mut args: FilterArgs) -> Result<FilterArgs, CliError> {
+    if args.batch.as_deref() == Some("last") {
+        let without = FilterArgs {
+            batch: None,
+            ..args.clone()
+        };
+        let runs = store.list(&filter_from(&without)?)?;
+        args.batch = Some(ledgerbook::workflow::latest_batch(&runs).ok_or(CliError::NoBatch)?);
+    }
+    Ok(args)
+}
+
+/// The runs a `tag` or `rm` names: the ids given, and every run of `--batch`.
+fn chosen_runs(
+    store: &impl RunStore,
+    ids: Vec<i64>,
+    batch: Option<String>,
+    measurement: Option<String>,
+) -> Result<Vec<RunId>, CliError> {
+    let mut chosen: Vec<RunId> = ids.into_iter().map(RunId).collect();
+    if let Some(batch) = batch {
+        let args = resolve_batch(
+            store,
+            FilterArgs {
+                measurement,
+                group: None,
+                conditions: vec![],
+                batch: Some(batch),
+                without_tags: vec![],
+            },
+        )?;
+        chosen.extend(store.list(&filter_from(&args)?)?.iter().map(|run| run.id));
+    }
+    chosen.sort_unstable();
+    chosen.dedup();
+    if chosen.is_empty() {
+        return Err(CliError::Usage(
+            "name the runs: their ids, or --batch".into(),
+        ));
+    }
+    Ok(chosen)
+}
+
+/// Asks, on a terminal, for the number of runs to be typed. Without a terminal nothing is asked,
+/// and nothing is confirmed.
+fn confirmed(count: usize) -> Result<bool, CliError> {
+    if !(io::stdin().is_terminal() && io::stderr().is_terminal()) {
+        return Ok(false);
+    }
+    eprint!("ledgerbook: type {count} to remove {count} runs: ");
+    let mut answer = String::new();
+    io::stdin().lock().read_line(&mut answer)?;
+    Ok(answer.trim() == count.to_string())
 }
 
 /// How many runs `list` shows unless told otherwise. Listing every run of a large store holds all of
@@ -428,7 +649,9 @@ enum SpecAction {
         /// The spec file (TOML).
         file: PathBuf,
     },
-    /// Run every cell of a spec: its warm-up runs, then its recorded runs. Each run is stored as it
+    /// Run every cell of a spec: its warm-up runs, then its recorded runs, cell by cell or as its
+    /// `order` says. Its `setup` runs once first, its `prepare` and `cleanup` around every run, and
+    /// none of them is timed (ADR 0026). Every run records its batch, which --batch selects later. Each run is stored as it
     /// finishes, and progress goes to standard error. A run that does not pass is recorded too. A
     /// `[service]` in the spec is started before the command and stopped after it, and each
     /// `[[prediction]]` runs its predictor before the run. With `copies = N` (or a grid parameter
@@ -439,6 +662,9 @@ enum SpecAction {
     Run {
         /// The spec file (TOML).
         file: PathBuf,
+        /// Start the run as a process of its own and return; `ledgerbook status` follows it.
+        #[arg(long)]
+        background: bool,
     },
 }
 
@@ -456,6 +682,7 @@ fn load_spec(file: &Path) -> Result<(Spec, String), CliError> {
 fn spec_command(
     action: SpecAction,
     open: &dyn Fn() -> Result<SqliteStore, CliError>,
+    db: Option<&Path>,
 ) -> Result<Answer, CliError> {
     match action {
         SpecAction::Check { file } => {
@@ -472,7 +699,19 @@ fn spec_command(
                 described,
             ))
         }
-        SpecAction::Run { file } => {
+        SpecAction::Run {
+            file,
+            background: true,
+        } => {
+            load_spec(&file)?;
+            let (store, _hold) = store_file(db.map(Path::to_path_buf))?;
+            let job = jobs::start(&jobs::dir(&store), &store, &file)?;
+            Ok(output::job_started(&job))
+        }
+        SpecAction::Run {
+            file,
+            background: false,
+        } => {
             let (spec, text) = load_spec(&file)?;
             let mut store = open()?;
             // The clock is read once here, so a clock that cannot be read is reported, not hidden.
@@ -481,19 +720,29 @@ fn spec_command(
             let interrupted = interrupt_flag();
             let program = System::new(interrupted.clone());
             let is_interrupted = || interrupted.load(Ordering::SeqCst);
+            let mut machine = machine_conditions();
+            machine.extend(machine_details(&program));
+            let (batch, seed) = jobs::new_batch(now_ms()?);
+            let spec_dir = fs::canonicalize(&file)
+                .ok()
+                .and_then(|path| path.parent().map(Path::to_path_buf));
             let runner = Runner {
                 program: &program,
                 clock: &clock,
-                machine: machine_conditions(),
+                machine,
                 spec_sha256: sha256_hex(text.as_bytes()),
                 http: &ledgerbook_http::System,
                 poll: READY_POLL,
                 interrupted: &is_interrupted,
+                batch: batch.clone(),
+                seed,
+                spec_dir,
             };
+            eprintln!("batch {batch}");
             let recorded = runner
                 .run(&spec, &mut store, &mut |line| eprintln!("{line}"))
                 .map_err(runner_error)?;
-            Ok(output::spec_run(&recorded))
+            Ok(output::spec_run(&recorded, &batch))
         }
     }
 }
@@ -506,6 +755,7 @@ fn runner_error(error: RunnerError) -> CliError {
         }
         RunnerError::ServiceNotStarted(error) => CliError::ServiceNotStarted(error),
         RunnerError::Record(error) => CliError::Record(error),
+        RunnerError::SetupFailed(reason) => CliError::SetupFailed(reason),
         RunnerError::Interrupted => CliError::Measure(ledgerbook_run::MeasureError::Interrupted),
     }
 }
@@ -549,7 +799,7 @@ fn read_input(file: Option<PathBuf>) -> Result<String, CliError> {
     }
 }
 
-fn now_ms() -> Result<i64, CliError> {
+pub(crate) fn now_ms() -> Result<i64, CliError> {
     let elapsed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| CliError::Clock)?;

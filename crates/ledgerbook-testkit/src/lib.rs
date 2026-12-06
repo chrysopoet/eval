@@ -35,11 +35,26 @@ use ledgerbook::store::{Filter, RunStore};
 /// A store that keeps its runs in memory. It passes the same contract as the SQLite store.
 pub struct InMemoryStore {
     runs: Vec<Run>,
+    next: i64,
+    tags: std::collections::BTreeMap<RunId, std::collections::BTreeSet<String>>,
+}
+
+impl InMemoryStore {
+    fn check_all(&self, ids: &[RunId]) -> Result<(), StoreError> {
+        match ids
+            .iter()
+            .find(|id| !self.runs.iter().any(|run| run.id == **id))
+        {
+            Some(id) => Err(StoreError::NotFound(*id)),
+            None => Ok(()),
+        }
+    }
 }
 
 impl RunStore for InMemoryStore {
     fn insert(&mut self, data: RunData) -> Result<RunId, StoreError> {
-        let id = RunId(self.runs.len() as i64 + 1);
+        self.next += 1;
+        let id = RunId(self.next);
         self.runs.push(Run { id, data });
         Ok(id)
     }
@@ -53,11 +68,51 @@ impl RunStore for InMemoryStore {
     }
 
     fn list(&self, filter: &Filter) -> Result<Vec<Run>, StoreError> {
-        let matching: Vec<&Run> = self.runs.iter().filter(|run| filter.matches(run)).collect();
+        let untagged = |run: &&Run| {
+            self.tags
+                .get(&run.id)
+                .is_none_or(|tags| !filter.without_tags.iter().any(|tag| tags.contains(tag)))
+        };
+        let matching: Vec<&Run> = self
+            .runs
+            .iter()
+            .filter(|run| filter.matches(run))
+            .filter(untagged)
+            .collect();
         let skipped = filter
             .limit
             .map_or(0, |limit| matching.len().saturating_sub(limit));
         Ok(matching.into_iter().skip(skipped).cloned().collect())
+    }
+
+    fn delete(&mut self, ids: &[RunId]) -> Result<usize, StoreError> {
+        self.check_all(ids)?;
+        let before = self.runs.len();
+        self.runs.retain(|run| !ids.contains(&run.id));
+        for id in ids {
+            self.tags.remove(id);
+        }
+        Ok(before - self.runs.len())
+    }
+
+    fn tag(&mut self, ids: &[RunId], tag: &str) -> Result<usize, StoreError> {
+        self.check_all(ids)?;
+        Ok(ids
+            .iter()
+            .filter(|id| self.tags.entry(**id).or_default().insert(tag.to_string()))
+            .count())
+    }
+
+    fn untag(&mut self, ids: &[RunId], tag: &str) -> Result<usize, StoreError> {
+        Ok(ids
+            .iter()
+            .filter(|id| self.tags.get_mut(id).is_some_and(|tags| tags.remove(tag)))
+            .count())
+    }
+
+    fn tags_of(&self, id: RunId) -> Result<std::collections::BTreeSet<String>, StoreError> {
+        self.check_all(&[id])?;
+        Ok(self.tags.get(&id).cloned().unwrap_or_default())
     }
 }
 
@@ -212,6 +267,65 @@ pub fn run_store_contract<S: RunStore>(store: &mut S) {
         list(newest(0, &Filter::default())).is_empty(),
         "a limit of none returns none"
     );
+
+    let ids_of = |store: &S, filter: Filter| ids(store.list(&filter).expect("list"));
+    // Tags are kept apart from a run (ADR 0026): putting one twice counts once, and a run that has
+    // it is left out by `without_tags`, and comes back when it is taken off.
+    assert_eq!(store.tag(&[id_a, id_b], "excluded").expect("tag"), 2);
+    assert_eq!(store.tag(&[id_a], "excluded").expect("tag again"), 0);
+    assert_eq!(
+        store.tags_of(id_a).expect("tags"),
+        ["excluded".to_string()].into_iter().collect()
+    );
+    assert!(store.tags_of(id_c).expect("tags").is_empty());
+    assert_eq!(
+        store.get(id_a).expect("get").data,
+        without_raw,
+        "a tag leaves the run as it was"
+    );
+    let untagged = Filter {
+        without_tags: vec!["excluded".into()],
+        ..by_measurement.clone()
+    };
+    assert!(ids_of(store, untagged.clone()).is_empty());
+    assert_eq!(
+        ids_of(
+            store,
+            newest(
+                1,
+                &Filter {
+                    without_tags: vec!["excluded".into()],
+                    ..Filter::default()
+                }
+            )
+        ),
+        vec![id_c]
+    );
+    assert_eq!(store.untag(&[id_b], "excluded").expect("untag"), 1);
+    assert_eq!(ids_of(store, untagged), vec![id_b]);
+    assert_eq!(
+        store.tag(&[id_a, RunId(9_999)], "x"),
+        Err(StoreError::NotFound(RunId(9_999))),
+        "an unknown id tags nothing"
+    );
+    assert!(!store.tags_of(id_a).expect("tags").contains("x"));
+
+    // Removal takes the runs and their tags; an unknown id removes nothing.
+    assert_eq!(
+        store.delete(&[id_a, RunId(9_999)]),
+        Err(StoreError::NotFound(RunId(9_999)))
+    );
+    assert_eq!(
+        ids_of(store, Filter::default()),
+        vec![full_id, id_a, id_b, id_c]
+    );
+    assert_eq!(store.delete(&[id_a, id_c]).expect("delete"), 2);
+    assert_eq!(ids_of(store, Filter::default()), vec![full_id, id_b]);
+    assert_eq!(store.get(id_a), Err(StoreError::NotFound(id_a)));
+    let id_d = store
+        .insert(number_run("cold-load", Some("g3"), 4.0))
+        .expect("insert after a removal");
+    assert!(id_d > id_c, "an id is never given twice");
 }
 
 #[cfg(test)]

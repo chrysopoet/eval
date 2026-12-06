@@ -28,3 +28,4 @@ workroom-fs.workspace = true
 [dev-dependencies]
 jsonschema = "0.64"
 ledgerbook-testkit = { path = "../ledgerbook-testkit" }
+tempfile = "3"
