@@ -6,13 +6,13 @@ The runner: it runs every cell of a [spec](../ledgerbook-spec/README.md), reads 
 
 For each cell, in grid order: the warm-up runs (nothing is recorded), then the recorded runs. Each recorded run is stored as soon as it ends, so an interruption keeps the runs before it.
 
-A run is, in order: its predictors, its service (with `lifetime = "run"`), its command, its request, the stop of its service, and its record ([ADR 0015](../../docs/adr/0015-service-memory-requests-and-predictions.md)). A request with `body_file` reads the file when it is sent, relative to the current folder, up to `MAX_BODY_FILE` (64 MiB), and sends its bytes as they are ([ADR 0017](../../docs/adr/0017-service-footprint-and-request-body-file.md)). A spec without a command skips the command: the request is sent once the service is ready.
+A run is, in order: its predictors, its service (with `lifetime = "run"`), its command, its request, the stop of its service, and its record ([ADR 0015](../../docs/adr/0015-service-memory-requests-and-predictions.md)). A request with `body_file` reads the file when it is sent, relative to the current folder, up to `MAX_BODY_FILE` (64 MiB), and sends its bytes as they are ([ADR 0017](../../docs/adr/0017-service-footprint-and-request-body-file.md)). A spec without a command skips the command: the request is sent once the service is ready. With `[[observe]]` entries, the command's output is read by `read_observations` of the spec, as any JSON document, and each entry's value is recorded where a printed run's observations would be; the output gives no conditions ([ADR 0025](../../docs/adr/0025-observations-read-from-a-commands-json.md)).
 
-A run fails when the command exits with a code other than 0, is stopped at its time limit, prints something that is not a run, or uses an observation name the runner records or a prediction's name; when the service is not ready; when the body file cannot be read or is over the limit; when the request answers outside 2xx; or when a predictor fails. A run that fails is recorded too, with `passed` false. `summary` and `compare` leave a failed run out of every observation but `passed` unless `--include-failed` is given ([ADR 0018](../../docs/adr/0018-summary-reads-the-runs-that-passed.md)).
+A run fails when the command exits with a code other than 0, is stopped at its time limit, prints something that is not a run (with `[[observe]]`: output that is not JSON, or a pointer that finds nothing or a value of another kind; the reason names each such pointer), or uses an observation name the runner records or a prediction's name; when the service is not ready; when the body file cannot be read or is over the limit; when the request answers outside 2xx; or when a predictor fails. A run that fails is recorded too, with `passed` false. `summary` and `compare` leave a failed run out of every observation but `passed` unless `--include-failed` is given ([ADR 0018](../../docs/adr/0018-summary-reads-the-runs-that-passed.md)).
 
 ## Observations
 
-`ledgerbook schema` lists, under `observations`, what the runner records with every run: each name, its unit, when it is recorded, and `os`, the only system it is recorded on when it is not every system (`service_peak_footprint`: `macos`). The list is the table `RECORDED`, and a test keeps it equal to what a run records ([ADR 0006](../../docs/adr/0006-spec-and-runner.md), [ADR 0007](../../docs/adr/0007-observers.md), [ADR 0008](../../docs/adr/0008-services.md)).
+`ledgerbook schema` lists, under `observations`, what the runner records with every run: each name, its unit, its direction, when it is recorded, `os`, the only system it is recorded on when it is not every system (`service_peak_footprint`: `macos`), and `copies`, whether a spec with copies records it (`with`), one without (`without`), or both. The list is the table `RECORDED`, and a test keeps it equal to what a run records, with copies and without ([ADR 0006](../../docs/adr/0006-spec-and-runner.md), [ADR 0007](../../docs/adr/0007-observers.md), [ADR 0008](../../docs/adr/0008-services.md), [ADR 0024](../../docs/adr/0024-concurrent-copies.md)). It also lists, under `combined`, the table `COMBINED`: the suffixes of the copies' numbers, combined (below).
 
 The run's own observations come first. They may not use these names. `passed` is false, and the run is recorded all the same, when the command fails. Each prediction comes last.
 
@@ -22,12 +22,29 @@ Each `[[prediction]]` runs its predictor through the `Program` port before each 
 
 - **A predictor that fails** (cannot be started, exits with a failure, is stopped at the limit, prints no JSON, or has no number at the pointer) fails the run: it is recorded with `passed` false and without that prediction. What was measured is kept. The reason goes to standard error. Only an interruption stops the spec.
 - **When `of` has no value in the run,** the prediction is not recorded.
-- **`check(spec)`** refuses, before anything runs, a prediction whose name the runner records, whose `of` is not a number or is never recorded by this spec's runs on this system (`Recorded::recorded_by`: `in_spec` and `os` of the table, so a prediction of `service_peak_footprint` is refused off macOS), or whose unit does not convert to that of `of`. An `of` the command prints is checked when it prints it; a unit that does not convert, or a value that is not a number, then stops the spec with a spec error.
+- **`check(spec)`** refuses, before anything runs, an `[[observe]]` entry whose name the runner records (with copies, or whose combined names are the runner's or too long), and a prediction whose name the runner records, whose `of` is not a number or is never recorded by this spec's runs on this system (`Recorded::recorded_by`: `in_spec` and `os` of the table, so a prediction of `service_peak_footprint` is refused off macOS), or whose unit does not convert to that of `of`. An `of` that names an `[[observe]]` entry is checked against its kind and unit; with `[[observe]]`, an `of` that is neither the runner's nor an entry is refused. An `of` the command prints is checked when it prints it; a unit that does not convert, or a value that is not a number, then stops the spec with a spec error.
 - **The predictor** is recorded as the condition `prediction.NAME`, as written, with the grid values filled in.
+
+## Copies
+
+With `copies` ([ADR 0024](../../docs/adr/0024-concurrent-copies.md)), each run, warm-up runs included, starts that many copies of the command, the same argv, through `Program::execute`, each on a thread of its own, held at a gate and released together. Each copy has the spec's time limit, at which ampoule stops it with everything it started. A copy is read as a command is read, with or without `[[observe]]`. One run is recorded for them:
+
+| Observation | Is |
+|---|---|
+| `wall_time` | From releasing the copies until the last one ended, in `ms` |
+| `passed` | True only when every copy passed |
+| `copy_time_median`, `copy_time_max` | The median and the largest of every copy's time, in `ms`, as the port measured it |
+| `copies_passed` | How many copies passed, in `copies`, higher is better |
+| `NAME_median`, `NAME_max`, `NAME_sum` | For each number every passing copy gave in one unit and with one direction, in that unit and direction, in the order the first passing copy gave them. Recorded first, where a command's observations are |
+
+- **Not recorded:** `peak_memory`; a copy's flags, texts and predictions; a number that some passing copies left out or gave in another unit or direction; the conditions a copy's run printed.
+- **A copy that fails** fails the run; its reason, `copy I of N: …`, goes to standard error, and the copies that passed are still combined.
+- **A copy that cannot be started** stops the spec, as a command does; an interruption stops it too. Nothing is recorded for that run.
+- **A copy's output may not use** a name the runner records, nor one whose `NAME_median`, `NAME_max` or `NAME_sum` is the runner's or is longer than a name may be. `check(spec)` refuses the same of an `[[observe]]` number before anything runs.
 
 ## Conditions
 
-In order of precedence: the command's output, the machine's, the spec's and the grid's, then `command`, `service`, `http_body_file`, `prediction.NAME`, `spec_sha256` and `spec_version`, which the runner sets. `command`, `service` and `prediction.NAME` are the spec's commands as written, with the grid values filled in; a spec without a command has no `command`. `http_body_file` is the path of the request's body file, with the grid values filled in; its contents are never recorded.
+In order of precedence: the command's output (none with `[[observe]]` or copies), the machine's, the spec's and the grid's (with `copies`, the condition `copies`), then `command`, `service`, `http_body_file`, `prediction.NAME`, `spec_sha256` and `spec_version`, which the runner sets. `command`, `service` and `prediction.NAME` are the spec's commands as written, with the grid values filled in; a spec without a command has no `command`. `http_body_file` is the path of the request's body file, with the grid values filled in; its contents are never recorded.
 
 ## Services
 
@@ -46,7 +63,7 @@ The runner is composed by the program that uses it: it takes the ports, the cloc
 
 | Port | Is | Implemented by |
 |---|---|---|
-| `Program` | Starting programs and services, and waiting until a service is ready (`wait_ready`, with the `ready` URL as the probe). ampoule's | ampoule's `ampoule-process` ([ADR 0022](../../docs/adr/0022-processes-through-ampoule.md)) |
+| `Program` | Starting programs and services, and waiting until a service is ready (`wait_ready`, with the `ready` URL as the probe). ampoule's. The runner takes it as `Sync`, because the threads of a run's copies share it | ampoule's `ampoule-process` ([ADR 0022](../../docs/adr/0022-processes-through-ampoule.md)) |
 | `HttpClient` | One timed request (`Request`: a method, a URL and a body of bytes with its content type). Defined here | [`ledgerbook-http`](../ledgerbook-http/README.md) |
 | `RunStore` | Storing runs | [`ledgerbook-sqlite`](../ledgerbook-sqlite/README.md) |
 
@@ -54,4 +71,4 @@ The caller also passes the clock, the machine's conditions, the spec's hash, how
 
 ## Test
 
-Tests use fakes for all three ports. The fake program logs predictors, starts, runs and stops in order, and a fake HTTP port logs its requests into the same log, so the tests check the order of a run, when a service is started and stopped, each way a predictor fails, the pairing and conversion of predictions, a run without a command, the footprint only with a run lifetime and only when the port gives it, and a body file read with its placeholders, its path recorded, and a missing or oversized file failing the run. The body-file tests write small (or sparse) files in the temporary folder. No test starts a process or opens a socket.
+Tests use fakes for all three ports. The fake program logs predictors, starts, runs and stops in order, and a fake HTTP port logs its requests into the same log, so the tests check the order of a run, when a service is started and stopped, each way a predictor fails, the pairing and conversion of predictions, a run without a command, the footprint only with a run lifetime and only when the port gives it, a body file read with its placeholders, its path recorded, and a missing or oversized file failing the run, the values of `[[observe]]` entries and each way they fail, and copies: that they run at once (a fake program whose executions wait for each other records the most at once), what one run of them records against the tables, a failing copy, a copy that cannot start, a grid of copies, and the names a copy may not use. The fake program is shared by the copies' threads, so it keeps its log behind a mutex. The body-file tests write small (or sparse) files in the temporary folder. No test starts a process or opens a socket.

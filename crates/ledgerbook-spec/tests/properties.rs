@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use ledgerbook_spec::{parse_timeout, Spec, SpecError, MAX_CELLS};
+use ledgerbook_spec::{parse_timeout, Spec, SpecError, MAX_CELLS, MAX_COPIES};
 use ledgerbook_testkit::property;
 use ledgerbook_testkit::proptest;
 use ledgerbook_testkit::proptest::prelude::*;
@@ -210,6 +210,113 @@ fn the_reader_survives_a_valid_spec_with_one_change() {
             if let Ok(spec) = Spec::parse(&chars.into_iter().collect::<String>()) {
                 let _ = spec.cells();
             }
+            Ok(())
+        },
+    );
+}
+
+/// A spec with `copies = n` is read only when n is a whole number from 1 to 64, and each of its runs
+/// then records n as the condition `copies`.
+#[test]
+fn copies_are_read_only_from_1_to_64_and_become_a_condition() {
+    property(-100i64..200, |n| {
+        let text = format!(
+            "spec = 1\nmeasurement = \"m\"\ncommand = [\"bench\"]\ntimeout = \"1m\"\nrepeat = 1\ncopies = {n}\n"
+        );
+        match Spec::parse(&text) {
+            Ok(spec) => {
+                prop_assert!((1..=i64::from(MAX_COPIES)).contains(&n), "{} was read", n);
+                let cell = &spec.cells().unwrap()[0];
+                prop_assert_eq!(spec.copies_for(cell).unwrap(), Some(n as u32));
+                let copies = n.to_string();
+                prop_assert_eq!(
+                    spec.conditions_for(cell).get("copies").cloned(),
+                    Some(copies)
+                );
+            }
+            Err(error) => {
+                prop_assert!(
+                    !(1..=i64::from(MAX_COPIES)).contains(&n),
+                    "{}: {}",
+                    n,
+                    error
+                );
+                prop_assert!(matches!(error, SpecError::Invalid(_)));
+            }
+        }
+        Ok(())
+    });
+}
+
+/// RFC 6901 escaping: `~` is written `~0` and `/` is written `~1`.
+fn escape(key: &str) -> String {
+    key.replace('~', "~0").replace('/', "~1")
+}
+
+/// An `[[observe]]` entry whose pointer names a path of keys, any keys, escaped as RFC 6901 says,
+/// reads the number at the end of that path, and nothing else.
+#[test]
+fn an_escaped_pointer_reads_the_number_at_its_path() {
+    let key = prop_oneof!["[a-z~/0-9]{0,6}", any::<String>()];
+    property(
+        (proptest::collection::vec(key, 1..5), any::<i32>()),
+        |(keys, number)| {
+            let mut document = serde_json::json!(number);
+            for key in keys.iter().rev() {
+                document = serde_json::json!({ "Other!": "x", key.as_str(): document });
+            }
+            let pointer: String = keys.iter().map(|k| format!("/{}", escape(k))).collect();
+            let mut table = toml::Table::new();
+            table.insert("spec".into(), toml::Value::Integer(1));
+            table.insert("measurement".into(), "m".into());
+            table.insert("command".into(), toml::Value::Array(vec!["bench".into()]));
+            table.insert("timeout".into(), "1m".into());
+            table.insert("repeat".into(), toml::Value::Integer(1));
+            let mut entry = toml::Table::new();
+            entry.insert("name".into(), "value".into());
+            entry.insert("pointer".into(), pointer.clone().into());
+            entry.insert("unit".into(), "ms".into());
+            table.insert(
+                "observe".into(),
+                toml::Value::Array(vec![toml::Value::Table(entry)]),
+            );
+            let spec = Spec::parse(&toml::to_string(&table).unwrap())
+                .map_err(|e| TestCaseError::fail(format!("{pointer:?}: {e}")))?;
+            let read = spec
+                .read_observations(document.to_string().as_bytes())
+                .map_err(|e| TestCaseError::fail(format!("{pointer:?}: {e}")))?;
+            prop_assert_eq!(read.len(), 1);
+            prop_assert_eq!(
+                &read[0].value,
+                &ledgerbook::domain::Value::Number {
+                    value: f64::from(number),
+                    unit: "ms".into(),
+                    better: ledgerbook::domain::Direction::NoPreference,
+                }
+            );
+            Ok(())
+        },
+    );
+}
+
+/// Fuzz: reading the values a spec observes from any output answers, and never panics.
+#[test]
+fn reading_observations_survives_any_output() {
+    let spec = Spec::parse(
+        "spec = 1\nmeasurement = \"m\"\ncommand = [\"bench\"]\ntimeout = \"1m\"\nrepeat = 1\n[[observe]]\nname = \"a\"\npointer = \"/a/0\"\nunit = \"ms\"\n[[observe]]\nname = \"b\"\npointer = \"/b\"\nkind = \"text\"\n",
+    )
+    .unwrap();
+    property(proptest::collection::vec(any::<u8>(), 0..300), |bytes| {
+        let _ = spec.read_observations(&bytes);
+        Ok(())
+    });
+    property(
+        prop_oneof![
+            any::<String>(),
+            r#"\{"a": \[[0-9a-z"]{0,4}\], "b": [0-9a-z"]{0,4}\}"#
+        ],
+        |text| {
+            let _ = spec.read_observations(text.as_bytes());
             Ok(())
         },
     );

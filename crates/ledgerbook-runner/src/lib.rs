@@ -13,7 +13,13 @@
 //!
 //! The spec sets the measurement, the group and the conditions. A run's output may add observations
 //! and conditions; the spec's values win over the output's conditions, and an output may not use the
-//! names of the runner's own observations or of the spec's predictions.
+//! names of the runner's own observations or of the spec's predictions. With `[[observe]]` entries
+//! the output is read as any JSON document, and each entry records one value (ADR 0025).
+//!
+//! With `copies`, each run starts that many copies of the command at once, each on a thread of its
+//! own, released together, and records one run for them: the time until the last ended, the spread
+//! of the copies' times, how many passed, and the median, the largest and the sum of each number
+//! every passing copy gave in one unit (ADR 0024).
 
 // Every public item is documented: a product that depends on ledgerbook reads this API in rustdoc.
 #![warn(missing_docs)]
@@ -22,17 +28,20 @@ use std::ffi::OsString;
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Read};
+use std::sync::{Condvar, Mutex};
+use std::thread;
 use std::time::{Duration, Instant};
 
-use ampoule::{wait_ready, Program, Readiness, Service, Start, Stopped};
+use ampoule::{wait_ready, Execution, Program, Readiness, Service, Start, Stopped};
 
-use ledgerbook::domain::{Conditions, Direction, Observation, RunData, RunId, Value};
+use ledgerbook::domain::{check_name, Conditions, Direction, Observation, RunData, RunId, Value};
 use ledgerbook::error::RecordError;
 use ledgerbook::store::{record, RunStore};
+use ledgerbook::summary::spread;
 use ledgerbook::unit::{convert, convertible};
 use ledgerbook_run::{command_line, read_run};
 use ledgerbook_spec::{
-    BodySource, Cell, CellRequest, Lifetime, PredictionSpec, Spec, SpecError, VERSION,
+    BodySource, Cell, CellRequest, Lifetime, ObserveKind, PredictionSpec, Spec, SpecError, VERSION,
 };
 
 /// The method of the request the [`HttpClient`] port sends, as the spec gives it.
@@ -84,7 +93,12 @@ const HTTP_TOTAL: &str = "http_total";
 const SERVICE_READY: &str = "service_ready";
 const SERVICE_PEAK_MEMORY: &str = "service_peak_memory";
 const SERVICE_PEAK_FOOTPRINT: &str = "service_peak_footprint";
+const COPY_TIME_MEDIAN: &str = "copy_time_median";
+const COPY_TIME_MAX: &str = "copy_time_max";
+const COPIES_PASSED: &str = "copies_passed";
 const MS: &str = "ms";
+/// The unit of `copies_passed`.
+const COPIES_UNIT: &str = "copies";
 const MIB: &str = "MiB";
 const BYTES: &str = "bytes";
 
@@ -98,8 +112,10 @@ pub struct Recorded {
     pub kind: &'static str,
     /// The unit of a number. Flags have none.
     pub unit: Option<&'static str>,
-    /// `lower` for a number, whose smaller value is better, and `none` for a flag.
+    /// Which way a number is better, `lower` or `higher`, and `none` for a flag.
     pub better: &'static str,
+    /// Whether it is recorded by a spec with `copies`, by one without, or by both (ADR 0024).
+    pub copies: CopiesRule,
     /// When the runner records it, for people.
     pub when: &'static str,
     /// The only operating system it is recorded on, as `std::env::consts::OS` names it (such as
@@ -118,8 +134,39 @@ impl Recorded {
     }
 }
 
+/// Whether an observation the runner records is recorded by a spec with `copies`, by one without,
+/// or by both (ADR 0024).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopiesRule {
+    /// By a spec with `copies` and by one without.
+    Both,
+    /// Only by a spec without `copies`.
+    Without,
+    /// Only by a spec with `copies`.
+    With,
+}
+
+impl CopiesRule {
+    /// The rule's name, as `ledgerbook schema` prints it: `both`, `without` or `with`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Both => "both",
+            Self::Without => "without",
+            Self::With => "with",
+        }
+    }
+}
+
 fn has_command(spec: &Spec) -> bool {
     spec.has_command()
+}
+
+fn has_command_without_copies(spec: &Spec) -> bool {
+    spec.has_command() && !spec.has_copies()
+}
+
+fn has_copies(spec: &Spec) -> bool {
+    spec.has_copies()
 }
 
 fn always(_: &Spec) -> bool {
@@ -143,7 +190,8 @@ pub const RECORDED: &[Recorded] = &[
         kind: "number",
         unit: Some(MS),
         better: "lower",
-        when: "Whenever the command ran: the time from starting it until it ended.",
+        copies: CopiesRule::Both,
+        when: "Whenever the command ran: the time from starting it until it ended. With copies: from releasing the copies until the last one ended.",
         os: None,
         in_spec: has_command,
     },
@@ -152,16 +200,18 @@ pub const RECORDED: &[Recorded] = &[
         kind: "number",
         unit: Some(MIB),
         better: "lower",
-        when: "Whenever the command ran: the largest resident memory it used.",
+        copies: CopiesRule::Without,
+        when: "Whenever the command ran, without copies: the largest resident memory it used. Not with copies, since one process's memory does not stand for the copies.",
         os: None,
-        in_spec: has_command,
+        in_spec: has_command_without_copies,
     },
     Recorded {
         name: PASSED,
         kind: "flag",
         unit: None,
         better: "none",
-        when: "Always: true when the service, if any, was ready, the command, if any, exited 0 in time and printed a run, the spec's http request, if any, answered 2xx, and every predictor gave its number.",
+        copies: CopiesRule::Both,
+        when: "Always: true when the service, if any, was ready, the command, if any, exited 0 in time and printed a run (with [[observe]], JSON in which every pointer found a value of its kind), the spec's http request, if any, answered 2xx, and every predictor gave its number. With copies: true only when every copy passed.",
         os: None,
         in_spec: always,
     },
@@ -170,6 +220,7 @@ pub const RECORDED: &[Recorded] = &[
         kind: "number",
         unit: Some(MS),
         better: "lower",
+        copies: CopiesRule::Without,
         when: "When the spec's service has lifetime run: the time from starting the service until its ready URL answered 2xx.",
         os: None,
         in_spec: has_run_service,
@@ -179,6 +230,7 @@ pub const RECORDED: &[Recorded] = &[
         kind: "number",
         unit: Some(MIB),
         better: "lower",
+        copies: CopiesRule::Without,
         when: "When the spec's service has lifetime run, whether the run passed or not: the largest resident memory of the service's own process, from its start until it was stopped. A process the service starts is not counted.",
         os: None,
         in_spec: has_run_service,
@@ -188,6 +240,7 @@ pub const RECORDED: &[Recorded] = &[
         kind: "number",
         unit: Some(MIB),
         better: "lower",
+        copies: CopiesRule::Without,
         when: "On macOS only, when the spec's service has lifetime run, whether the run passed or not: the kernel's lifetime peak of the physical footprint of the service's own process, as /usr/bin/time -l reports it, read after it ended. It counts the GPU memory the process held, which resident memory does not. A process the service starts is not counted.",
         os: Some("macos"),
         in_spec: has_run_service,
@@ -197,6 +250,7 @@ pub const RECORDED: &[Recorded] = &[
         kind: "number",
         unit: Some(MS),
         better: "lower",
+        copies: CopiesRule::Without,
         when: "When the spec has http and the run passed: the time from sending the request until the response headers arrived.",
         os: None,
         in_spec: has_request,
@@ -206,9 +260,85 @@ pub const RECORDED: &[Recorded] = &[
         kind: "number",
         unit: Some(MS),
         better: "lower",
+        copies: CopiesRule::Without,
         when: "When the spec has http and the run passed: the time from sending the request until the whole body was read.",
         os: None,
         in_spec: has_request,
+    },
+    Recorded {
+        name: COPY_TIME_MEDIAN,
+        kind: "number",
+        unit: Some(MS),
+        better: "lower",
+        copies: CopiesRule::With,
+        when: "With copies: the median of the copies' times, each from the copy's start until it ended.",
+        os: None,
+        in_spec: has_copies,
+    },
+    Recorded {
+        name: COPY_TIME_MAX,
+        kind: "number",
+        unit: Some(MS),
+        better: "lower",
+        copies: CopiesRule::With,
+        when: "With copies: the largest of the copies' times, each from the copy's start until it ended.",
+        os: None,
+        in_spec: has_copies,
+    },
+    Recorded {
+        name: COPIES_PASSED,
+        kind: "number",
+        unit: Some(COPIES_UNIT),
+        better: "higher",
+        copies: CopiesRule::With,
+        when: "With copies: how many copies passed, each exiting 0 in time and printing a run (with [[observe]], JSON in which every pointer found a value of its kind).",
+        os: None,
+        in_spec: has_copies,
+    },
+];
+
+/// How the numbers of the copies are combined (ADR 0024). For each number observation that every
+/// copy that passed gave, in one unit and with one direction, a run with copies records one
+/// observation per row: the observation's name followed by the row's suffix, in that unit and with
+/// that direction. The table is what `ledgerbook schema` lists, and a test keeps it equal to what a
+/// run with copies records.
+pub struct Combined {
+    /// What follows the observation's name, such as `_median`.
+    pub suffix: &'static str,
+    /// What the combined number is, for people.
+    pub when: &'static str,
+    /// Combines the copies' numbers, of which there is at least one.
+    pub combine: fn(&[f64]) -> f64,
+}
+
+fn median(values: &[f64]) -> f64 {
+    spread(values).map_or(f64::NAN, |spread| spread.median)
+}
+
+fn largest(values: &[f64]) -> f64 {
+    spread(values).map_or(f64::NAN, |spread| spread.max)
+}
+
+fn sum(values: &[f64]) -> f64 {
+    values.iter().sum()
+}
+
+/// Every way the runner combines the numbers of the copies.
+pub const COMBINED: &[Combined] = &[
+    Combined {
+        suffix: "_median",
+        when: "The median of the number over the copies that passed.",
+        combine: median,
+    },
+    Combined {
+        suffix: "_max",
+        when: "The largest of the number over the copies that passed.",
+        combine: largest,
+    },
+    Combined {
+        suffix: "_sum",
+        when: "The sum of the number over the copies that passed. For memory peaks it is an upper bound of the memory held at one time: the peaks need not coincide.",
+        combine: sum,
     },
 ];
 
@@ -294,6 +424,30 @@ pub trait HttpClient {
 /// spec record, in a unit its prediction converts to. [`Runner::run`] checks it before anything
 /// runs; a caller that only reads a spec checks it too, so a spec is refused when it is read.
 pub fn check(spec: &Spec) -> Result<(), SpecError> {
+    for entry in &spec.observe {
+        let name = &entry.name;
+        if is_runner_name(name) {
+            return Err(SpecError::Invalid(format!(
+                "observe name '{name}' is an observation the runner records"
+            )));
+        }
+        if !spec.has_copies() || !matches!(entry.kind, ObserveKind::Number { .. }) {
+            continue;
+        }
+        for combined in COMBINED {
+            let recorded = format!("{name}{}", combined.suffix);
+            if check_name(&recorded).is_err() {
+                return Err(SpecError::Invalid(format!(
+                    "observe name '{name}' is too long: with copies, {recorded} must be an observation name"
+                )));
+            }
+            if is_runner_name(&recorded) {
+                return Err(SpecError::Invalid(format!(
+                    "observe name '{name}': with copies, {recorded} is an observation the runner records"
+                )));
+            }
+        }
+    }
     for prediction in &spec.predictions {
         let name = &prediction.name;
         if is_runner_name(name) {
@@ -322,6 +476,26 @@ pub fn check(spec: &Spec) -> Result<(), SpecError> {
                     "prediction '{name}': of '{}' is not an observation the runner records, and the spec has no command to print it",
                     prediction.of
                 )));
+            }
+            None if !spec.observe.is_empty() => {
+                match spec.observe.iter().find(|o| o.name == prediction.of) {
+                    Some(entry) => match &entry.kind {
+                        ObserveKind::Number { unit, .. } => check_units(prediction, unit)?,
+                        other => {
+                            return Err(SpecError::Invalid(format!(
+                                "prediction '{name}': of '{}' is a {}, not a number",
+                                prediction.of,
+                                other.name()
+                            )))
+                        }
+                    },
+                    None => {
+                        return Err(SpecError::Invalid(format!(
+                            "prediction '{name}': of '{}' is neither an observation the runner records nor an [[observe]] entry of the spec",
+                            prediction.of
+                        )))
+                    }
+                }
             }
             // The command prints it; its unit is checked when it does.
             None => {}
@@ -359,8 +533,16 @@ enum Bring {
     },
 }
 
+/// What a command's output gave: the observations and conditions of the run it printed, or the values
+/// the spec's `[[observe]]` entries read from its JSON, with no conditions.
+struct Printed {
+    conditions: Conditions,
+    observations: Vec<Observation>,
+}
+
 /// What one attempt at a run came to. A fact that was not measured is `None`.
 struct Attempt {
+    /// The time the command took; with copies, from their release until the last one ended.
     elapsed: Option<Duration>,
     /// The largest resident memory of the command, in bytes.
     peak_memory: Option<u64>,
@@ -370,11 +552,13 @@ struct Attempt {
     service: Option<Stopped>,
     /// The request's times, when the spec names a request and it passed.
     http: Option<HttpReply>,
-    /// The run the command printed (`None` for a spec without a command), when the run passed;
-    /// otherwise the reason it did not.
-    outcome: Result<Option<RunData>, String>,
+    /// What the command's output gave (`None` for a spec without a command, and with copies), when
+    /// the run passed; otherwise the reason it did not.
+    outcome: Result<Option<Printed>, String>,
     /// Each prediction's number, in the predictor's unit, or why it has none; in the spec's order.
     predictions: Vec<Result<f64, String>>,
+    /// With copies, what the runner recorded of them, whether the run passed or not.
+    copies: Option<Copied>,
 }
 
 impl Attempt {
@@ -388,6 +572,7 @@ impl Attempt {
             http: None,
             outcome: Err(reason),
             predictions,
+            copies: None,
         }
     }
 
@@ -409,8 +594,8 @@ impl Attempt {
 /// Runs specs. The caller provides the ports, the clock, the conditions every run has (such as the
 /// operating system), and the spec's identity.
 pub struct Runner<'a> {
-    /// How programs and services are started.
-    pub program: &'a dyn Program,
+    /// How programs and services are started. It is shared by the threads of a run's copies.
+    pub program: &'a (dyn Program + Sync),
     /// The time in milliseconds since 1970, for each run.
     pub clock: &'a dyn Fn() -> i64,
     /// The conditions of the machine, as `machine_conditions` of `ledgerbook-run` gives them.
@@ -623,42 +808,24 @@ impl Runner<'_> {
             http: None,
             outcome: Ok(None),
             predictions,
+            copies: None,
         };
-        if let Some(argv) = argv {
-            let execution = Start::from_argv(argv)
-                .and_then(|start| self.program.execute(&start, Some(spec.timeout)))
-                .map_err(|error| match error {
-                    ampoule::Error::Interrupted => RunnerError::Interrupted,
-                    other => RunnerError::NotStarted(other),
-                })?;
-            attempt.elapsed = Some(execution.elapsed);
-            attempt.peak_memory = Some(execution.peak_memory);
-            attempt.outcome = if execution.timed_out {
-                Err(format!(
-                    "stopped after its time limit of {}",
-                    describe_timeout(spec.timeout)
-                ))
-            } else if let Some(code) = execution.code.filter(|code| *code != 0) {
-                Err(format!("exit code {code}"))
-            } else if execution.code.is_none() {
-                Err("killed by a signal".to_string())
-            } else {
-                read_run(&execution.stdout, 0)
-                    .map_err(|error| format!("its output is not a run: {error}"))
-                    .and_then(|data| {
-                        match data
-                            .observations
-                            .iter()
-                            .find(|o| is_reserved(spec, &o.name))
-                        {
-                            Some(clash) => Err(format!(
-                                "its output uses the name '{}', which the runner records",
-                                clash.name
-                            )),
-                            None => Ok(Some(data)),
-                        }
-                    })
-            };
+        match (argv, spec.copies_for(cell)?) {
+            (Some(argv), Some(copies)) => {
+                let (wall, outcome, copied) = self.copies(spec, argv, copies)?;
+                attempt.elapsed = Some(wall);
+                attempt.outcome = outcome;
+                attempt.copies = Some(copied);
+            }
+            (Some(argv), None) => {
+                let execution = Start::from_argv(argv)
+                    .and_then(|start| self.program.execute(&start, Some(spec.timeout)))
+                    .map_err(started)?;
+                attempt.elapsed = Some(execution.elapsed);
+                attempt.peak_memory = Some(execution.peak_memory);
+                attempt.outcome = read_execution(spec, &execution).map(Some);
+            }
+            (None, _) => {}
         }
         if attempt.outcome.is_ok() {
             if let Some(request) = spec.request_for(cell)? {
@@ -678,6 +845,64 @@ impl Runner<'_> {
         Ok(attempt)
     }
 
+    /// Starts `copies` copies of the command, each on a thread of its own, releases them together,
+    /// and waits until every one has ended or been stopped at the spec's time limit (ADR 0024). A copy
+    /// that cannot be started stops the spec, as a command does; an interruption stops it too.
+    fn copies(&self, spec: &Spec, argv: &[OsString], copies: u32) -> Result<Copies, RunnerError> {
+        let gate = Gate::default();
+        let program = self.program;
+        let limit = spec.timeout;
+        let (released, ended) = thread::scope(|scope| {
+            let mut copies_running = Vec::new();
+            for _ in 0..copies {
+                let spawned = thread::Builder::new().spawn_scoped(scope, || {
+                    let start = Start::from_argv(argv);
+                    if !gate.wait() {
+                        return None;
+                    }
+                    let execution = start.and_then(|start| program.execute(&start, Some(limit)));
+                    Some((execution, Instant::now()))
+                });
+                match spawned {
+                    Ok(copy) => copies_running.push(copy),
+                    Err(error) => {
+                        gate.open(false);
+                        return Err(RunnerError::NotStarted(ampoule::Error::Machine(error)));
+                    }
+                }
+            }
+            let released = Instant::now();
+            gate.open(true);
+            let ended: Vec<(Result<Execution, ampoule::Error>, Instant)> = copies_running
+                .into_iter()
+                .map(|copy| match copy.join() {
+                    Ok(ended) => ended.expect("an opened gate runs every copy"),
+                    Err(panic) => std::panic::resume_unwind(panic),
+                })
+                .collect();
+            Ok((released, ended))
+        })?;
+        let mut executions = Vec::new();
+        let mut not_started = None;
+        let mut last = released;
+        for (execution, at) in ended {
+            last = last.max(at);
+            match execution {
+                Ok(execution) => executions.push(execution),
+                Err(ampoule::Error::Interrupted) => return Err(RunnerError::Interrupted),
+                Err(error) => not_started = not_started.or(Some(error)),
+            }
+        }
+        if let Some(error) = not_started {
+            return Err(started(error));
+        }
+        Ok(combine(
+            spec,
+            &executions,
+            last.saturating_duration_since(released),
+        ))
+    }
+
     fn run_data(
         &self,
         spec: &Spec,
@@ -692,6 +917,8 @@ impl Runner<'_> {
             conditions.extend(output.conditions);
             observations.extend(output.observations);
         }
+        let copied = attempt.copies.unwrap_or_default();
+        observations.extend(copied.combined);
         conditions.extend(self.machine.clone());
         conditions.extend(spec.conditions_for(cell));
         if let Some(argv) = argv {
@@ -722,6 +949,7 @@ impl Runner<'_> {
             name: PASSED.to_string(),
             value: Value::Flag(passed),
         });
+        observations.extend(copied.own);
         if let Some(bytes) = attempt.peak_memory {
             observations.push(number(PEAK_MEMORY, mib(bytes), MIB));
         }
@@ -753,6 +981,181 @@ impl Runner<'_> {
             raw: None,
         })
     }
+}
+
+/// A gate the copies wait at, so that they are released together. It opens once: to run them, or,
+/// when a copy could not be given a thread, to let the others end without running.
+#[derive(Default)]
+struct Gate {
+    open: Mutex<Option<bool>>,
+    opened: Condvar,
+}
+
+impl Gate {
+    /// Waits until the gate opens, and says whether to run.
+    fn wait(&self) -> bool {
+        let state = self
+            .open
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let state = self
+            .opened
+            .wait_while(state, |open| open.is_none())
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.unwrap_or(false)
+    }
+
+    fn open(&self, run: bool) {
+        *self
+            .open
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(run);
+        self.opened.notify_all();
+    }
+}
+
+/// What the runner records of the copies of one run, whether it passed or not.
+#[derive(Default)]
+struct Copied {
+    /// The combined numbers of the copies' outputs, recorded where a command's output is.
+    combined: Vec<Observation>,
+    /// `copy_time_median`, `copy_time_max` and `copies_passed`.
+    own: Vec<Observation>,
+}
+
+/// What the copies of one run came to: the time from their release until the last one ended,
+/// `Ok(None)` when every copy passed or else the reason of each copy that did not, and what the
+/// runner records of them.
+type Copies = (Duration, Result<Option<Printed>, String>, Copied);
+
+/// Reads each copy as a command is read, and combines what they gave into one run (ADR 0024).
+fn combine(spec: &Spec, executions: &[Execution], wall: Duration) -> Copies {
+    let count = executions.len();
+    let mut passing = Vec::new();
+    let mut reasons = Vec::new();
+    for (index, execution) in executions.iter().enumerate() {
+        match read_execution(spec, execution) {
+            Ok(printed) => passing.push(printed.observations),
+            Err(reason) => reasons.push(format!("copy {} of {count}: {reason}", index + 1)),
+        }
+    }
+    let mut own = Vec::new();
+    let times: Vec<f64> = executions.iter().map(|e| millis(e.elapsed)).collect();
+    if let Some(times) = spread(&times) {
+        own.push(number(COPY_TIME_MEDIAN, times.median, MS));
+        own.push(number(COPY_TIME_MAX, times.max, MS));
+    }
+    own.push(Observation {
+        name: COPIES_PASSED.to_string(),
+        value: Value::Number {
+            value: passing.len() as f64,
+            unit: COPIES_UNIT.to_string(),
+            better: Direction::HigherIsBetter,
+        },
+    });
+    let outcome = if reasons.is_empty() {
+        Ok(None)
+    } else {
+        Err(reasons.join("; "))
+    };
+    let copied = Copied {
+        combined: combined_numbers(&passing),
+        own,
+    };
+    (wall, outcome, copied)
+}
+
+/// For each number observation that every passing copy gave, in one unit and with one direction,
+/// one observation per row of [`COMBINED`], in the order the first passing copy gave them. A number
+/// that some copies left out, or gave in another unit or direction, and every flag, text and
+/// prediction, are left out, so a run never mixes what the copies measured differently.
+fn combined_numbers(passing: &[Vec<Observation>]) -> Vec<Observation> {
+    let Some(first) = passing.first() else {
+        return Vec::new();
+    };
+    let mut combined = Vec::new();
+    for observation in first {
+        let Value::Number { unit, better, .. } = &observation.value else {
+            continue;
+        };
+        let values: Option<Vec<f64>> = passing
+            .iter()
+            .map(|copy| {
+                copy.iter()
+                    .find(|o| o.name == observation.name)
+                    .and_then(|o| match &o.value {
+                        Value::Number {
+                            value,
+                            unit: other_unit,
+                            better: other_better,
+                        } if other_unit == unit && other_better == better => Some(*value),
+                        _ => None,
+                    })
+            })
+            .collect();
+        let Some(values) = values else { continue };
+        for row in COMBINED {
+            combined.push(Observation {
+                name: format!("{}{}", observation.name, row.suffix),
+                value: Value::Number {
+                    value: (row.combine)(&values),
+                    unit: unit.clone(),
+                    better: *better,
+                },
+            });
+        }
+    }
+    combined
+}
+
+/// Reads what a command that ended gave: it passes when it exited 0 in time and printed a run, or,
+/// with `[[observe]]`, JSON in which every pointer found a value of its kind. Otherwise the reason.
+fn read_execution(spec: &Spec, execution: &Execution) -> Result<Printed, String> {
+    if execution.timed_out {
+        return Err(format!(
+            "stopped after its time limit of {}",
+            describe_timeout(spec.timeout)
+        ));
+    }
+    match execution.code {
+        Some(0) => {}
+        Some(code) => return Err(format!("exit code {code}")),
+        None => return Err("killed by a signal".to_string()),
+    }
+    if !spec.observe.is_empty() {
+        return spec
+            .read_observations(&execution.stdout)
+            .map(|observations| Printed {
+                conditions: Conditions::new(),
+                observations,
+            })
+            .map_err(|error| error.to_string());
+    }
+    let data = read_run(&execution.stdout, 0)
+        .map_err(|error| format!("its output is not a run: {error}"))?;
+    if let Some(reason) = data
+        .observations
+        .iter()
+        .find_map(|o| reserved(spec, &o.name))
+    {
+        return Err(reason);
+    }
+    Ok(Printed {
+        conditions: data.conditions,
+        observations: data.observations,
+    })
+}
+
+/// The error of a command that could not be run to its end.
+fn started(error: ampoule::Error) -> RunnerError {
+    match error {
+        ampoule::Error::Interrupted => RunnerError::Interrupted,
+        other => RunnerError::NotStarted(other),
+    }
+}
+
+fn millis(duration: Duration) -> f64 {
+    duration.as_secs_f64() * 1000.0
 }
 
 /// Stops a service and gives what it used.
@@ -872,9 +1275,32 @@ fn is_runner_name(name: &str) -> bool {
     RECORDED.iter().any(|recorded| recorded.name == name)
 }
 
-/// A name the command's output may not use: one the runner records, or a prediction's.
-fn is_reserved(spec: &Spec, name: &str) -> bool {
-    is_runner_name(name) || spec.predictions.iter().any(|p| p.name == name)
+/// Why the command's output may not use a name, or `None` when it may: the runner records it, a
+/// prediction has it, or, with copies, a name the runner would combine it into is the runner's own
+/// or is not a valid name.
+fn reserved(spec: &Spec, name: &str) -> Option<String> {
+    if is_runner_name(name) || spec.predictions.iter().any(|p| p.name == name) {
+        return Some(format!(
+            "its output uses the name '{name}', which the runner records"
+        ));
+    }
+    if !spec.has_copies() {
+        return None;
+    }
+    COMBINED.iter().find_map(|row| {
+        let combined = format!("{name}{}", row.suffix);
+        if is_runner_name(&combined) {
+            Some(format!(
+                "its output uses the name '{name}', whose {combined} the runner records"
+            ))
+        } else if check_name(&combined).is_err() {
+            Some(format!(
+                "its output uses the name '{name}', too long for {combined} to be a name"
+            ))
+        } else {
+            None
+        }
+    })
 }
 
 fn describe_timeout(limit: Duration) -> String {
@@ -892,9 +1318,9 @@ fn describe_timeout(limit: Duration) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::{Cell as StdCell, RefCell};
+    use std::cell::Cell as StdCell;
     use std::collections::{BTreeMap, VecDeque};
-    use std::rc::Rc;
+    use std::sync::{Arc, Mutex};
 
     use ampoule::{Execution, Reading, ServiceState};
     use ledgerbook::store::{Filter, RunStore};
@@ -908,6 +1334,11 @@ mod tests {
             stdout: &'static str,
             code: Option<i32>,
             timed_out: bool,
+        },
+        /// Exits 0 after this many milliseconds, printing this.
+        Took {
+            stdout: String,
+            millis: u64,
         },
         NotStarted,
         Interrupted,
@@ -935,7 +1366,7 @@ mod tests {
     /// A service that logs its own stop, so the order of starts, runs and stops can be checked.
     struct FakeService {
         exit: Option<Option<i32>>,
-        events: Rc<RefCell<Vec<String>>>,
+        events: Arc<Mutex<Vec<String>>>,
         stopped: bool,
         /// Its memory cannot be read when it is stopped.
         unreadable: bool,
@@ -962,7 +1393,7 @@ mod tests {
         fn stop(&mut self) -> Result<Stopped, ampoule::Error> {
             if !self.stopped {
                 self.stopped = true;
-                self.events.borrow_mut().push("stop".to_string());
+                self.events.lock().unwrap().push("stop".to_string());
             }
             if self.unreadable {
                 return Err(ampoule::Error::Machine(io::Error::other("no memory")));
@@ -970,6 +1401,9 @@ mod tests {
             Ok(Stopped {
                 peak_memory: SERVICE_BYTES,
                 peak_footprint: self.footprint,
+                group_peak_memory: None,
+                group_peak_footprint: None,
+                group_unread: 0,
             })
         }
     }
@@ -982,36 +1416,37 @@ mod tests {
 
     #[derive(Default)]
     struct Scripted {
-        replies: RefCell<VecDeque<Reply>>,
-        calls: RefCell<Vec<(Vec<String>, Option<Duration>)>>,
-        services: RefCell<VecDeque<Svc>>,
+        replies: Mutex<VecDeque<Reply>>,
+        calls: Mutex<Vec<(Vec<String>, Option<Duration>)>>,
+        services: Mutex<VecDeque<Svc>>,
         /// The replies of each predictor, by its program. A predictor with no reply left prints
         /// `{"total": 2}`.
-        predictors: RefCell<BTreeMap<String, VecDeque<Reply>>>,
+        predictors: Mutex<BTreeMap<String, VecDeque<Reply>>>,
         /// "start <command>", "predict <program>", "run" and "stop", in the order they happened.
-        events: Rc<RefCell<Vec<String>>>,
+        events: Arc<Mutex<Vec<String>>>,
     }
 
     impl Scripted {
         fn with(replies: Vec<Reply>) -> Self {
             Scripted {
-                replies: RefCell::new(replies.into()),
+                replies: Mutex::new(replies.into()),
                 ..Scripted::default()
             }
         }
 
         fn with_services(self, services: Vec<Svc>) -> Self {
-            *self.services.borrow_mut() = services.into();
+            *self.services.lock().unwrap() = services.into();
             self
         }
 
         fn events(&self) -> Vec<String> {
-            self.events.borrow().clone()
+            self.events.lock().unwrap().clone()
         }
 
         fn with_predictor(self, program: &str, replies: Vec<Reply>) -> Self {
             self.predictors
-                .borrow_mut()
+                .lock()
+                .unwrap()
                 .insert(program.to_string(), replies.into());
             self
         }
@@ -1029,6 +1464,14 @@ mod tests {
                     elapsed: Duration::from_millis(250),
                     peak_memory: 2 * 1_048_576,
                     timed_out,
+                }),
+                Reply::Took { stdout, millis } => Ok(Execution {
+                    stdout: stdout.into_bytes(),
+                    stderr_tail: Vec::new(),
+                    code: Some(0),
+                    elapsed: Duration::from_millis(millis),
+                    peak_memory: 2 * 1_048_576,
+                    timed_out: false,
                 }),
                 Reply::NotStarted => Err(ampoule::Error::not_started(io::Error::from(
                     io::ErrorKind::NotFound,
@@ -1054,13 +1497,16 @@ mod tests {
         ) -> Result<Execution, ampoule::Error> {
             let words = words(start);
             let program: String = start.program().to_string_lossy().into_owned();
-            if let Some(replies) = self.predictors.borrow_mut().get_mut(&program) {
-                self.events.borrow_mut().push(format!("predict {program}"));
+            if let Some(replies) = self.predictors.lock().unwrap().get_mut(&program) {
+                self.events
+                    .lock()
+                    .unwrap()
+                    .push(format!("predict {program}"));
                 return Self::reply(replies.pop_front().unwrap_or(ok(r#"{"total": 2}"#)));
             }
-            self.calls.borrow_mut().push((words, limit));
-            self.events.borrow_mut().push("run".to_string());
-            match self.replies.borrow_mut().pop_front() {
+            self.calls.lock().unwrap().push((words, limit));
+            self.events.lock().unwrap().push("run".to_string());
+            match self.replies.lock().unwrap().pop_front() {
                 Some(reply) => Self::reply(reply),
                 None => panic!("the program was started more often than scripted"),
             }
@@ -1068,14 +1514,15 @@ mod tests {
 
         fn start(&self, start: &Start) -> Result<Box<dyn Service>, ampoule::Error> {
             let words = words(start);
-            let behaviour = self.services.borrow_mut().pop_front().unwrap_or(Svc::Up);
+            let behaviour = self.services.lock().unwrap().pop_front().unwrap_or(Svc::Up);
             if let Svc::CannotStart = behaviour {
                 return Err(ampoule::Error::not_started(io::Error::from(
                     io::ErrorKind::NotFound,
                 )));
             }
             self.events
-                .borrow_mut()
+                .lock()
+                .unwrap()
                 .push(format!("start {}", words.join(" ")));
             Ok(Box::new(FakeService {
                 exit: match behaviour {
@@ -1132,7 +1579,7 @@ mod tests {
         }
     }
 
-    fn runner_with<'a>(program: &'a dyn Program, http: &'a dyn HttpClient) -> Runner<'a> {
+    fn runner_with<'a>(program: &'a (dyn Program + Sync), http: &'a dyn HttpClient) -> Runner<'a> {
         Runner {
             program,
             clock: &|| 1_000,
@@ -1146,13 +1593,13 @@ mod tests {
         }
     }
 
-    fn runner(program: &dyn Program) -> Runner<'_> {
+    fn runner(program: &(dyn Program + Sync)) -> Runner<'_> {
         runner_with(program, &NoHttp)
     }
 
     fn run_all(
         spec: &Spec,
-        program: &dyn Program,
+        program: &(dyn Program + Sync),
         store: &mut InMemoryStore,
     ) -> Result<Vec<RecordedRun>, RunnerError> {
         runner(program).run(spec, store, &mut |_| {})
@@ -1170,7 +1617,7 @@ mod tests {
         ]);
         let mut store = InMemoryStore::default();
         let recorded = run_all(&spec(""), &program, &mut store).unwrap();
-        assert_eq!(program.calls.borrow().len(), 6);
+        assert_eq!(program.calls.lock().unwrap().len(), 6);
         assert_eq!(recorded.len(), 4);
         assert_eq!(store.list(&Filter::default()).unwrap().len(), 4);
         assert!(recorded.iter().all(|run| run.passed));
@@ -1193,7 +1640,8 @@ mod tests {
         run_all(&spec(""), &program, &mut InMemoryStore::default()).unwrap();
         assert!(program
             .calls
-            .borrow()
+            .lock()
+            .unwrap()
             .iter()
             .all(|(_, limit)| *limit == Some(Duration::from_secs(600))));
     }
@@ -1376,7 +1824,7 @@ mod tests {
         let bad = spec("group = \"{model} x\"");
         let error = run_all(&bad, &program, &mut InMemoryStore::default()).unwrap_err();
         assert!(matches!(error, RunnerError::Spec(_)), "{error:?}");
-        assert!(program.calls.borrow().is_empty());
+        assert!(program.calls.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -1648,7 +2096,7 @@ mod tests {
         let mut messages = Vec::new();
         let mut store = InMemoryStore::default();
         let program = Scripted {
-            replies: RefCell::new(vec![ok(OUTPUT), ok(OUTPUT), ok(OUTPUT)].into()),
+            replies: Mutex::new(vec![ok(OUTPUT), ok(OUTPUT), ok(OUTPUT)].into()),
             ..program
         };
         let recorded = runner_with(&program, &FixedHttp(200))
@@ -1737,12 +2185,52 @@ mod tests {
         let mut store = InMemoryStore::default();
         let error = runner.run(&spec(""), &mut store, &mut |_| {}).unwrap_err();
         assert!(matches!(error, RunnerError::Interrupted), "{error:?}");
-        assert!(program.calls.borrow().is_empty());
+        assert!(program.calls.lock().unwrap().is_empty());
+    }
+
+    /// Checks the runner's own observations of a run against the table: the same names as the
+    /// entries `rule` allows, with their kinds, units and directions.
+    fn assert_as_listed(own: Vec<&Observation>, rules: &[CopiesRule]) {
+        let mut recorded_names: Vec<&str> = own.iter().map(|o| o.name.as_str()).collect();
+        let mut listed: Vec<&str> = RECORDED
+            .iter()
+            .filter(|r| rules.contains(&r.copies))
+            .map(|r| r.name)
+            .collect();
+        recorded_names.sort_unstable();
+        listed.sort_unstable();
+        assert_eq!(recorded_names, listed, "the table and the runner disagree");
+        for observation in own {
+            let entry = RECORDED
+                .iter()
+                .find(|r| r.name == observation.name)
+                .unwrap();
+            match &observation.value {
+                Value::Number { unit, better, .. } => {
+                    assert_eq!(entry.kind, "number", "{}", entry.name);
+                    assert_eq!(entry.unit, Some(unit.as_str()), "{}", entry.name);
+                    let named = match better {
+                        Direction::LowerIsBetter => "lower",
+                        Direction::HigherIsBetter => "higher",
+                        Direction::NoPreference => "none",
+                    };
+                    assert_eq!(entry.better, named, "{}", entry.name);
+                }
+                Value::Flag(_) => {
+                    assert_eq!(
+                        (entry.kind, entry.unit, entry.better),
+                        ("flag", None, "none")
+                    );
+                }
+                other => panic!("{} is {other:?}", entry.name),
+            }
+        }
     }
 
     #[test]
     fn the_table_of_recorded_observations_equals_what_a_full_run_records() {
-        // A run with a service of run lifetime and an http request records every observation.
+        // A run with a service of run lifetime and an http request records every observation that
+        // a spec without copies records.
         let text = format!(
             "http = {{ url = \"http://example.test/ready\" }}\n{SERVICE}lifetime = \"run\"\n{PREDICTOR}"
         );
@@ -1757,32 +2245,23 @@ mod tests {
             .iter()
             .filter(|o| o.name != "prompt_ms" && o.name != "estimate")
             .collect();
-        let mut recorded_names: Vec<&str> = own.iter().map(|o| o.name.as_str()).collect();
-        let mut listed: Vec<&str> = RECORDED.iter().map(|r| r.name).collect();
-        recorded_names.sort_unstable();
-        listed.sort_unstable();
-        assert_eq!(recorded_names, listed, "the table and the runner disagree");
-        for observation in own {
-            let entry = RECORDED
-                .iter()
-                .find(|r| r.name == observation.name)
-                .unwrap();
-            match &observation.value {
-                Value::Number { unit, better, .. } => {
-                    assert_eq!(entry.kind, "number", "{}", entry.name);
-                    assert_eq!(entry.unit, Some(unit.as_str()), "{}", entry.name);
-                    assert_eq!(*better, Direction::LowerIsBetter);
-                    assert_eq!(entry.better, "lower");
-                }
-                Value::Flag(_) => {
-                    assert_eq!(
-                        (entry.kind, entry.unit, entry.better),
-                        ("flag", None, "none")
-                    );
-                }
-                other => panic!("{} is {other:?}", entry.name),
-            }
-        }
+        assert_as_listed(own, &[CopiesRule::Without, CopiesRule::Both]);
+    }
+
+    #[test]
+    fn the_table_of_recorded_observations_equals_what_a_run_with_copies_records() {
+        let program = Scripted::with(vec![ok(OUTPUT), ok(OUTPUT)]);
+        let mut store = InMemoryStore::default();
+        let recorded = run_all(&copies_spec(2, ""), &program, &mut store).unwrap();
+        let run = store.get(recorded[0].id).unwrap();
+        // What the copies printed, combined, is not the runner's own.
+        let own: Vec<&Observation> = run
+            .data
+            .observations
+            .iter()
+            .filter(|o| !o.name.starts_with("prompt_ms_"))
+            .collect();
+        assert_as_listed(own, &[CopiesRule::With, CopiesRule::Both]);
     }
 
     #[test]
@@ -1815,7 +2294,7 @@ mod tests {
 
     /// An HTTP port that answers 200 and logs each request into the program's events: "ready" for
     /// a GET of the ready URL, and "request METHOD BODY" for the spec's request.
-    struct LoggingHttp(Rc<RefCell<Vec<String>>>);
+    struct LoggingHttp(Arc<Mutex<Vec<String>>>);
 
     impl HttpClient for LoggingHttp {
         fn send(&self, request: &Request, _: Duration) -> io::Result<HttpReply> {
@@ -1831,7 +2310,7 @@ mod tests {
                 });
                 format!("request {:?}{body}", request.method)
             };
-            self.0.borrow_mut().push(event);
+            self.0.lock().unwrap().push(event);
             Ok(HttpReply {
                 status: 200,
                 first_byte: Duration::from_millis(1),
@@ -1852,7 +2331,7 @@ mod tests {
         runner_with(&program, &http)
             .run(&spec(&text), &mut store, &mut |line| {
                 if line.contains("recorded as") {
-                    events.borrow_mut().push("record".to_string());
+                    events.lock().unwrap().push("record".to_string());
                 }
             })
             .unwrap();
@@ -2066,7 +2545,10 @@ mod tests {
                 "stop"
             ]
         );
-        assert!(program.calls.borrow().is_empty(), "no command was started");
+        assert!(
+            program.calls.lock().unwrap().is_empty(),
+            "no command was started"
+        );
         assert_eq!(
             names(&store, recorded[0].id),
             [
@@ -2257,10 +2739,19 @@ mod tests {
             "http = {{ url = \"http://example.test/ready\" }}\n{SERVICE}lifetime = \"run\"\n"
         );
         let full = spec(&text);
-        assert!(RECORDED.iter().all(|r| (r.in_spec)(&full)));
+        let copied = copies_spec(2, "");
+        for entry in RECORDED {
+            let (without, with) = match entry.copies {
+                CopiesRule::Both => (true, true),
+                CopiesRule::Without => (true, false),
+                CopiesRule::With => (false, true),
+            };
+            assert_eq!((entry.in_spec)(&full), without, "{}", entry.name);
+            assert_eq!((entry.in_spec)(&copied), with, "{}", entry.name);
+        }
         let here: Vec<&str> = RECORDED
             .iter()
-            .filter(|r| !r.recorded_by(&full))
+            .filter(|r| r.copies != CopiesRule::With && !r.recorded_by(&full))
             .map(|r| r.name)
             .collect();
         let expected: &[&str] = if cfg!(target_os = "macos") {
@@ -2450,5 +2941,486 @@ mod tests {
             .run(&body_file_spec(&dir), &mut store, &mut |_| {})
             .unwrap();
         assert!(recorded.iter().all(|run| run.passed));
+    }
+
+    // ---- concurrent copies (ADR 0024) and observations read from JSON (ADR 0025) ----
+
+    /// A spec with one cell, no warm-up and one recorded run of `copies` copies.
+    fn copies_spec(copies: u32, extra: &str) -> Spec {
+        Spec::parse(&format!(
+            "spec = 1\nmeasurement = \"many\"\ncommand = [\"bench\"]\ntimeout = \"10m\"\nrepeat = 1\ncopies = {copies}\n{extra}"
+        ))
+        .expect("a valid spec")
+    }
+
+    /// A run printing one number observation, `name`, in `unit`.
+    fn printing(name: &str, value: f64, unit: &str) -> String {
+        format!(
+            r#"{{"measurement":"x","conditions":{{"engine":"e{value}"}},"observations":[{{"name":"{name}","kind":"number","value":{value},"unit":"{unit}","better":"lower"}},{{"name":"ok","kind":"flag","value":true}},{{"name":"note","kind":"text","value":"hi"}}]}}"#
+        )
+    }
+
+    fn took(stdout: String, millis: u64) -> Reply {
+        Reply::Took { stdout, millis }
+    }
+
+    fn lower(value: f64, unit: &str) -> Value {
+        Value::Number {
+            value,
+            unit: unit.into(),
+            better: Direction::LowerIsBetter,
+        }
+    }
+
+    /// A program whose every execution waits until `n` executions run at once, for at most a few
+    /// seconds, and records the most that ran at once.
+    struct Together {
+        n: usize,
+        /// How many run now, and the most that ran at once.
+        running: Mutex<(usize, usize)>,
+        changed: std::sync::Condvar,
+    }
+
+    impl Program for Together {
+        fn execute(&self, _: &Start, _: Option<Duration>) -> Result<Execution, ampoule::Error> {
+            let mut state = self.running.lock().unwrap();
+            state.0 += 1;
+            state.1 = state.1.max(state.0);
+            self.changed.notify_all();
+            let (mut state, _) = self
+                .changed
+                .wait_timeout_while(state, Duration::from_secs(5), |s| s.1 < self.n)
+                .unwrap();
+            state.0 -= 1;
+            Scripted::reply(ok(OUTPUT))
+        }
+
+        fn start(&self, _: &Start) -> Result<Box<dyn Service>, ampoule::Error> {
+            panic!("no service was expected")
+        }
+    }
+
+    #[test]
+    fn copies_run_at_the_same_time_and_one_run_is_recorded_per_repetition() {
+        let program = Together {
+            n: 4,
+            running: Mutex::new((0, 0)),
+            changed: std::sync::Condvar::new(),
+        };
+        let spec = Spec::parse(
+            "spec = 1\nmeasurement = \"many\"\ncommand = [\"bench\"]\ntimeout = \"10m\"\nrepeat = 2\nwarmup = 1\ncopies = 4\n",
+        )
+        .unwrap();
+        let mut store = InMemoryStore::default();
+        let recorded = run_all(&spec, &program, &mut store).unwrap();
+        assert_eq!(
+            program.running.lock().unwrap().1,
+            4,
+            "the four copies ran at once"
+        );
+        assert_eq!(recorded.len(), 2, "one run per repetition, none per copy");
+        assert!(recorded.iter().all(|run| run.passed));
+        assert_eq!(store.list(&Filter::default()).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_run_of_copies_records_their_times_how_many_passed_and_their_numbers_combined() {
+        let program = Scripted::with(vec![
+            took(printing("prompt_ms", 100.0, "ms"), 100),
+            took(printing("prompt_ms", 600.0, "ms"), 900),
+            took(printing("prompt_ms", 200.0, "ms"), 200),
+        ]);
+        let mut store = InMemoryStore::default();
+        let recorded = run_all(&copies_spec(3, ""), &program, &mut store).unwrap();
+        assert!(recorded[0].passed);
+        assert!(program
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(words, limit)| words == &["bench"] && *limit == Some(Duration::from_secs(600))));
+        let run = store.get(recorded[0].id).unwrap();
+        let names: Vec<&str> = run
+            .data
+            .observations
+            .iter()
+            .map(|o| o.name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "prompt_ms_median",
+                "prompt_ms_max",
+                "prompt_ms_sum",
+                "wall_time",
+                "passed",
+                "copy_time_median",
+                "copy_time_max",
+                "copies_passed"
+            ],
+            "no peak memory, and a copy's flag and text are not recorded"
+        );
+        let value = |name| observation(&store, recorded[0].id, name).unwrap();
+        assert_eq!(value("prompt_ms_median"), lower(200.0, "ms"));
+        assert_eq!(value("prompt_ms_max"), lower(600.0, "ms"));
+        assert_eq!(value("prompt_ms_sum"), lower(900.0, "ms"));
+        assert_eq!(value("copy_time_median"), lower(200.0, "ms"));
+        assert_eq!(value("copy_time_max"), lower(900.0, "ms"));
+        assert_eq!(
+            value("copies_passed"),
+            Value::Number {
+                value: 3.0,
+                unit: "copies".into(),
+                better: Direction::HigherIsBetter,
+            }
+        );
+        assert_eq!(value("passed"), Value::Flag(true));
+        let conditions = &run.data.conditions;
+        assert_eq!(conditions.get("copies").map(String::as_str), Some("3"));
+        assert_eq!(conditions.get("command").map(String::as_str), Some("bench"));
+        assert!(
+            !conditions.contains_key("engine"),
+            "the copies' own conditions are not recorded: {conditions:?}"
+        );
+    }
+
+    #[test]
+    fn a_copy_that_fails_fails_the_run_and_the_others_are_still_combined() {
+        let program = Scripted::with(vec![
+            took(printing("prompt_ms", 100.0, "ms"), 100),
+            Reply::Finished {
+                stdout: "",
+                code: Some(3),
+                timed_out: false,
+            },
+            took(printing("prompt_ms", 300.0, "ms"), 300),
+        ]);
+        let mut messages = Vec::new();
+        let mut store = InMemoryStore::default();
+        let recorded = runner(&program)
+            .run(&copies_spec(3, ""), &mut store, &mut |line| {
+                messages.push(line.to_string())
+            })
+            .unwrap();
+        assert!(!recorded[0].passed);
+        assert!(
+            messages[0].contains("of 3: exit code 3"),
+            "the reason names the copy: {messages:?}"
+        );
+        let value = |name| observation(&store, recorded[0].id, name);
+        assert_eq!(value("passed"), Some(Value::Flag(false)));
+        assert_eq!(value("prompt_ms_sum"), Some(lower(400.0, "ms")));
+        assert_eq!(value("prompt_ms_median"), Some(lower(200.0, "ms")));
+        assert_eq!(
+            value("copies_passed"),
+            Some(Value::Number {
+                value: 2.0,
+                unit: "copies".into(),
+                better: Direction::HigherIsBetter,
+            })
+        );
+        assert_eq!(
+            value("copy_time_max"),
+            Some(lower(300.0, "ms")),
+            "every copy's time counts, the failed one's (250 ms) too"
+        );
+        assert_eq!(value("copy_time_median"), Some(lower(250.0, "ms")));
+    }
+
+    #[test]
+    fn a_number_some_copies_left_out_or_gave_in_another_unit_is_not_combined() {
+        let both = |load: f64, unit: &str| {
+            format!(
+                r#"{{"measurement":"x","observations":[{{"name":"prompt_ms","kind":"number","value":1,"unit":"ms","better":"lower"}},{{"name":"load","kind":"number","value":{load},"unit":"{unit}","better":"lower"}}]}}"#
+            )
+        };
+        for (second, combined) in [
+            (both(5000.0, "ms"), vec!["prompt_ms", "load"]),
+            (both(5.0, "s"), vec!["prompt_ms"]),
+            (printing("prompt_ms", 1.0, "ms"), vec!["prompt_ms"]),
+        ] {
+            let program = Scripted::with(vec![took(both(4000.0, "ms"), 10), took(second, 10)]);
+            let mut store = InMemoryStore::default();
+            let recorded = run_all(&copies_spec(2, ""), &program, &mut store).unwrap();
+            assert!(recorded[0].passed);
+            let expected: Vec<String> = combined
+                .iter()
+                .flat_map(|name| {
+                    COMBINED
+                        .iter()
+                        .map(move |row| format!("{name}{}", row.suffix))
+                })
+                .collect();
+            let names = names(&store, recorded[0].id);
+            assert_eq!(&names[..expected.len()], expected, "{names:?}");
+            assert_eq!(names[expected.len()], "wall_time", "{names:?}");
+        }
+    }
+
+    #[test]
+    fn a_copy_that_cannot_start_stops_the_spec_and_an_interruption_stops_it_too() {
+        let program = Scripted::with(vec![ok(OUTPUT), Reply::NotStarted, ok(OUTPUT)]);
+        let mut store = InMemoryStore::default();
+        let error = run_all(&copies_spec(3, ""), &program, &mut store).unwrap_err();
+        assert!(matches!(error, RunnerError::NotStarted(_)), "{error:?}");
+        assert!(store.list(&Filter::default()).unwrap().is_empty());
+        let program = Scripted::with(vec![Reply::NotStarted, Reply::Interrupted, ok(OUTPUT)]);
+        let error = run_all(&copies_spec(3, ""), &program, &mut store).unwrap_err();
+        assert!(matches!(error, RunnerError::Interrupted), "{error:?}");
+    }
+
+    #[test]
+    fn a_grid_of_copies_starts_as_many_copies_as_each_cell_names() {
+        let replies = (0..3).map(|_| ok(OUTPUT)).collect();
+        let program = Scripted::with(replies);
+        let spec = Spec::parse(
+            "spec = 1\nmeasurement = \"many\"\ncommand = [\"bench\"]\ntimeout = \"10m\"\nrepeat = 1\n[grid]\ncopies = [1, 2]\n",
+        )
+        .unwrap();
+        let mut store = InMemoryStore::default();
+        let recorded = run_all(&spec, &program, &mut store).unwrap();
+        assert_eq!(program.calls.lock().unwrap().len(), 3);
+        let copies: Vec<(Option<String>, Option<Value>)> = recorded
+            .iter()
+            .map(|run| {
+                let stored = store.get(run.id).unwrap();
+                (
+                    stored.data.conditions.get("copies").cloned(),
+                    observation(&store, run.id, "copies_passed"),
+                )
+            })
+            .collect();
+        let passed = |n: f64| {
+            Some(Value::Number {
+                value: n,
+                unit: "copies".into(),
+                better: Direction::HigherIsBetter,
+            })
+        };
+        assert_eq!(
+            copies,
+            [
+                (Some("1".to_string()), passed(1.0)),
+                (Some("2".to_string()), passed(2.0))
+            ]
+        );
+        assert!(
+            observation(&store, recorded[0].id, "peak_memory").is_none(),
+            "one copy is still copies: no peak memory"
+        );
+    }
+
+    #[test]
+    fn a_copys_output_may_not_use_a_name_the_runner_records_or_combines_into() {
+        for name in ["wall_time", "copy_time", "copies_passed", &"n".repeat(125)] {
+            let program = Scripted::with(vec![ok(OUTPUT), took(printing(name, 1.0, "ms"), 1)]);
+            let mut messages = Vec::new();
+            let recorded = runner(&program)
+                .run(
+                    &copies_spec(2, ""),
+                    &mut InMemoryStore::default(),
+                    &mut |line| messages.push(line.to_string()),
+                )
+                .unwrap();
+            assert!(!recorded[0].passed, "{name}");
+            assert!(
+                messages[0].contains("its output uses the name"),
+                "{messages:?}"
+            );
+        }
+        let program = Scripted::with(vec![ok(OUTPUT), took(printing("copy_time", 1.0, "ms"), 1)]);
+        let recorded = run_all(
+            &spec_without_grid(""),
+            &program,
+            &mut InMemoryStore::default(),
+        );
+        assert!(
+            recorded.unwrap()[0].passed,
+            "without copies, copy_time combines into nothing"
+        );
+    }
+
+    /// A spec with one cell, no warm-up and one recorded run, without copies.
+    fn spec_without_grid(extra: &str) -> Spec {
+        Spec::parse(&format!(
+            "spec = 1\nmeasurement = \"one\"\ncommand = [\"bench\"]\ntimeout = \"10m\"\nrepeat = 2\n{extra}"
+        ))
+        .expect("a valid spec")
+    }
+
+    const OBSERVE: &str = "[[observe]]\nname = \"peak\"\npointer = \"/memory/peak\"\nunit = \"MiB\"\nbetter = \"lower\"\n[[observe]]\nname = \"ok\"\npointer = \"/ok\"\nkind = \"flag\"\n[[observe]]\nname = \"engine\"\npointer = \"/engine\"\nkind = \"text\"\n";
+
+    fn json_output(peak: f64) -> String {
+        format!(
+            r#"{{"memory": {{"peak": {peak}}}, "ok": true, "engine": "llama", "measurement": "ignored"}}"#
+        )
+    }
+
+    #[test]
+    fn observe_entries_read_the_commands_json_as_observations() {
+        let program = Scripted::with(vec![took(json_output(812.5), 1), took(json_output(1.0), 1)]);
+        let mut store = InMemoryStore::default();
+        let recorded = run_all(&spec_without_grid(OBSERVE), &program, &mut store).unwrap();
+        assert!(recorded.iter().all(|run| run.passed));
+        assert_eq!(
+            names(&store, recorded[0].id),
+            ["peak", "ok", "engine", "wall_time", "passed", "peak_memory"]
+        );
+        assert_eq!(
+            observation(&store, recorded[0].id, "peak"),
+            Some(lower(812.5, "MiB"))
+        );
+        assert_eq!(
+            observation(&store, recorded[0].id, "ok"),
+            Some(Value::Flag(true))
+        );
+        assert_eq!(
+            observation(&store, recorded[0].id, "engine"),
+            Some(Value::Text("llama".into()))
+        );
+    }
+
+    #[test]
+    fn a_pointer_that_finds_nothing_or_output_that_is_not_json_fails_the_run_and_names_why() {
+        let renamed = r#"{"memory": {"peak_mib": 812}, "ok": true, "engine": "llama"}"#.to_string();
+        let program = Scripted::with(vec![took(renamed, 1), ok("took 8 ms")]);
+        let mut messages = Vec::new();
+        let mut store = InMemoryStore::default();
+        let recorded = runner(&program)
+            .run(&spec_without_grid(OBSERVE), &mut store, &mut |line| {
+                messages.push(line.to_string())
+            })
+            .unwrap();
+        assert!(recorded.iter().all(|run| !run.passed));
+        assert!(
+            messages[0].contains("'/memory/peak' found nothing"),
+            "{messages:?}"
+        );
+        assert!(messages[1].contains("not JSON"), "{messages:?}");
+        assert_eq!(
+            names(&store, recorded[0].id),
+            ["wall_time", "passed", "peak_memory"],
+            "what the pointers did find is not kept"
+        );
+    }
+
+    #[test]
+    fn copies_read_their_json_with_observe_and_combine_its_numbers() {
+        let program = Scripted::with(vec![
+            took(json_output(100.0), 1),
+            took(json_output(300.0), 1),
+            took(
+                r#"{"memory": {}, "ok": true, "engine": "x"}"#.to_string(),
+                1,
+            ),
+        ]);
+        let mut store = InMemoryStore::default();
+        let recorded = run_all(&copies_spec(3, OBSERVE), &program, &mut store).unwrap();
+        assert!(
+            !recorded[0].passed,
+            "a copy whose pointer found nothing failed"
+        );
+        assert_eq!(
+            names(&store, recorded[0].id),
+            [
+                "peak_median",
+                "peak_max",
+                "peak_sum",
+                "wall_time",
+                "passed",
+                "copy_time_median",
+                "copy_time_max",
+                "copies_passed"
+            ]
+        );
+        assert_eq!(
+            observation(&store, recorded[0].id, "peak_sum"),
+            Some(lower(400.0, "MiB"))
+        );
+    }
+
+    #[test]
+    fn a_run_of_copies_records_what_the_table_of_combinations_says() {
+        let program = Scripted::with(vec![took(json_output(2.0), 1), took(json_output(4.0), 1)]);
+        let mut store = InMemoryStore::default();
+        let recorded = run_all(&copies_spec(2, OBSERVE), &program, &mut store).unwrap();
+        let listed: Vec<String> = COMBINED
+            .iter()
+            .map(|row| format!("peak{}", row.suffix))
+            .collect();
+        let combined: Vec<String> = names(&store, recorded[0].id)
+            .into_iter()
+            .filter(|name| name.starts_with("peak"))
+            .collect();
+        assert_eq!(combined, listed, "the table and the runner disagree");
+        let mut suffixes: Vec<&str> = COMBINED.iter().map(|row| row.suffix).collect();
+        suffixes.sort_unstable();
+        suffixes.dedup();
+        assert_eq!(suffixes.len(), COMBINED.len());
+        assert!(COMBINED.iter().all(|row| !row.when.is_empty()));
+    }
+
+    #[test]
+    fn an_observe_name_the_runner_records_or_combines_into_is_refused_before_anything_runs() {
+        let entry = |name: &str, kind: &str| {
+            format!("[[observe]]\nname = \"{name}\"\npointer = \"/x\"\n{kind}\n")
+        };
+        let number = "unit = \"ms\"";
+        let refused = [
+            spec_without_grid(&entry("wall_time", number)),
+            spec_without_grid(&entry("copies_passed", "kind = \"flag\"")),
+            copies_spec(2, &entry("copy_time", number)),
+            copies_spec(2, &entry(&"n".repeat(122), number)),
+        ];
+        for spec in &refused {
+            assert!(
+                matches!(check(spec), Err(SpecError::Invalid(_))),
+                "{:?} should be refused",
+                spec.observe
+            );
+            let program = Scripted::default();
+            let error = run_all(spec, &program, &mut InMemoryStore::default()).unwrap_err();
+            assert!(matches!(error, RunnerError::Spec(_)), "{error:?}");
+            assert!(program.calls.lock().unwrap().is_empty());
+        }
+        for spec in [
+            spec_without_grid(&entry("copy_time", number)),
+            spec_without_grid(&entry(&"n".repeat(122), number)),
+            copies_spec(2, &entry("copy_time", "kind = \"flag\"")),
+            copies_spec(2, &entry(&"n".repeat(121), number)),
+        ] {
+            assert!(check(&spec).is_ok(), "{:?}", spec.observe);
+        }
+    }
+
+    #[test]
+    fn a_prediction_of_an_observe_entry_is_checked_against_its_kind_and_unit() {
+        let predictor = |of: &str, unit: &str| {
+            PREDICTOR
+                .replace("service_peak_memory", of)
+                .replace("MiB", unit)
+                .replace(" \"{model}\"", "")
+        };
+        let ok_spec = spec_without_grid(&format!("{OBSERVE}{}", predictor("peak", "GiB")));
+        assert!(check(&ok_spec).is_ok());
+        let program = Scripted::with(vec![took(json_output(512.0), 1), took(json_output(1.0), 1)])
+            .with_predictor("predict", (0..2).map(|_| ok(r#"{"total": 1}"#)).collect());
+        let mut store = InMemoryStore::default();
+        let recorded = run_all(&ok_spec, &program, &mut store).unwrap();
+        assert_eq!(
+            observation(&store, recorded[0].id, "estimate"),
+            Some(Value::Predicted {
+                predicted: 1024.0,
+                measured: 512.0,
+                unit: "MiB".into(),
+            })
+        );
+        for (of, unit) in [("ok", "MiB"), ("peak", "ms"), ("missing", "MiB")] {
+            let spec = spec_without_grid(&format!("{OBSERVE}{}", predictor(of, unit)));
+            assert!(
+                matches!(check(&spec), Err(SpecError::Invalid(_))),
+                "{of} in {unit} should be refused"
+            );
+        }
     }
 }

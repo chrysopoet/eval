@@ -1829,10 +1829,21 @@ fn every_observation_a_spec_run_records_is_listed_by_the_schema() {
         .map(|entry| entry["name"].as_str().unwrap().to_string())
         .collect();
     for entry in document["observations"]["recorded"].as_array().unwrap() {
-        for field in ["name", "kind", "better", "recorded"] {
+        for field in ["name", "kind", "better", "recorded", "copies"] {
             assert!(entry[field].is_string(), "{entry} has no {field}");
         }
+        assert!(
+            ["with", "without", "both"].contains(&entry["copies"].as_str().unwrap()),
+            "{entry}"
+        );
     }
+    let suffixes: Vec<String> = document["observations"]["combined"]
+        .as_array()
+        .expect("the schema lists how the copies' numbers are combined")
+        .iter()
+        .map(|entry| entry["suffix"].as_str().unwrap().to_string())
+        .collect();
+    assert!(!suffixes.is_empty());
     let dir = spec_dir("observations");
     let store = Store::new("spec-observations");
     let script = write_script(&dir, "ok", COLD_LOAD, 0);
@@ -1856,6 +1867,204 @@ fn every_observation_a_spec_run_records_is_listed_by_the_schema() {
         }
     }
     assert!(seen > 0, "a spec run records observations of its own");
+
+    // With copies, every observation is listed, or is a number of the copies, combined.
+    let store = Store::new("spec-observations-copies");
+    let spec = write_spec(&dir, "obs-copies", &script, "copies = 2");
+    let output = store.run(&["spec", "run", spec.to_str().unwrap()], "");
+    assert_eq!(code(&output), Some(0), "{}", stderr(&output));
+    let listed_runs = store.run(&["--json", "list"], "");
+    let value: serde_json::Value = serde_json::from_str(&stdout(&listed_runs)).unwrap();
+    let mut combined = 0;
+    for run in value["runs"].as_array().unwrap() {
+        for observation in run["observations"].as_array().unwrap() {
+            let name = observation["name"].as_str().unwrap();
+            if suffixes
+                .iter()
+                .any(|suffix| name == format!("prompt_ms{suffix}"))
+            {
+                combined += 1;
+            } else {
+                assert!(
+                    listed.iter().any(|l| l == name),
+                    "{name} is not listed by the schema"
+                );
+            }
+        }
+    }
+    assert_eq!(combined, 4 * suffixes.len(), "each run combines prompt_ms");
+}
+
+/// The output of a tool that prints JSON of its own, read by `[[observe]]` (ADR 0025).
+const TOOL_JSON: &str = r#"{"memory":{"peak":12.5},"ok":true,"tool":{"version":"1.2"}}"#;
+
+const OBSERVE: &str = "[[observe]]\nname = \"peak\"\npointer = \"/memory/peak\"\nunit = \"MiB\"\nbetter = \"lower\"\n[[observe]]\nname = \"ok\"\npointer = \"/ok\"\nkind = \"flag\"\n[[observe]]\nname = \"tool_version\"\npointer = \"/tool/version\"\nkind = \"text\"\n";
+
+#[test]
+fn a_spec_with_copies_and_observe_is_checked_and_run_and_its_json_matches_the_schema() {
+    let dir = spec_dir("copies-observe");
+    let store = Store::new("spec-copies-observe");
+    let script = write_script(&dir, "tool", TOOL_JSON, 0);
+    let spec = write_spec(&dir, "copies", &script, &format!("copies = 3\n{OBSERVE}"));
+    let document = schema_document();
+
+    let checked = store.run(&["--json", "spec", "check", spec.to_str().unwrap()], "");
+    assert_eq!(code(&checked), Some(0), "{}", stderr(&checked));
+    assert_matches(&document, "spec_check", &stdout(&checked));
+    let value: serde_json::Value = serde_json::from_str(&stdout(&checked)).unwrap();
+    assert_eq!(value["cells"][0]["copies"], serde_json::json!(3));
+    let text = store.run(&["spec", "check", spec.to_str().unwrap()], "");
+    assert!(stdout(&text).contains("copies 3"), "{}", stdout(&text));
+
+    let ran = store.run(&["--json", "spec", "run", spec.to_str().unwrap()], "");
+    assert_eq!(code(&ran), Some(0), "{}", stderr(&ran));
+    assert_matches(&document, "spec_run", &stdout(&ran));
+    let value: serde_json::Value = serde_json::from_str(&stdout(&ran)).unwrap();
+    assert_eq!(value["passed"], serde_json::json!(4), "{value}");
+    assert_eq!(listed_runs(&store), 4, "one run per repetition");
+
+    let shown = store.run(&["--json", "show", "1"], "");
+    assert_matches(&document, "show", &stdout(&shown));
+    let run: serde_json::Value = serde_json::from_str(&stdout(&shown)).unwrap();
+    let names: Vec<&str> = run["observations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "peak_median",
+            "peak_max",
+            "peak_sum",
+            "wall_time",
+            "passed",
+            "copy_time_median",
+            "copy_time_max",
+            "copies_passed"
+        ]
+    );
+    let value_of = |name: &str| {
+        run["observations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["name"] == name)
+            .unwrap()["value"]
+            .clone()
+    };
+    assert_eq!(value_of("peak_sum"), serde_json::json!(37.5));
+    assert_eq!(value_of("copies_passed"), serde_json::json!(3.0));
+    assert_eq!(run["conditions"]["copies"], "3");
+
+    let summary = store.run(
+        &[
+            "--json",
+            "summary",
+            "--measurement",
+            "cold-load",
+            "--observation",
+            "peak_max",
+        ],
+        "",
+    );
+    assert_eq!(code(&summary), Some(0), "{}", stderr(&summary));
+    assert_matches(&document, "summary", &stdout(&summary));
+}
+
+#[test]
+fn a_spec_with_observe_alone_reads_the_commands_json_and_fails_on_a_renamed_field() {
+    let dir = spec_dir("observe");
+    let store = Store::new("spec-observe");
+    let script = write_script(&dir, "tool", TOOL_JSON, 0);
+    let spec = write_spec(&dir, "observe", &script, OBSERVE);
+    let ran = store.run(&["--json", "spec", "run", spec.to_str().unwrap()], "");
+    assert_eq!(code(&ran), Some(0), "{}", stderr(&ran));
+    let value: serde_json::Value = serde_json::from_str(&stdout(&ran)).unwrap();
+    assert_eq!(value["passed"], serde_json::json!(4), "{value}");
+    let shown = store.run(&["show", "1"], "");
+    for expected in [
+        "peak=12.5 MiB",
+        "ok=pass",
+        "tool_version=\"1.2\"",
+        "peak_memory",
+    ] {
+        assert!(
+            stdout(&shown).contains(expected),
+            "{expected}: {}",
+            stdout(&shown)
+        );
+    }
+
+    let renamed = dir.join("renamed.toml");
+    std::fs::write(
+        &renamed,
+        std::fs::read_to_string(&spec)
+            .unwrap()
+            .replace("/memory/peak", "/memory/peak_mib"),
+    )
+    .unwrap();
+    let ran = store.run(&["--json", "spec", "run", renamed.to_str().unwrap()], "");
+    assert_eq!(code(&ran), Some(0), "{}", stderr(&ran));
+    let value: serde_json::Value = serde_json::from_str(&stdout(&ran)).unwrap();
+    assert_eq!(value["not_passed"], serde_json::json!(4), "{value}");
+    assert!(
+        stderr(&ran).contains("'/memory/peak_mib' found nothing"),
+        "{}",
+        stderr(&ran)
+    );
+}
+
+#[test]
+fn copies_and_observe_entries_that_are_not_valid_are_refused_with_spec_invalid() {
+    let dir = spec_dir("copies-invalid");
+    let store = Store::new("spec-copies-invalid");
+    let script = write_script(&dir, "ok", COLD_LOAD, 0);
+    for (name, extra) in [
+        ("zero", "copies = 0".to_string()),
+        ("too-many", "copies = 65".to_string()),
+        (
+            "with-http",
+            "copies = 2\nhttp = { url = \"http://127.0.0.1:1/x\" }".to_string(),
+        ),
+        ("pointer", OBSERVE.replace("/ok", "ok")),
+        (
+            "unit-on-flag",
+            OBSERVE.replace("kind = \"flag\"", "kind = \"flag\"\nunit = \"x\""),
+        ),
+        ("no-unit", OBSERVE.replace("unit = \"MiB\"\n", "")),
+        (
+            "runner-name",
+            OBSERVE.replace("name = \"peak\"", "name = \"wall_time\""),
+        ),
+        (
+            "combined-name",
+            format!(
+                "copies = 2\n{}",
+                OBSERVE.replace("name = \"peak\"", "name = \"copy_time\"")
+            ),
+        ),
+    ] {
+        let spec = write_spec(&dir, name, &script, &extra);
+        let refused = store.run(&["--json", "spec", "check", spec.to_str().unwrap()], "");
+        assert_eq!(code(&refused), Some(2), "{name}: {}", stderr(&refused));
+        let error: serde_json::Value = serde_json::from_str(&stderr(&refused)).unwrap();
+        assert_eq!(error["error"]["code"], "spec_invalid", "{name}: {error}");
+    }
+    // Both forms of copies: the grid of write_spec gains a parameter named copies.
+    let spec = write_spec(&dir, "both", &script, "copies = 2");
+    let both = dir.join("both-forms.toml");
+    std::fs::write(
+        &both,
+        std::fs::read_to_string(&spec).unwrap() + "copies = [1, 2]\n",
+    )
+    .unwrap();
+    let refused = store.run(&["--json", "spec", "check", both.to_str().unwrap()], "");
+    assert_eq!(code(&refused), Some(2));
+    let error: serde_json::Value = serde_json::from_str(&stderr(&refused)).unwrap();
+    assert_eq!(error["error"]["code"], "spec_invalid", "{error}");
+    assert_eq!(listed_runs(&store), 0);
 }
 
 #[cfg(unix)]

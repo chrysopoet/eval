@@ -4,7 +4,7 @@
 //! against them.
 
 use ledgerbook_json::{input_schema, DIRECTIONS};
-use ledgerbook_runner::RECORDED;
+use ledgerbook_runner::{COMBINED, RECORDED};
 use serde_json::{json, Value as Json};
 
 use crate::error::CODES;
@@ -63,12 +63,18 @@ fn observations() -> Json {
                 "better": r.better,
                 "recorded": r.when,
                 "os": r.os,
+                "copies": r.copies.name(),
             })
         })
         .collect();
+    let combined: Vec<Json> = COMBINED
+        .iter()
+        .map(|c| json!({ "suffix": c.suffix, "recorded": c.when }))
+        .collect();
     json!({
-        "description": "What `spec run` records with every run, besides what the command prints. Read one back with `summary` or `compare`, as --observation NAME. A command may not use these names. os, when not null, is the only operating system an observation is recorded on.",
+        "description": "What `spec run` records with every run, besides what the command prints or its [[observe]] entries read. Read one back with `summary` or `compare`, as --observation NAME. A command may not use these names. os, when not null, is the only operating system an observation is recorded on. copies says whether it is recorded by a spec with copies (with), by one without (without), or by both. With copies, combined lists how each number that every passing copy gave, in one unit, is recorded: as NAME followed by the suffix, in that unit and with that direction; a copy's flags, texts and other numbers are not recorded, and a command may not use a name whose combined name is one of these.",
         "recorded": recorded,
+        "combined": combined,
     })
 }
 
@@ -83,13 +89,14 @@ fn definitions() -> Json {
                 "warmup": { "type": "integer" },
                 "repeat": { "type": "integer" },
                 "recorded_runs": { "type": "integer" },
-                "cells": { "type": "array", "items": { "type": "object", "required": ["params", "group", "command", "service", "predictions"],
+                "cells": { "type": "array", "items": { "type": "object", "required": ["params", "group", "command", "service", "copies", "predictions"],
                     "additionalProperties": false,
                     "properties": {
                         "params": { "type": "object", "additionalProperties": { "type": "string" } },
                         "group": nullable(json!({ "type": "string" })),
                         "command": nullable(json!({ "type": "array", "items": { "type": "string" } })),
                         "service": nullable(json!({ "type": "array", "items": { "type": "string" } })),
+                        "copies": nullable(json!({ "type": "integer", "minimum": 1, "description": "How many copies of the command each run of the cell starts at once; null without copies." })),
                         "predictions": { "type": "object", "description": "Each prediction's predictor, by its name.",
                             "additionalProperties": { "type": "array", "items": { "type": "string" } } },
                     } } },

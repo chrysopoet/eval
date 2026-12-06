@@ -145,9 +145,12 @@ pub fn spec_checked(measurement: &str, warmup: u32, repeat: u32, cells: Vec<Json
             })
             .unwrap_or_default();
         let group = cell["group"].as_str().unwrap_or("-");
+        let copies = cell["copies"]
+            .as_u64()
+            .map_or(String::new(), |copies| format!("\tcopies {copies}"));
         let _ = writeln!(
             text,
-            "cell {}: {}\tgroup {group}",
+            "cell {}: {}\tgroup {group}{copies}",
             index + 1,
             params.join(" ")
         );
