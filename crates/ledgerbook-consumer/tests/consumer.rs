@@ -433,3 +433,78 @@ fn a_product_runs_batches_reports_the_last_and_takes_a_mistake_back() {
     assert_eq!(store.delete(&first).unwrap(), 4);
     assert_eq!(store.list(&Filter::default()).unwrap().len(), 4);
 }
+
+/// A product that comes to a store it did not fill (ADR 0027): it runs a spec under a batch made by
+/// the core's rule, asks what the store holds, finds the names to read back, is told which names are
+/// there when it asks for one that is not, and summarises every observation, all through the
+/// libraries.
+#[test]
+fn a_product_learns_what_a_store_holds_and_is_told_the_names_that_exist() {
+    use ledgerbook::error::LookupError;
+    use ledgerbook::overview::{check_names, describe};
+    use ledgerbook::summary::summarise_all;
+    use ledgerbook::workflow::new_batch;
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("bench.sh");
+    fs::write(
+        &script,
+        "#!/bin/sh\nprintf '{\"measurement\":\"x\",\"observations\":[{\"name\":\"tokens\",\"kind\":\"number\",\"value\":3,\"unit\":\"count\",\"better\":\"higher\"}]}'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let text = format!(
+        "spec = 1\nmeasurement = \"decode\"\ncommand = [\"{}\"]\ntimeout = \"1m\"\nrepeat = 2\n[grid]\nmodel = [\"a\", \"b\"]\n",
+        script.display()
+    );
+    let spec = Spec::parse(&text).unwrap();
+    let mut store = SqliteStore::in_memory().unwrap();
+    let program = System::default();
+    let http = ledgerbook_http::System;
+    let never = || false;
+    let clock = || 1_796_570_376_310;
+    let batch = new_batch(clock(), 42);
+    let runner = Runner {
+        program: &program,
+        clock: &clock,
+        machine: machine_conditions(),
+        spec_sha256: sha256_hex(text.as_bytes()),
+        http: &http,
+        poll: Duration::from_millis(50),
+        interrupted: &never,
+        batch: batch.id.clone(),
+        seed: batch.seed,
+        spec_dir: None,
+    };
+    runner.run(&spec, &mut store, &mut |_| {}).unwrap();
+
+    let all = describe(&store, &Filter::default()).unwrap();
+    assert_eq!(all.len(), 1);
+    let decode = &all[0];
+    assert_eq!(decode.measurement, "decode");
+    assert_eq!(decode.runs, 4);
+    assert_eq!(decode.groups, ["a", "b"]);
+    assert_eq!(decode.last_batch.as_deref(), Some(batch.id.as_str()));
+    assert!(batch.id.starts_with("20261206T151936-"), "{}", batch.id);
+    let names: Vec<&str> = decode
+        .observations
+        .iter()
+        .map(|o| o.name.as_str())
+        .collect();
+    assert!(
+        names.contains(&"tokens") && names.contains(&"wall_time"),
+        "{names:?}"
+    );
+
+    assert_eq!(check_names(&store, "decode", Some("tokens")), Ok(()));
+    let wrong = check_names(&store, "decode", Some("token")).unwrap_err();
+    assert!(matches!(wrong, LookupError::UnknownObservation { .. }));
+    assert!(wrong.known().unwrap().contains(&"tokens".to_string()));
+
+    let runs = store.list(&Filter::default()).unwrap();
+    let summaries = summarise_all(&runs, Runs::Passed).unwrap();
+    assert_eq!(
+        summaries[0].0, "tokens",
+        "the command's own observation comes first"
+    );
+    assert!(summaries.iter().all(|(_, groups)| groups.len() == 2));
+}

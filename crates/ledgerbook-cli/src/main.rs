@@ -44,12 +44,13 @@ and the runs per cell. Every run is kept, with its conditions.
   workroom init --name NAME                      one workspace for each project
   ledgerbook spec check bench.toml               list the cells; runs nothing
   ledgerbook spec run bench.toml                 run every cell and record every run
-  ledgerbook summary --measurement M --observation OBSERVATION
+  ledgerbook measurement list                    what the store holds: names to read back
+  ledgerbook summary --measurement M             the spread of every observation, by group
   ledgerbook compare --measurement M --observation OBSERVATION --a GROUP --b GROUP
   ledgerbook report --measurement M --observation OBSERVATION --batch last --markdown
 
-`ledgerbook schema` prints the formats (the spec, a run, every --json output) and the
-observations that every spec run records.";
+`ledgerbook schema` prints the formats (a spec, a run, every --json output, the error
+codes) and the observations that every spec run records.";
 
 #[derive(Parser)]
 #[command(
@@ -72,8 +73,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Record one run from JSON, read from a file or from standard input. The format is in
-    /// `ledgerbook schema`, under input.
+    /// Record one run from JSON, read from a file or from standard input.
+    ///
+    /// The format is in `ledgerbook schema`, under input.run.
     Record {
         /// The JSON file with the run. Standard input when omitted.
         #[arg(long)]
@@ -82,9 +84,11 @@ enum Command {
         #[arg(long = "condition", value_name = "KEY=VALUE")]
         conditions: Vec<String>,
     },
-    /// Run a measurement command and record the run it prints as JSON on standard output, in the
-    /// format `record` reads (see `ledgerbook schema`). Nothing is recorded if the command fails.
-    /// Write the command after `--`; its standard error is shown.
+    /// Run a command that prints one run as JSON, and record that run.
+    ///
+    /// Write the command after `--`. It prints the run on standard output, in the format `record`
+    /// reads (`ledgerbook schema`, under input.run); its standard error is shown. Nothing is
+    /// recorded if it fails. The program is recorded, not its arguments.
     Run {
         /// A condition as KEY=VALUE. It overrides the run's own conditions.
         #[arg(long = "condition", value_name = "KEY=VALUE")]
@@ -93,20 +97,28 @@ enum Command {
         #[arg(last = true, required = true, value_name = "COMMAND")]
         command: Vec<std::ffi::OsString>,
     },
-    /// Check and run measurement specs: a TOML file that names a command, a grid of parameters and
-    /// the runs per cell (ADR 0006). The format is in `ledgerbook schema`, under spec.
+    /// Check and run specs: TOML files with a command, a grid and the runs per cell.
+    ///
+    /// The format is in `ledgerbook schema`, under input.spec.
     Spec {
         #[command(subcommand)]
         action: SpecAction,
     },
-    /// Print the JSON Schema of the run input and of every --json output. Always JSON, so a script
-    /// or a model can read the interface from the program itself.
+    /// What the store holds: its measurements, with their observations, groups and batches.
+    Measurement {
+        #[command(subcommand)]
+        action: MeasurementAction,
+    },
+    /// Print the JSON Schema of every input and every --json output, and the error codes.
+    ///
+    /// Always JSON, so a script or a model can read the interface from the program itself.
     Schema,
-    /// List runs, the newest 1000 unless --limit or --all says otherwise. When runs are left out,
-    /// the standard error says so, and with --json `truncated` is true.
+    /// List runs, the newest 1000 unless --limit or --all says otherwise.
+    ///
+    /// When runs are left out, the standard error says so, and with --json `truncated` is true.
     List {
         #[command(flatten)]
-        filter: FilterArgs,
+        filter: ListFilter,
         /// List at most this many runs: the newest that match, oldest first.
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..))]
         limit: Option<u64>,
@@ -119,21 +131,26 @@ enum Command {
         /// The run's id, as `record` and `list` print it.
         id: i64,
     },
-    /// Summarise one observation, one line per group. Needs --measurement.
+    /// The spread of each group, for every observation of a measurement or for one.
+    ///
+    /// A name the store does not hold is refused with the names it does (`ledgerbook measurement
+    /// list` shows them all).
     Summary {
-        /// The observation to summarise.
+        /// Only this observation. Without it, every observation but text.
         #[arg(long)]
-        observation: String,
+        observation: Option<String>,
         #[command(flatten)]
-        filter: FilterArgs,
+        filter: MeasurementFilter,
         /// Read every run, including those that failed (`passed` false). Without it, failed runs are
         /// left out of every observation but `passed`, and each group says how many (`not_passed`).
         #[arg(long)]
         include_failed: bool,
     },
-    /// One row per group of one observation: the count, the median, the range and the unit, and,
-    /// against --baseline, the difference in percent and whether the spreads overlap; drift within a
-    /// group is flagged (ADR 0026). With --markdown, a Markdown table. Needs --measurement.
+    /// A table of one observation, one row per group, against a baseline.
+    ///
+    /// Each row has the count, the median, the range and the unit, and, against --baseline, the
+    /// difference in percent and whether the spreads overlap. A group whose earlier and later runs do
+    /// not overlap is flagged as drifted. With --markdown, a Markdown table for a document.
     Report {
         /// The observation to report.
         #[arg(long)]
@@ -145,13 +162,15 @@ enum Command {
         #[arg(long)]
         markdown: bool,
         #[command(flatten)]
-        filter: FilterArgs,
+        filter: MeasurementFilter,
         /// Read every run, including those that failed (`passed` false).
         #[arg(long)]
         include_failed: bool,
     },
-    /// Put a tag on runs, or take it off with --remove (ADR 0026). A tag leaves a run as it is;
-    /// --without-tag leaves tagged runs out of list, summary, compare and report.
+    /// Put a tag on runs, or take it off with --remove.
+    ///
+    /// A tag leaves a run as it is; --without-tag leaves tagged runs out of list, summary, compare
+    /// and report.
     Tag {
         /// The tag: a name of letters, digits, `_`, `-` and `.`.
         #[arg(long)]
@@ -169,8 +188,10 @@ enum Command {
         #[arg(long)]
         measurement: Option<String>,
     },
-    /// Remove runs, by id or by batch (ADR 0026). On a terminal the user types the number of runs to
-    /// confirm; --yes skips that. Without a terminal and without --yes nothing is removed (exit 2).
+    /// Remove runs, by id or by batch.
+    ///
+    /// On a terminal the user types the number of runs to confirm; --yes skips that. Without a
+    /// terminal and without --yes nothing is removed (exit 2).
     Rm {
         /// The runs' ids, as `list` prints them.
         #[arg(value_name = "RUN")]
@@ -185,13 +206,15 @@ enum Command {
         #[arg(long)]
         yes: bool,
     },
-    /// The jobs `spec run --background` started, or one of them: running or finished, its exit
-    /// code, its last line of progress and how many runs passed.
+    /// Follow the jobs `spec run --background` started.
+    ///
+    /// For each, or for the one named: running or finished, its exit code, its last line of
+    /// progress and how many runs passed.
     Status {
         /// A job's id, as `spec run --background` printed it.
         job: Option<String>,
     },
-    /// Compare two groups of one observation. Needs --measurement.
+    /// Compare two groups of one observation, and say whether the difference is noise.
     Compare {
         /// The observation to compare.
         #[arg(long)]
@@ -203,7 +226,7 @@ enum Command {
         #[arg(long)]
         b: String,
         #[command(flatten)]
-        filter: FilterArgs,
+        filter: MeasurementFilter,
         /// Read every run, including those that failed (`passed` false). Without it, failed runs are
         /// left out of every observation but `passed`, and each group says how many (`not_passed`).
         #[arg(long)]
@@ -211,11 +234,42 @@ enum Command {
     },
 }
 
+/// The actions on measurements.
+#[derive(Subcommand)]
+enum MeasurementAction {
+    /// One entry per measurement: its runs, when they were recorded, its groups, its batches and
+    /// its observations, with kind and unit.
+    ///
+    /// The names it shows are the ones summary, compare and report take.
+    List {
+        #[command(flatten)]
+        filter: ListFilter,
+    },
+}
+
+/// The filters of `list` and `measurement list`: any measurement, or one.
 #[derive(Args, Clone)]
-struct FilterArgs {
+struct ListFilter {
     /// Only runs of this measurement.
     #[arg(long)]
     measurement: Option<String>,
+    #[command(flatten)]
+    narrow: NarrowArgs,
+}
+
+/// The filters of the commands that read one measurement: it is required.
+#[derive(Args, Clone)]
+struct MeasurementFilter {
+    /// The measurement whose runs are read.
+    #[arg(long)]
+    measurement: String,
+    #[command(flatten)]
+    narrow: NarrowArgs,
+}
+
+/// The filters every reading command takes beside the measurement.
+#[derive(Args, Clone, Default)]
+struct NarrowArgs {
     /// Only runs in this group.
     #[arg(long)]
     group: Option<String>,
@@ -229,6 +283,31 @@ struct FilterArgs {
     /// Leave out runs that carry this tag. Can be repeated.
     #[arg(long = "without-tag", value_name = "TAG")]
     without_tags: Vec<String>,
+}
+
+/// The filter a command asked for, whatever flags it came from.
+#[derive(Clone, Default)]
+struct FilterArgs {
+    measurement: Option<String>,
+    narrow: NarrowArgs,
+}
+
+impl From<ListFilter> for FilterArgs {
+    fn from(filter: ListFilter) -> Self {
+        Self {
+            measurement: filter.measurement,
+            narrow: filter.narrow,
+        }
+    }
+}
+
+impl From<MeasurementFilter> for FilterArgs {
+    fn from(filter: MeasurementFilter) -> Self {
+        Self {
+            measurement: Some(filter.measurement),
+            narrow: filter.narrow,
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -277,16 +356,17 @@ fn write_out(text: &str) -> ExitCode {
 /// One line on standard error: `ledgerbook: <message>`, or a JSON object with the error's code.
 fn report(error: &CliError, as_json: bool) {
     let line = if as_json {
-        serde_json::json!({ "error": { "code": error.code(), "message": error.to_string() } })
-            .to_string()
+        let mut body = serde_json::json!({ "code": error.code(), "message": error.to_string() });
+        if let Some(known) = error.known() {
+            body["known"] = serde_json::json!(known);
+        }
+        serde_json::json!({ "error": body }).to_string()
     } else {
         format!("ledgerbook: {error}")
     };
     let _ = writeln!(io::stderr(), "{line}");
 }
 
-/// Help and the version go to standard output with exit code 0. A usage error is reported like any
-/// other error: one line, exit code 2.
 /// Whether `--json` appears before `--` on the command line. Read from the arguments, not from
 /// clap, so a usage error is reported as JSON even when clap cannot make sense of the rest.
 fn wants_json(args: impl Iterator<Item = OsString>) -> bool {
@@ -295,29 +375,48 @@ fn wants_json(args: impl Iterator<Item = OsString>) -> bool {
         .any(|arg| arg == "--json")
 }
 
+/// Help and the version go to standard output with exit code 0. A usage error is reported like any
+/// other error: one line, exit code 2.
 fn parse_failure(error: clap::Error, as_json: bool) -> ExitCode {
     use clap::error::ErrorKind;
     match error.kind() {
         ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => write_out(&error.to_string()),
-        kind => {
-            let rendered = error.to_string();
-            let first = rendered
-                .lines()
-                .next()
-                .unwrap_or("")
-                .trim_start_matches("error:")
-                .trim();
-            let message = if kind == ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
-                || first.is_empty()
-            {
-                "a command is needed; see --help".to_string()
-            } else {
-                format!("{first}; see --help")
-            };
-            report(&CliError::Usage(message), as_json);
+        ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
+            report(
+                &CliError::Usage("a command is needed; see --help".into()),
+                as_json,
+            );
+            ExitCode::from(2)
+        }
+        _ => {
+            report(&CliError::Usage(usage_message(&error.to_string())), as_json);
             ExitCode::from(2)
         }
     }
+}
+
+/// clap's message as one line: every line before its `Usage:` and its hints, joined, so the
+/// argument it names is kept (ADR 0027).
+fn usage_message(rendered: &str) -> String {
+    let lines: Vec<&str> = rendered
+        .lines()
+        .map(str::trim)
+        .take_while(|line| !line.starts_with("Usage:"))
+        .filter(|line| !line.is_empty() && !line.starts_with("tip:"))
+        .map(|line| line.trim_start_matches("error:").trim())
+        .collect();
+    if lines.is_empty() {
+        return "the command line is not valid; see --help".into();
+    }
+    let mut message = lines[0].to_string();
+    for line in &lines[1..] {
+        if !message.ends_with(':') {
+            message.push(';');
+        }
+        message.push(' ');
+        message.push_str(line);
+    }
+    format!("{message}; see --help")
 }
 
 fn run(cli: Cli) -> Result<Answer, CliError> {
@@ -339,21 +438,22 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             include_failed,
         } => {
             let store = open()?;
+            let filter = FilterArgs::from(filter);
             let runs = measurement_runs(&store, &filter)?;
-            if let Some(base) = &baseline {
-                if !runs
-                    .iter()
-                    .any(|run| run.data.group.as_deref() == Some(base))
-                {
-                    return Err(CliError::NoSuchGroup(base.clone()));
-                }
-            }
             let rows = ledgerbook::workflow::report(
                 &runs,
                 &observation,
                 which_runs(include_failed),
                 baseline.as_deref(),
             )?;
+            if rows.is_empty() {
+                explain_empty(&store, &filter, Some(&observation))?;
+            }
+            if let Some(base) = &baseline {
+                if !rows.iter().any(|row| row.summary.key == *base) {
+                    return Err(no_such_group(base, rows.iter().map(|row| &row.summary)));
+                }
+            }
             for row in rows.iter().filter(|row| row.drifted == Some(true)) {
                 eprintln!(
                     "ledgerbook: group '{}' drifted: its earlier and later runs do not overlap",
@@ -434,9 +534,17 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             text: output::json_text(&schema::document()),
             json: schema::document(),
         }),
+        Command::Measurement {
+            action: MeasurementAction::List { filter },
+        } => {
+            let store = open()?;
+            let filter = resolve_batch(&store, filter.into())?;
+            let all = ledgerbook::overview::describe(&store, &filter_from(&filter)?)?;
+            Ok(output::measurements(&all))
+        }
         Command::List { filter, limit, all } => {
             let store = open()?;
-            let filter = resolve_batch(&store, filter)?;
+            let filter = resolve_batch(&store, filter.into())?;
             let shown = if all {
                 None
             } else {
@@ -451,10 +559,11 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             let truncated = shown.is_some_and(|n| runs.len() > n);
             if truncated {
                 runs.remove(0);
-                eprintln!(
-                    "ledgerbook: showing the newest {} runs; more match. Use --limit N or --all",
-                    runs.len()
-                );
+                let shown = match runs.len() {
+                    1 => "the newest run".to_string(),
+                    n => format!("the newest {n} runs"),
+                };
+                eprintln!("ledgerbook: showing {shown}; more match. Use --limit N or --all");
             }
             let tags = runs
                 .iter()
@@ -474,10 +583,19 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             include_failed,
         } => {
             let store = open()?;
+            let filter = FilterArgs::from(filter);
             let runs = measurement_runs(&store, &filter)?;
+            let which = which_runs(include_failed);
+            let summaries = match &observation {
+                Some(name) => vec![(name.clone(), summary::summarise(&runs, name, which)?)],
+                None => summary::summarise_all(&runs, which)?,
+            };
+            if summaries.iter().all(|(_, groups)| groups.is_empty()) {
+                explain_empty(&store, &filter, observation.as_deref())?;
+            }
             Ok(output::summary(
-                &observation,
-                &summary::summarise(&runs, &observation, which_runs(include_failed))?,
+                filter.measurement.as_deref().unwrap_or_default(),
+                &summaries,
             ))
         }
         Command::Compare {
@@ -488,8 +606,12 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             include_failed,
         } => {
             let store = open()?;
+            let filter = FilterArgs::from(filter);
             let runs = measurement_runs(&store, &filter)?;
             let groups = summary::summarise(&runs, &observation, which_runs(include_failed))?;
+            if groups.is_empty() {
+                explain_empty(&store, &filter, Some(&observation))?;
+            }
             let group_a = find_group(&groups, &a)?;
             let group_b = find_group(&groups, &b)?;
             let compared = summary::compare_groups(&observation, group_a, group_b)
@@ -534,7 +656,29 @@ fn find_group<'a>(groups: &'a [GroupSummary], key: &str) -> Result<&'a GroupSumm
     groups
         .iter()
         .find(|group| group.key == key)
-        .ok_or_else(|| CliError::NoSuchGroup(key.to_string()))
+        .ok_or_else(|| no_such_group(key, groups.iter()))
+}
+
+/// A group that is not there, with the groups that are.
+fn no_such_group<'a>(key: &str, groups: impl Iterator<Item = &'a GroupSummary>) -> CliError {
+    CliError::NoSuchGroup(key.to_string(), groups.map(|g| g.key.clone()).collect())
+}
+
+/// Why an answer is empty: a name the store does not hold is an error, with the names it does
+/// (the core's check); otherwise the filters left no run, which standard error says (ADR 0027).
+fn explain_empty(
+    store: &impl RunStore,
+    filter: &FilterArgs,
+    observation: Option<&str>,
+) -> Result<(), CliError> {
+    let measurement = filter.measurement.as_deref().unwrap_or_default();
+    ledgerbook::overview::check_names(store, measurement, observation)?;
+    let what = match observation {
+        Some(name) => format!("a number, flag or prediction of '{name}'"),
+        None => "a number, flag or prediction".to_string(),
+    };
+    eprintln!("ledgerbook: no run of '{measurement}' that matches the filters has {what}");
+    Ok(())
 }
 
 /// The library's refusal of a group that cannot be compared, with the group's name and the count
@@ -553,42 +697,37 @@ fn not_comparable(error: SummaryError, a: &GroupSummary, b: &GroupSummary) -> Cl
     }
 }
 
-/// The runs of one measurement. Summaries always need one measurement: observations of different
-/// measurements are not comparable.
+/// The runs of one measurement. Summaries always need one measurement, which clap requires:
+/// observations of different measurements are not comparable.
 fn measurement_runs(store: &impl RunStore, filter: &FilterArgs) -> Result<Vec<Run>, CliError> {
-    if filter.measurement.is_none() {
-        return Err(CliError::Usage(
-            "--measurement is required for summary, compare and report".into(),
-        ));
-    }
-    let filter = resolve_batch(store, FilterArgs { ..filter.clone() })?;
+    let filter = resolve_batch(store, filter.clone())?;
     Ok(store.list(&filter_from(&filter)?)?)
 }
 
 fn filter_from(args: &FilterArgs) -> Result<Filter, CliError> {
-    let mut conditions = parse_conditions(&args.conditions)?;
-    if let Some(batch) = &args.batch {
+    let narrow = &args.narrow;
+    let mut conditions = parse_conditions(&narrow.conditions)?;
+    if let Some(batch) = &narrow.batch {
         conditions.insert(ledgerbook::workflow::BATCH.to_string(), batch.clone());
     }
     Ok(Filter {
         measurement: args.measurement.clone(),
-        group: args.group.clone(),
+        group: narrow.group.clone(),
         conditions,
         limit: None,
-        without_tags: args.without_tags.clone(),
+        without_tags: narrow.without_tags.clone(),
     })
 }
 
 /// The filter with `--batch last` replaced by the batch of the newest run that the rest of the
 /// filter selects (the core's rule).
 fn resolve_batch(store: &impl RunStore, mut args: FilterArgs) -> Result<FilterArgs, CliError> {
-    if args.batch.as_deref() == Some("last") {
-        let without = FilterArgs {
-            batch: None,
-            ..args.clone()
-        };
+    if args.narrow.batch.as_deref() == Some("last") {
+        let mut without = args.clone();
+        without.narrow.batch = None;
         let runs = store.list(&filter_from(&without)?)?;
-        args.batch = Some(ledgerbook::workflow::latest_batch(&runs).ok_or(CliError::NoBatch)?);
+        args.narrow.batch =
+            Some(ledgerbook::workflow::latest_batch(&runs).ok_or(CliError::NoBatch)?);
     }
     Ok(args)
 }
@@ -606,10 +745,10 @@ fn chosen_runs(
             store,
             FilterArgs {
                 measurement,
-                group: None,
-                conditions: vec![],
-                batch: Some(batch),
-                without_tags: vec![],
+                narrow: NarrowArgs {
+                    batch: Some(batch),
+                    ..NarrowArgs::default()
+                },
             },
         )?;
         chosen.extend(store.list(&filter_from(&args)?)?.iter().map(|run| run.id));
@@ -643,22 +782,28 @@ const DEFAULT_LIST_LIMIT: usize = 1000;
 /// The actions on specs.
 #[derive(Subcommand)]
 enum SpecAction {
-    /// Check a spec and list its cells, with each cell's command, service, copies and predictors.
-    /// Runs nothing. The spec format is in `ledgerbook schema`, under spec.
+    /// Check a spec and list its cells, with their commands; runs nothing.
+    ///
+    /// Each cell is shown with its command, service, copies and predictors. The spec format is in
+    /// `ledgerbook schema`, under input.spec.
     Check {
         /// The spec file (TOML).
         file: PathBuf,
     },
-    /// Run every cell of a spec: its warm-up runs, then its recorded runs, cell by cell or as its
-    /// `order` says. Its `setup` runs once first, its `prepare` and `cleanup` around every run, and
-    /// none of them is timed (ADR 0026). Every run records its batch, which --batch selects later. Each run is stored as it
-    /// finishes, and progress goes to standard error. A run that does not pass is recorded too. A
-    /// `[service]` in the spec is started before the command and stopped after it, and each
-    /// `[[prediction]]` runs its predictor before the run. With `copies = N` (or a grid parameter
-    /// `copies`), each run starts N copies of the command at once and records one run for them. With
-    /// `[[observe]]` entries, the command's output is read as any JSON, and each entry's JSON Pointer
-    /// names a value to record; without them, the command prints a run. Ctrl-C stops what is running
-    /// and exits 130. The spec format is in `ledgerbook schema`, under spec.
+    /// Run every cell of a spec and record every run, as one batch.
+    ///
+    /// - Each cell runs its warm-up runs, then its recorded runs, cell by cell or as the spec's
+    ///   `order` says. A run is stored as it ends; one that does not pass is recorded too.
+    /// - `setup` runs once first, `prepare` and `cleanup` around every run; none of them is timed.
+    /// - A `[service]` is started before the command and stopped after it; each `[[prediction]]`
+    ///   runs its predictor before the run.
+    /// - With `copies = N`, each run starts N copies of the command at once and records one run.
+    /// - With `[[observe]]` entries, the command prints any JSON, and each entry names a value in it;
+    ///   without them, the command prints a run (`ledgerbook schema`, under input.run).
+    /// - The batch's id is printed; `--batch ID` or `--batch last` reads its runs back.
+    /// - Progress goes to standard error. Ctrl-C stops what is running and exits 130.
+    ///
+    /// The spec format is in `ledgerbook schema`, under input.spec.
     Run {
         /// The spec file (TOML).
         file: PathBuf,
@@ -722,7 +867,7 @@ fn spec_command(
             let is_interrupted = || interrupted.load(Ordering::SeqCst);
             let mut machine = machine_conditions();
             machine.extend(machine_details(&program));
-            let (batch, seed) = jobs::new_batch(now_ms()?);
+            let ledgerbook::workflow::Batch { id: batch, seed } = jobs::new_batch(now_ms()?);
             let spec_dir = fs::canonicalize(&file)
                 .ok()
                 .and_then(|path| path.parent().map(Path::to_path_buf));

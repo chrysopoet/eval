@@ -301,6 +301,28 @@ pub fn run_store_contract<S: RunStore>(store: &mut S) {
         ),
         vec![id_c]
     );
+    // `scan` visits the runs `list` gives, in the same order, for every filter (ADR 0027).
+    let scanned = |store: &S, filter: &Filter| {
+        let mut seen = Vec::new();
+        store
+            .scan(filter, &mut |run| seen.push(run.clone()))
+            .expect("scan");
+        seen
+    };
+    for filter in [
+        Filter::default(),
+        by_measurement.clone(),
+        by_both.clone(),
+        untagged.clone(),
+        newest(1, &Filter::default()),
+        newest(0, &Filter::default()),
+    ] {
+        assert_eq!(
+            scanned(store, &filter),
+            store.list(&filter).expect("list"),
+            "scan and list disagree for {filter:?}"
+        );
+    }
     assert_eq!(store.untag(&[id_b], "excluded").expect("untag"), 1);
     assert_eq!(ids_of(store, untagged), vec![id_b]);
     assert_eq!(

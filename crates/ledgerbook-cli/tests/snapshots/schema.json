@@ -31,6 +31,8 @@
                 "zero_prediction",
                 "no_figures",
                 "no_such_group",
+                "unknown_measurement",
+                "unknown_observation",
                 "not_numeric",
                 "spec_invalid",
                 "spec_placeholder",
@@ -53,6 +55,13 @@
                 "workspaces_unusable",
                 "workspace_refused"
               ]
+            },
+            "known": {
+              "description": "For unknown_measurement, unknown_observation and no_such_group only: the names that are there, sorted, to choose from.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "message": {
               "description": "For people; its wording may change.",
@@ -643,191 +652,799 @@
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "Every --json output, the run input and the spec. Each output schema lives under outputs; its definitions are in $defs. observations lists what a spec run records with every run.",
+  "description": "Every input and every --json output. input.run is the run that record reads and that the command of run prints; input.spec is the spec that spec check and spec run read; each is complete in itself. Each output schema lives under outputs, by command; its definitions are in $defs. observations lists what a spec run records with every run.",
   "input": {
-    "$defs": {
-      "observation": {
-        "description": "One value the run produced. `kind` says what the value means.",
-        "oneOf": [
-          {
-            "additionalProperties": false,
+    "run": {
+      "$defs": {
+        "observation": {
+          "description": "One value the run produced. `kind` says what the value means.",
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "better": {
+                  "anyOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "enum": [
+                        "lower",
+                        "higher",
+                        "none"
+                      ]
+                    }
+                  ]
+                },
+                "kind": {
+                  "const": "number"
+                },
+                "name": {
+                  "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+                  "type": "string"
+                },
+                "unit": {
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "value": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "name",
+                "kind",
+                "value",
+                "unit"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "flag"
+                },
+                "name": {
+                  "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+                  "type": "string"
+                },
+                "value": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "kind",
+                "value"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "text"
+                },
+                "name": {
+                  "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "kind",
+                "value"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "predicted"
+                },
+                "measured": {
+                  "type": "number"
+                },
+                "name": {
+                  "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+                  "type": "string"
+                },
+                "predicted": {
+                  "type": "number"
+                },
+                "unit": {
+                  "pattern": "\\S",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "kind",
+                "predicted",
+                "measured",
+                "unit"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "One measurement run. `record` reads it from a file or standard input; `run` reads it from the command's standard output.",
+      "properties": {
+        "conditions": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Facts that can change the result, such as the cache state. Values are strings.",
+              "propertyNames": {
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+              },
+              "type": "object"
+            }
+          ]
+        },
+        "group": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "description": "Runs that repeat one measurement under the same conditions. Omit for none.",
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+              "type": "string"
+            }
+          ]
+        },
+        "measurement": {
+          "description": "What was measured. Letters, digits, '_', '-' and '.', up to MAX_NAME_LEN characters.",
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "type": "string"
+        },
+        "observations": {
+          "items": {
+            "$ref": "#/$defs/observation"
+          },
+          "type": "array"
+        },
+        "recorded_at_ms": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "description": "When the run was measured, in milliseconds since 1970, for a run recorded later, such as an import. Omit for the time it is recorded.",
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "type": "integer"
+            }
+          ]
+        }
+      },
+      "required": [
+        "measurement",
+        "observations"
+      ],
+      "title": "ledgerbook run",
+      "type": "object"
+    },
+    "spec": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "not": {
             "properties": {
-              "better": {
-                "anyOf": [
-                  {
-                    "type": "null"
-                  },
-                  {
-                    "enum": [
-                      "lower",
-                      "higher",
-                      "none"
-                    ]
-                  }
+              "grid": {
+                "required": [
+                  "copies"
+                ]
+              }
+            },
+            "required": [
+              "copies",
+              "grid"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "grid": {
+                "required": [
+                  "copies"
+                ]
+              }
+            },
+            "required": [
+              "grid"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "service"
+                  ]
+                },
+                {
+                  "required": [
+                    "http"
+                  ]
+                },
+                {
+                  "required": [
+                    "prediction"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "command"
+          ]
+        },
+        {
+          "required": [
+            "service"
+          ]
+        },
+        {
+          "properties": {
+            "cell": {
+              "items": {
+                "required": [
+                  "command"
+                ]
+              }
+            }
+          },
+          "required": [
+            "cell"
+          ]
+        }
+      ],
+      "dependentSchemas": {
+        "copies": {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "service"
                 ]
               },
-              "kind": {
-                "const": "number"
+              {
+                "required": [
+                  "http"
+                ]
+              },
+              {
+                "required": [
+                  "prediction"
+                ]
+              }
+            ]
+          },
+          "properties": {
+            "conditions": {
+              "not": {
+                "required": [
+                  "copies"
+                ]
+              }
+            }
+          }
+        },
+        "observe": {
+          "anyOf": [
+            {
+              "required": [
+                "command"
+              ]
+            },
+            {
+              "properties": {
+                "cell": {
+                  "items": {
+                    "required": [
+                      "command"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "cell"
+              ]
+            }
+          ]
+        },
+        "seed": {
+          "properties": {
+            "order": {
+              "const": "shuffled"
+            }
+          },
+          "required": [
+            "order"
+          ]
+        }
+      },
+      "description": "A TOML file. `ledgerbook spec run FILE` runs it over its grid; each run is recorded. Rules across fields are checked when the spec is read and are not in this schema: placeholders name grid parameters, batch, order and order_seed are neither a condition nor a grid parameter, a cell's name is used once and a condition of a cell is not a grid parameter, conditions_from and digests names are not conditions or grid parameters, a service of lifetime cell needs order cells, a grid parameter is not also a condition, the grid has at most 1000 cells, prediction names are unique and are neither an observation the runner records nor any prediction's `of`, `of` is a number this spec's runs record on this system, the units of a prediction and its `of` are the same or both memory units, and observe names are unique and are neither an observation the runner records nor a prediction's name (with copies, nor is NAME_median, NAME_max or NAME_sum of a number).",
+      "properties": {
+        "cell": {
+          "description": "Named variants (ADR 0026): each name is a value of the parameter `cell`, usable as {cell} and in the default group; with a grid, crossed with it. A cell may have its own command, env, prepare and conditions. Names are unique; a grid parameter named cell is not allowed with them.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "command": {
+                "description": "The cell's command, in place of the spec's.",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "conditions": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "propertyNames": {
+                  "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                },
+                "type": "object"
+              },
+              "env": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "propertyNames": {
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                },
+                "type": "object"
               },
               "name": {
                 "pattern": "^[A-Za-z0-9_.-]{1,128}$",
                 "type": "string"
               },
-              "unit": {
-                "pattern": "\\S",
+              "prepare": {
+                "description": "The cell's prepare, in place of the spec's.",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "cleanup": {
+          "description": "A command run after every run, passed or not, and not timed (ADR 0026). Placeholders as in command. One that fails makes its run not pass.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "command": {
+          "description": "The program and its arguments; no shell. `{name}` is replaced by the cell's value of grid parameter `name`. It may be left out when the spec has a service: the run is then the service, its request and its predictions.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "conditions": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Facts that hold for every run.",
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+          },
+          "type": "object"
+        },
+        "conditions_from": {
+          "additionalProperties": {
+            "items": {
+              "pattern": "^([^{}]|\\{\\{|\\}\\})*$",
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "description": "Conditions read once at the start (ADR 0026): each command's standard output, trimmed, is the value of the condition of its name. No placeholders. One that fails stops the spec with setup_failed.",
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+          },
+          "type": "object"
+        },
+        "copies": {
+          "description": "How many copies of the command each run starts at once, released together (ADR 0024). One run is recorded for them, and copies is a condition of it. Not with a grid parameter named copies, a service, http or a prediction; copies is not also a condition.",
+          "maximum": 64,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "digests": {
+          "additionalProperties": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "description": "Files whose SHA-256 is read at the start (ADR 0026): the condition NAME_sha256 for each. A file that cannot be read stops the spec with setup_failed.",
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9_.-]{1,121}$"
+          },
+          "type": "object"
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Variables given to the command, prepare and cleanup (ADR 0026). Values may hold placeholders. A cell's env wins.",
+          "propertyNames": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "type": "object"
+        },
+        "grid": {
+          "additionalProperties": {
+            "items": {
+              "type": [
+                "string",
+                "integer",
+                "number",
+                "boolean"
+              ]
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "description": "The parameters. The runner runs every combination; at most 1000 cells.",
+          "properties": {
+            "copies": {
+              "description": "A grid parameter named copies sets the copies of each cell, as the spec's copies does (ADR 0024).",
+              "items": {
+                "maximum": 64,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "minItems": 1,
+              "type": "array"
+            }
+          },
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+          },
+          "type": "object"
+        },
+        "group": {
+          "description": "The group of the runs; placeholders allowed. Default: the grid values joined by `_`.",
+          "pattern": "^([A-Za-z0-9_.-]|\\{[A-Za-z0-9_.-]+\\})+$",
+          "type": "string"
+        },
+        "http": {
+          "additionalProperties": false,
+          "dependentSchemas": {
+            "body": {
+              "properties": {
+                "method": {
+                  "const": "POST"
+                }
+              },
+              "required": [
+                "method"
+              ]
+            },
+            "body_file": {
+              "properties": {
+                "method": {
+                  "const": "POST"
+                }
+              },
+              "required": [
+                "method"
+              ]
+            },
+            "content_type": {
+              "anyOf": [
+                {
+                  "required": [
+                    "body"
+                  ]
+                },
+                {
+                  "required": [
+                    "body_file"
+                  ]
+                }
+              ]
+            }
+          },
+          "description": "A request the runner sends after each command that passes, or, without a command, once the service is ready; its timings are recorded (ADR 0007, ADR 0015).",
+          "not": {
+            "required": [
+              "body",
+              "body_file"
+            ]
+          },
+          "properties": {
+            "body": {
+              "description": "The body, only with POST. Placeholders as in command, so a literal brace is {{ or }}. Not with body_file.",
+              "type": "string"
+            },
+            "body_file": {
+              "description": "The path of a file whose bytes are the body, only with POST, relative to the folder the spec is run from. Placeholders as in command. Read when the request is sent, up to 64 MiB; a file that cannot be read, or is larger, fails the run. The path, not the contents, is recorded as the condition http_body_file (ADR 0017). Not with body.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "content_type": {
+              "description": "The type of the body; only with body or body_file. Default: application/json.",
+              "pattern": "^[!-~]([ -~]*[!-~])?$",
+              "type": "string"
+            },
+            "method": {
+              "description": "GET (default) or POST.",
+              "enum": [
+                "GET",
+                "POST"
+              ]
+            },
+            "url": {
+              "description": "The URL; literal, no placeholders.",
+              "pattern": "^https?://\\S+$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "url"
+          ],
+          "type": "object"
+        },
+        "measurement": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "type": "string"
+        },
+        "observe": {
+          "description": "Values read from the command's standard output, a JSON document of any shape (ADR 0025). With them, the output is not read as a run. A run passes only when the command exits 0 in time, its output is JSON, and every pointer finds a value of its entry's kind. Not without a command.",
+          "items": {
+            "additionalProperties": false,
+            "else": {
+              "required": [
+                "unit"
+              ]
+            },
+            "if": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "flag",
+                    "text"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            "properties": {
+              "better": {
+                "description": "Which way a number is better. Default none. Not for a flag or text.",
+                "enum": [
+                  "lower",
+                  "higher",
+                  "none"
+                ]
+              },
+              "kind": {
+                "description": "number (default): a JSON number. flag: true or false. text: a string.",
+                "enum": [
+                  "number",
+                  "flag",
+                  "text"
+                ]
+              },
+              "name": {
+                "description": "The recorded observation.",
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$",
                 "type": "string"
               },
-              "value": {
-                "type": "number"
+              "pointer": {
+                "description": "A JSON Pointer (RFC 6901) into the command's output, such as \"/memory/peak\"; \"\" is the whole output. Literal: no placeholders.",
+                "pattern": "^(/([^~]|~[01])*)*$",
+                "type": "string"
+              },
+              "unit": {
+                "description": "The unit of a number. Required for a number; not for a flag or text.",
+                "pattern": "\\S",
+                "type": "string"
               }
             },
             "required": [
               "name",
-              "kind",
+              "pointer"
+            ],
+            "then": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "unit"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "better"
+                    ]
+                  }
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "order": {
+          "description": "cells (default): every run of a cell, then the next. interleaved: round after round, each round every cell once. shuffled: as interleaved, each round in an order drawn from the seed (ADR 0026). Recorded as the condition order. Not interleaved or shuffled with a service of lifetime cell.",
+          "enum": [
+            "cells",
+            "interleaved",
+            "shuffled"
+          ]
+        },
+        "prediction": {
+          "description": "Predictors (ADR 0015). Each runs before every run, prints JSON, and its number is recorded as a predicted observation against the run's value of `of`.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "command": {
+                "description": "The predictor and its arguments; no shell. Placeholders as in command. It prints JSON on standard output.",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "name": {
+                "description": "The recorded observation, of kind predicted. Its predictor is the condition prediction.NAME.",
+                "pattern": "^[A-Za-z0-9_.-]{1,117}$",
+                "type": "string"
+              },
+              "of": {
+                "description": "The observation whose value is the measured number: one the runner records, or one the command prints. A number.",
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+                "type": "string"
+              },
+              "unit": {
+                "description": "The unit of the predicted number. It is converted to the unit of `of` when both are memory units (bytes, KiB, MiB, GiB).",
+                "pattern": "\\S",
+                "type": "string"
+              },
+              "value": {
+                "description": "A JSON Pointer (RFC 6901) to the predicted number in the predictor's output.",
+                "pattern": "^(/([^~]|~[01])*)*$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "of",
+              "command",
               "value",
               "unit"
             ],
             "type": "object"
           },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "kind": {
-                "const": "flag"
-              },
-              "name": {
-                "pattern": "^[A-Za-z0-9_.-]{1,128}$",
-                "type": "string"
-              },
-              "value": {
-                "type": "boolean"
-              }
-            },
-            "required": [
-              "name",
-              "kind",
-              "value"
-            ],
-            "type": "object"
+          "type": "array"
+        },
+        "prepare": {
+          "description": "A command run before every run, warm-up runs included, and not timed (ADR 0026). Placeholders as in command. One that fails makes its run not pass.",
+          "items": {
+            "type": "string"
           },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "kind": {
-                "const": "text"
-              },
-              "name": {
-                "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "minItems": 1,
+          "type": "array"
+        },
+        "repeat": {
+          "description": "Recorded runs per cell.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "seed": {
+          "description": "The seed of a shuffled order; without it the runner draws one. Recorded as the condition order_seed. Only with order = \"shuffled\".",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "service": {
+          "additionalProperties": false,
+          "description": "A service the runner starts before the command and stops after it (ADR 0008). It must stay in the foreground.",
+          "properties": {
+            "command": {
+              "description": "The program and its arguments; no shell. Placeholders as in the spec's command.",
+              "items": {
                 "type": "string"
               },
-              "value": {
-                "type": "string"
-              }
+              "minItems": 1,
+              "type": "array"
             },
-            "required": [
-              "name",
-              "kind",
-              "value"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "kind": {
-                "const": "predicted"
-              },
-              "measured": {
-                "type": "number"
-              },
-              "name": {
-                "pattern": "^[A-Za-z0-9_.-]{1,128}$",
-                "type": "string"
-              },
-              "predicted": {
-                "type": "number"
-              },
-              "unit": {
-                "pattern": "\\S",
-                "type": "string"
-              }
+            "lifetime": {
+              "description": "cell (default): one service per cell. run: a service per run, with the observation service_ready.",
+              "enum": [
+                "cell",
+                "run"
+              ]
             },
-            "required": [
-              "name",
-              "kind",
-              "predicted",
-              "measured",
-              "unit"
-            ],
-            "type": "object"
-          }
-        ]
-      }
-    },
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "additionalProperties": false,
-    "description": "One measurement run. `record` reads it from a file or standard input; `run` reads it from the command's standard output.",
-    "properties": {
-      "conditions": {
-        "anyOf": [
-          {
-            "type": "null"
-          },
-          {
-            "additionalProperties": {
+            "ready": {
+              "description": "A URL polled with GET until it answers 2xx.",
+              "pattern": "^https?://\\S+$",
               "type": "string"
             },
-            "description": "Facts that can change the result, such as the cache state. Values are strings.",
-            "propertyNames": {
-              "pattern": "^[A-Za-z0-9_.-]{1,128}$"
-            },
-            "type": "object"
-          }
-        ]
-      },
-      "group": {
-        "anyOf": [
-          {
-            "type": "null"
+            "ready_timeout": {
+              "description": "How long the service may take to be ready, such as \"5m\".",
+              "pattern": "^[0-9]*[1-9][0-9]*(ms|s|m|h)$",
+              "type": "string"
+            }
           },
-          {
-            "description": "Runs that repeat one measurement under the same conditions. Omit for none.",
-            "pattern": "^[A-Za-z0-9_.-]{1,128}$",
-            "type": "string"
-          }
-        ]
-      },
-      "measurement": {
-        "description": "What was measured. Letters, digits, '_', '-' and '.', up to MAX_NAME_LEN characters.",
-        "pattern": "^[A-Za-z0-9_.-]{1,128}$",
-        "type": "string"
-      },
-      "observations": {
-        "items": {
-          "$ref": "#/$defs/observation"
+          "required": [
+            "command",
+            "ready",
+            "ready_timeout"
+          ],
+          "type": "object"
         },
-        "type": "array"
-      },
-      "recorded_at_ms": {
-        "anyOf": [
-          {
-            "type": "null"
+        "setup": {
+          "description": "A command run once, before the first run, and not timed (ADR 0026). No placeholders. A setup that fails stops the spec with setup_failed.",
+          "items": {
+            "pattern": "^([^{}]|\\{\\{|\\}\\})*$",
+            "type": "string"
           },
-          {
-            "description": "When the run was measured, in milliseconds since 1970, for a run recorded later, such as an import. Omit for the time it is recorded.",
-            "maximum": 9223372036854775807,
-            "minimum": 0,
-            "type": "integer"
-          }
-        ]
-      }
-    },
-    "required": [
-      "measurement",
-      "observations"
-    ],
-    "title": "ledgerbook run",
-    "type": "object"
+          "minItems": 1,
+          "type": "array"
+        },
+        "spec": {
+          "const": 1,
+          "description": "The format version."
+        },
+        "timeout": {
+          "description": "The time limit of each run, such as \"10m\". Must be more than zero.",
+          "pattern": "^[0-9]*[1-9][0-9]*(ms|s|m|h)$",
+          "type": "string"
+        },
+        "warmup": {
+          "description": "Runs per cell that are not recorded.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "spec",
+        "measurement",
+        "timeout",
+        "repeat"
+      ],
+      "title": "ledgerbook measurement spec",
+      "type": "object"
+    }
   },
   "observations": {
     "combined": [
@@ -1016,6 +1633,129 @@
       ],
       "type": "object"
     },
+    "measurement_list": {
+      "additionalProperties": false,
+      "description": "What the store holds, one entry per measurement of the runs that match, sorted by name. Its names are the ones summary, compare and report take.",
+      "properties": {
+        "measurements": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "batches": {
+                "description": "How many batches the runs belong to.",
+                "type": "integer"
+              },
+              "first_recorded_ms": {
+                "description": "When the first run was recorded, in milliseconds since 1970 (UTC).",
+                "type": "integer"
+              },
+              "groups": {
+                "description": "Sorted. Runs with no group are in none.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "last_batch": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "description": "The batch --batch last selects.",
+                    "type": "string"
+                  }
+                ]
+              },
+              "last_recorded_ms": {
+                "description": "When the last run was recorded.",
+                "type": "integer"
+              },
+              "measurement": {
+                "type": "string"
+              },
+              "observations": {
+                "description": "In the order they first appear. A name recorded as two kinds, or with two units or directions, is listed once for each.",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "better": {
+                      "anyOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "description": "For a number.",
+                          "enum": [
+                            "lower",
+                            "higher",
+                            "none"
+                          ]
+                        }
+                      ]
+                    },
+                    "kind": {
+                      "enum": [
+                        "number",
+                        "flag",
+                        "text",
+                        "predicted"
+                      ]
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "runs": {
+                      "description": "How many runs carry it with this kind, unit and direction.",
+                      "type": "integer"
+                    },
+                    "unit": {
+                      "anyOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "description": "For a number or a prediction.",
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "kind",
+                    "unit",
+                    "better",
+                    "runs"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "runs": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "measurement",
+              "runs",
+              "first_recorded_ms",
+              "last_recorded_ms",
+              "groups",
+              "batches",
+              "last_batch",
+              "observations"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "measurements"
+      ],
+      "type": "object"
+    },
     "record": {
       "$ref": "#/$defs/recorded"
     },
@@ -1140,20 +1880,37 @@
     },
     "summary": {
       "additionalProperties": false,
+      "description": "One entry per observation: the one --observation names, or every observation of the measurement's runs but text, in the order they first appear.",
       "properties": {
-        "groups": {
+        "measurement": {
+          "type": "string"
+        },
+        "summaries": {
           "items": {
-            "$ref": "#/$defs/group"
+            "additionalProperties": false,
+            "properties": {
+              "groups": {
+                "items": {
+                  "$ref": "#/$defs/group"
+                },
+                "type": "array"
+              },
+              "observation": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "observation",
+              "groups"
+            ],
+            "type": "object"
           },
           "type": "array"
-        },
-        "observation": {
-          "type": "string"
         }
       },
       "required": [
-        "observation",
-        "groups"
+        "measurement",
+        "summaries"
       ],
       "type": "object"
     },
@@ -1184,612 +1941,6 @@
       ],
       "type": "object"
     }
-  },
-  "spec": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "additionalProperties": false,
-    "allOf": [
-      {
-        "not": {
-          "properties": {
-            "grid": {
-              "required": [
-                "copies"
-              ]
-            }
-          },
-          "required": [
-            "copies",
-            "grid"
-          ]
-        }
-      },
-      {
-        "if": {
-          "properties": {
-            "grid": {
-              "required": [
-                "copies"
-              ]
-            }
-          },
-          "required": [
-            "grid"
-          ]
-        },
-        "then": {
-          "not": {
-            "anyOf": [
-              {
-                "required": [
-                  "service"
-                ]
-              },
-              {
-                "required": [
-                  "http"
-                ]
-              },
-              {
-                "required": [
-                  "prediction"
-                ]
-              }
-            ]
-          }
-        }
-      }
-    ],
-    "anyOf": [
-      {
-        "required": [
-          "command"
-        ]
-      },
-      {
-        "required": [
-          "service"
-        ]
-      },
-      {
-        "properties": {
-          "cell": {
-            "items": {
-              "required": [
-                "command"
-              ]
-            }
-          }
-        },
-        "required": [
-          "cell"
-        ]
-      }
-    ],
-    "dependentSchemas": {
-      "copies": {
-        "not": {
-          "anyOf": [
-            {
-              "required": [
-                "service"
-              ]
-            },
-            {
-              "required": [
-                "http"
-              ]
-            },
-            {
-              "required": [
-                "prediction"
-              ]
-            }
-          ]
-        },
-        "properties": {
-          "conditions": {
-            "not": {
-              "required": [
-                "copies"
-              ]
-            }
-          }
-        }
-      },
-      "observe": {
-        "anyOf": [
-          {
-            "required": [
-              "command"
-            ]
-          },
-          {
-            "properties": {
-              "cell": {
-                "items": {
-                  "required": [
-                    "command"
-                  ]
-                }
-              }
-            },
-            "required": [
-              "cell"
-            ]
-          }
-        ]
-      },
-      "seed": {
-        "properties": {
-          "order": {
-            "const": "shuffled"
-          }
-        },
-        "required": [
-          "order"
-        ]
-      }
-    },
-    "description": "A TOML file. `ledgerbook spec run FILE` runs it over its grid; each run is recorded. Rules across fields are checked when the spec is read and are not in this schema: placeholders name grid parameters, batch, order and order_seed are neither a condition nor a grid parameter, a cell's name is used once and a condition of a cell is not a grid parameter, conditions_from and digests names are not conditions or grid parameters, a service of lifetime cell needs order cells, a grid parameter is not also a condition, the grid has at most 1000 cells, prediction names are unique and are neither an observation the runner records nor any prediction's `of`, `of` is a number this spec's runs record on this system, the units of a prediction and its `of` are the same or both memory units, and observe names are unique and are neither an observation the runner records nor a prediction's name (with copies, nor is NAME_median, NAME_max or NAME_sum of a number).",
-    "properties": {
-      "cell": {
-        "description": "Named variants (ADR 0026): each name is a value of the parameter `cell`, usable as {cell} and in the default group; with a grid, crossed with it. A cell may have its own command, env, prepare and conditions. Names are unique; a grid parameter named cell is not allowed with them.",
-        "items": {
-          "additionalProperties": false,
-          "properties": {
-            "command": {
-              "description": "The cell's command, in place of the spec's.",
-              "items": {
-                "type": "string"
-              },
-              "minItems": 1,
-              "type": "array"
-            },
-            "conditions": {
-              "additionalProperties": {
-                "type": "string"
-              },
-              "propertyNames": {
-                "pattern": "^[A-Za-z0-9_.-]{1,128}$"
-              },
-              "type": "object"
-            },
-            "env": {
-              "additionalProperties": {
-                "type": "string"
-              },
-              "propertyNames": {
-                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
-              },
-              "type": "object"
-            },
-            "name": {
-              "pattern": "^[A-Za-z0-9_.-]{1,128}$",
-              "type": "string"
-            },
-            "prepare": {
-              "description": "The cell's prepare, in place of the spec's.",
-              "items": {
-                "type": "string"
-              },
-              "minItems": 1,
-              "type": "array"
-            }
-          },
-          "required": [
-            "name"
-          ],
-          "type": "object"
-        },
-        "minItems": 1,
-        "type": "array"
-      },
-      "cleanup": {
-        "description": "A command run after every run, passed or not, and not timed (ADR 0026). Placeholders as in command. One that fails makes its run not pass.",
-        "items": {
-          "type": "string"
-        },
-        "minItems": 1,
-        "type": "array"
-      },
-      "command": {
-        "description": "The program and its arguments; no shell. `{name}` is replaced by the cell's value of grid parameter `name`. It may be left out when the spec has a service: the run is then the service, its request and its predictions.",
-        "items": {
-          "type": "string"
-        },
-        "minItems": 1,
-        "type": "array"
-      },
-      "conditions": {
-        "additionalProperties": {
-          "type": "string"
-        },
-        "description": "Facts that hold for every run.",
-        "propertyNames": {
-          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
-        },
-        "type": "object"
-      },
-      "conditions_from": {
-        "additionalProperties": {
-          "items": {
-            "pattern": "^([^{}]|\\{\\{|\\}\\})*$",
-            "type": "string"
-          },
-          "minItems": 1,
-          "type": "array"
-        },
-        "description": "Conditions read once at the start (ADR 0026): each command's standard output, trimmed, is the value of the condition of its name. No placeholders. One that fails stops the spec with setup_failed.",
-        "propertyNames": {
-          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
-        },
-        "type": "object"
-      },
-      "copies": {
-        "description": "How many copies of the command each run starts at once, released together (ADR 0024). One run is recorded for them, and copies is a condition of it. Not with a grid parameter named copies, a service, http or a prediction; copies is not also a condition.",
-        "maximum": 64,
-        "minimum": 1,
-        "type": "integer"
-      },
-      "digests": {
-        "additionalProperties": {
-          "minLength": 1,
-          "type": "string"
-        },
-        "description": "Files whose SHA-256 is read at the start (ADR 0026): the condition NAME_sha256 for each. A file that cannot be read stops the spec with setup_failed.",
-        "propertyNames": {
-          "pattern": "^[A-Za-z0-9_.-]{1,121}$"
-        },
-        "type": "object"
-      },
-      "env": {
-        "additionalProperties": {
-          "type": "string"
-        },
-        "description": "Variables given to the command, prepare and cleanup (ADR 0026). Values may hold placeholders. A cell's env wins.",
-        "propertyNames": {
-          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
-        },
-        "type": "object"
-      },
-      "grid": {
-        "additionalProperties": {
-          "items": {
-            "type": [
-              "string",
-              "integer",
-              "number",
-              "boolean"
-            ]
-          },
-          "minItems": 1,
-          "type": "array"
-        },
-        "description": "The parameters. The runner runs every combination; at most 1000 cells.",
-        "properties": {
-          "copies": {
-            "description": "A grid parameter named copies sets the copies of each cell, as the spec's copies does (ADR 0024).",
-            "items": {
-              "maximum": 64,
-              "minimum": 1,
-              "type": "integer"
-            },
-            "minItems": 1,
-            "type": "array"
-          }
-        },
-        "propertyNames": {
-          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
-        },
-        "type": "object"
-      },
-      "group": {
-        "description": "The group of the runs; placeholders allowed. Default: the grid values joined by `_`.",
-        "pattern": "^([A-Za-z0-9_.-]|\\{[A-Za-z0-9_.-]+\\})+$",
-        "type": "string"
-      },
-      "http": {
-        "additionalProperties": false,
-        "dependentSchemas": {
-          "body": {
-            "properties": {
-              "method": {
-                "const": "POST"
-              }
-            },
-            "required": [
-              "method"
-            ]
-          },
-          "body_file": {
-            "properties": {
-              "method": {
-                "const": "POST"
-              }
-            },
-            "required": [
-              "method"
-            ]
-          },
-          "content_type": {
-            "anyOf": [
-              {
-                "required": [
-                  "body"
-                ]
-              },
-              {
-                "required": [
-                  "body_file"
-                ]
-              }
-            ]
-          }
-        },
-        "description": "A request the runner sends after each command that passes, or, without a command, once the service is ready; its timings are recorded (ADR 0007, ADR 0015).",
-        "not": {
-          "required": [
-            "body",
-            "body_file"
-          ]
-        },
-        "properties": {
-          "body": {
-            "description": "The body, only with POST. Placeholders as in command, so a literal brace is {{ or }}. Not with body_file.",
-            "type": "string"
-          },
-          "body_file": {
-            "description": "The path of a file whose bytes are the body, only with POST, relative to the folder the spec is run from. Placeholders as in command. Read when the request is sent, up to 64 MiB; a file that cannot be read, or is larger, fails the run. The path, not the contents, is recorded as the condition http_body_file (ADR 0017). Not with body.",
-            "minLength": 1,
-            "type": "string"
-          },
-          "content_type": {
-            "description": "The type of the body; only with body or body_file. Default: application/json.",
-            "pattern": "^[!-~]([ -~]*[!-~])?$",
-            "type": "string"
-          },
-          "method": {
-            "description": "GET (default) or POST.",
-            "enum": [
-              "GET",
-              "POST"
-            ]
-          },
-          "url": {
-            "description": "The URL; literal, no placeholders.",
-            "pattern": "^https?://\\S+$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "url"
-        ],
-        "type": "object"
-      },
-      "measurement": {
-        "pattern": "^[A-Za-z0-9_.-]{1,128}$",
-        "type": "string"
-      },
-      "observe": {
-        "description": "Values read from the command's standard output, a JSON document of any shape (ADR 0025). With them, the output is not read as a run. A run passes only when the command exits 0 in time, its output is JSON, and every pointer finds a value of its entry's kind. Not without a command.",
-        "items": {
-          "additionalProperties": false,
-          "else": {
-            "required": [
-              "unit"
-            ]
-          },
-          "if": {
-            "properties": {
-              "kind": {
-                "enum": [
-                  "flag",
-                  "text"
-                ]
-              }
-            },
-            "required": [
-              "kind"
-            ]
-          },
-          "properties": {
-            "better": {
-              "description": "Which way a number is better. Default none. Not for a flag or text.",
-              "enum": [
-                "lower",
-                "higher",
-                "none"
-              ]
-            },
-            "kind": {
-              "description": "number (default): a JSON number. flag: true or false. text: a string.",
-              "enum": [
-                "number",
-                "flag",
-                "text"
-              ]
-            },
-            "name": {
-              "description": "The recorded observation.",
-              "pattern": "^[A-Za-z0-9_.-]{1,128}$",
-              "type": "string"
-            },
-            "pointer": {
-              "description": "A JSON Pointer (RFC 6901) into the command's output, such as \"/memory/peak\"; \"\" is the whole output. Literal: no placeholders.",
-              "pattern": "^(/([^~]|~[01])*)*$",
-              "type": "string"
-            },
-            "unit": {
-              "description": "The unit of a number. Required for a number; not for a flag or text.",
-              "pattern": "\\S",
-              "type": "string"
-            }
-          },
-          "required": [
-            "name",
-            "pointer"
-          ],
-          "then": {
-            "not": {
-              "anyOf": [
-                {
-                  "required": [
-                    "unit"
-                  ]
-                },
-                {
-                  "required": [
-                    "better"
-                  ]
-                }
-              ]
-            }
-          },
-          "type": "object"
-        },
-        "type": "array"
-      },
-      "order": {
-        "description": "cells (default): every run of a cell, then the next. interleaved: round after round, each round every cell once. shuffled: as interleaved, each round in an order drawn from the seed (ADR 0026). Recorded as the condition order. Not interleaved or shuffled with a service of lifetime cell.",
-        "enum": [
-          "cells",
-          "interleaved",
-          "shuffled"
-        ]
-      },
-      "prediction": {
-        "description": "Predictors (ADR 0015). Each runs before every run, prints JSON, and its number is recorded as a predicted observation against the run's value of `of`.",
-        "items": {
-          "additionalProperties": false,
-          "properties": {
-            "command": {
-              "description": "The predictor and its arguments; no shell. Placeholders as in command. It prints JSON on standard output.",
-              "items": {
-                "type": "string"
-              },
-              "minItems": 1,
-              "type": "array"
-            },
-            "name": {
-              "description": "The recorded observation, of kind predicted. Its predictor is the condition prediction.NAME.",
-              "pattern": "^[A-Za-z0-9_.-]{1,117}$",
-              "type": "string"
-            },
-            "of": {
-              "description": "The observation whose value is the measured number: one the runner records, or one the command prints. A number.",
-              "pattern": "^[A-Za-z0-9_.-]{1,128}$",
-              "type": "string"
-            },
-            "unit": {
-              "description": "The unit of the predicted number. It is converted to the unit of `of` when both are memory units (bytes, KiB, MiB, GiB).",
-              "pattern": "\\S",
-              "type": "string"
-            },
-            "value": {
-              "description": "A JSON Pointer (RFC 6901) to the predicted number in the predictor's output.",
-              "pattern": "^(/([^~]|~[01])*)*$",
-              "type": "string"
-            }
-          },
-          "required": [
-            "name",
-            "of",
-            "command",
-            "value",
-            "unit"
-          ],
-          "type": "object"
-        },
-        "type": "array"
-      },
-      "prepare": {
-        "description": "A command run before every run, warm-up runs included, and not timed (ADR 0026). Placeholders as in command. One that fails makes its run not pass.",
-        "items": {
-          "type": "string"
-        },
-        "minItems": 1,
-        "type": "array"
-      },
-      "repeat": {
-        "description": "Recorded runs per cell.",
-        "minimum": 1,
-        "type": "integer"
-      },
-      "seed": {
-        "description": "The seed of a shuffled order; without it the runner draws one. Recorded as the condition order_seed. Only with order = \"shuffled\".",
-        "minimum": 0,
-        "type": "integer"
-      },
-      "service": {
-        "additionalProperties": false,
-        "description": "A service the runner starts before the command and stops after it (ADR 0008). It must stay in the foreground.",
-        "properties": {
-          "command": {
-            "description": "The program and its arguments; no shell. Placeholders as in the spec's command.",
-            "items": {
-              "type": "string"
-            },
-            "minItems": 1,
-            "type": "array"
-          },
-          "lifetime": {
-            "description": "cell (default): one service per cell. run: a service per run, with the observation service_ready.",
-            "enum": [
-              "cell",
-              "run"
-            ]
-          },
-          "ready": {
-            "description": "A URL polled with GET until it answers 2xx.",
-            "pattern": "^https?://\\S+$",
-            "type": "string"
-          },
-          "ready_timeout": {
-            "description": "How long the service may take to be ready, such as \"5m\".",
-            "pattern": "^[0-9]*[1-9][0-9]*(ms|s|m|h)$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "command",
-          "ready",
-          "ready_timeout"
-        ],
-        "type": "object"
-      },
-      "setup": {
-        "description": "A command run once, before the first run, and not timed (ADR 0026). No placeholders. A setup that fails stops the spec with setup_failed.",
-        "items": {
-          "pattern": "^([^{}]|\\{\\{|\\}\\})*$",
-          "type": "string"
-        },
-        "minItems": 1,
-        "type": "array"
-      },
-      "spec": {
-        "const": 1,
-        "description": "The format version."
-      },
-      "timeout": {
-        "description": "The time limit of each run, such as \"10m\". Must be more than zero.",
-        "pattern": "^[0-9]*[1-9][0-9]*(ms|s|m|h)$",
-        "type": "string"
-      },
-      "warmup": {
-        "description": "Runs per cell that are not recorded.",
-        "minimum": 0,
-        "type": "integer"
-      }
-    },
-    "required": [
-      "spec",
-      "measurement",
-      "timeout",
-      "repeat"
-    ],
-    "title": "ledgerbook measurement spec",
-    "type": "object"
   },
   "title": "ledgerbook JSON interface"
 }

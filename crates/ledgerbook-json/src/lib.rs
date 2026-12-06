@@ -8,7 +8,7 @@ use std::fmt;
 
 use ledgerbook::domain::MAX_NAME_LEN;
 
-use ledgerbook::domain::{Conditions, Direction, Observation, Run, RunData, Value};
+use ledgerbook::domain::{Conditions, Direction, Kind, Observation, Run, RunData, Value};
 use serde_json::{json, Map, Value as Json};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -44,6 +44,16 @@ impl std::error::Error for JsonError {}
 pub const KINDS: &[&str] = &["number", "flag", "text", "predicted"];
 /// The values of `better`, as their JSON names.
 pub const DIRECTIONS: &[&str] = &["lower", "higher", "none"];
+
+/// The JSON name of a kind, one of [`KINDS`].
+pub fn kind_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Number => KINDS[0],
+        Kind::Flag => KINDS[1],
+        Kind::Text => KINDS[2],
+        Kind::Predicted => KINDS[3],
+    }
+}
 
 const RUN_FIELDS: &[&str] = &[
     "measurement",
@@ -209,7 +219,8 @@ fn direction(value: Option<&Json>) -> Result<Direction, JsonError> {
     }
 }
 
-fn direction_name(direction: Direction) -> &'static str {
+/// The JSON name of a direction, one of [`DIRECTIONS`].
+pub fn direction_name(direction: Direction) -> &'static str {
     match direction {
         Direction::LowerIsBetter => "lower",
         Direction::HigherIsBetter => "higher",

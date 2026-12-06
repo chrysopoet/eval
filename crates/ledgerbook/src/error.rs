@@ -150,3 +150,76 @@ impl fmt::Display for SummaryError {
 }
 
 impl std::error::Error for SummaryError {}
+
+/// A name a caller gave that the store does not hold (ADR 0027). Each case carries the names that
+/// are there, sorted, so the caller can choose one.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LookupError {
+    /// No run of the store has this measurement.
+    UnknownMeasurement {
+        /// The name given.
+        name: String,
+        /// The measurements the store holds.
+        known: Vec<String>,
+    },
+    /// No run of the measurement has this observation.
+    UnknownObservation {
+        /// The measurement.
+        measurement: String,
+        /// The name given.
+        name: String,
+        /// The observations its runs have.
+        known: Vec<String>,
+    },
+    /// The store could not be read.
+    Store(StoreError),
+}
+
+impl LookupError {
+    /// The names that are there, for an unknown name.
+    pub fn known(&self) -> Option<&[String]> {
+        match self {
+            Self::UnknownMeasurement { known, .. } | Self::UnknownObservation { known, .. } => {
+                Some(known)
+            }
+            Self::Store(_) => None,
+        }
+    }
+}
+
+impl fmt::Display for LookupError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let names = |known: &[String]| {
+            if known.is_empty() {
+                "none".to_string()
+            } else {
+                known.join(", ")
+            }
+        };
+        match self {
+            Self::UnknownMeasurement { name, known } => write!(
+                f,
+                "no measurement named '{name}'; the store has: {}",
+                names(known)
+            ),
+            Self::UnknownObservation {
+                measurement,
+                name,
+                known,
+            } => write!(
+                f,
+                "no run of '{measurement}' has the observation '{name}'; its observations are: {}",
+                names(known)
+            ),
+            Self::Store(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for LookupError {}
+
+impl From<StoreError> for LookupError {
+    fn from(error: StoreError) -> Self {
+        Self::Store(error)
+    }
+}

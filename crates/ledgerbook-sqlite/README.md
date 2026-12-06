@@ -7,6 +7,7 @@ The SQLite adapter of the store port ([ADR 0002](../../docs/adr/0002-storage-and
 - **The schema version** is kept in `PRAGMA user_version`: 2, which added the table of tags. A file of version 1 is upgraded in place; a file with a newer version is refused, never changed.
 - **Observations and conditions** are stored as JSON text in the form of [`ledgerbook-json`](../ledgerbook-json/README.md), and the raw input of a run is kept as text, so a run reads back exactly as it was given.
 - **Filters** on measurement and group are done in SQL. Conditions are matched in Rust.
+- **`scan`** reads the rows one at a time, so a caller that keeps less than the runs, such as the overview of `measurement list`, reads a large store in little memory ([ADR 0027](../../docs/adr/0027-discovery-and-plain-errors.md)). With a limit it reads through `list`.
 - **The store of a project** is `ledgerbook.db` (`FILE_NAME`) in the folder `ledgerbook` (`PRODUCT`) of its workspace. `locate_store(room, dir)` finds the workspace of `dir` with workroom, holds it for ledgerbook, and returns the file with the hold. Keep the hold while the store is used.
 
 ## Use

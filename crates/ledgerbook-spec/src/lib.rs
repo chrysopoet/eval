@@ -1402,6 +1402,9 @@ fn check_url(field: &str, url: &str) -> Result<(), SpecError> {
     }
 }
 
+/// How a template holds a brace of its own, said by every error about a brace.
+const LITERAL_BRACE: &str = "a literal brace is written {{ or }}";
+
 /// Parses `{name}` placeholders and `{{`, `}}` escapes.
 fn template(text: &str) -> Result<Template, SpecError> {
     let mut parts = Vec::new();
@@ -1424,18 +1427,27 @@ fn template(text: &str) -> Result<Template, SpecError> {
                         Some('}') => break,
                         Some(next) => name.push(next),
                         None => {
-                            return Err(invalid(format!("'{text}' has a '{{' without its '}}'")))
+                            return Err(invalid(format!(
+                                "'{text}' has a '{{' without its '}}'; {LITERAL_BRACE}"
+                            )))
                         }
                     }
                 }
-                check_name(&name)
-                    .map_err(|_| invalid(format!("'{{{name}}}' is not a placeholder name")))?;
+                check_name(&name).map_err(|_| {
+                    invalid(format!(
+                        "'{{{name}}}' is not a placeholder name; {LITERAL_BRACE}"
+                    ))
+                })?;
                 if !fixed.is_empty() {
                     parts.push(Part::Text(std::mem::take(&mut fixed)));
                 }
                 parts.push(Part::Param(name));
             }
-            '}' => return Err(invalid(format!("'{text}' has a '}}' without its '{{'"))),
+            '}' => {
+                return Err(invalid(format!(
+                    "'{text}' has a '}}' without its '{{'; {LITERAL_BRACE}"
+                )))
+            }
             other => fixed.push(other),
         }
     }
@@ -1803,10 +1815,14 @@ context = [4096, 8192]
     fn a_stray_brace_is_refused() {
         for bad in ["a}b", "a{b", "{}", "{a b}"] {
             let text = SPEC.replace("\"./bench.sh\"", &format!("\"{bad}\""));
+            let refused = Spec::parse(&text);
             assert!(
-                matches!(Spec::parse(&text), Err(SpecError::Invalid(_))),
+                matches!(refused, Err(SpecError::Invalid(_))),
                 "{bad} should be refused"
             );
+            // The words are what a person reads to fix the spec, so they are tested here.
+            let message = refused.unwrap_err().to_string();
+            assert!(message.contains("{{ or }}"), "{message}");
         }
     }
 

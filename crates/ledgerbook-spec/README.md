@@ -4,7 +4,7 @@ Measurement specs: parses and checks a spec file, expands its grid, and reads th
 
 ## The format
 
-A spec is a TOML file. `ledgerbook schema` prints its JSON Schema under `spec`; `ledgerbook spec check FILE` lists the cells it makes and runs nothing.
+A spec is a TOML file. `ledgerbook schema` prints its JSON Schema under `input.spec`; `ledgerbook spec check FILE` lists the cells it makes and runs nothing.
 
 ```toml
 spec = 1
@@ -121,7 +121,7 @@ The runner records `batch`, `order` and `order_seed` itself, so a spec may not u
 
 ## Rules
 
-- **Placeholders:** `{name}` in `command`, in the service `command`, in a predictor's `command`, in the `http` body or body file path, and in `group`. A name that is not in `[grid]` is refused. A literal brace is `{{` or `}}`.
+- **Placeholders:** `{name}` in `command`, in the service `command`, in a predictor's `command`, in the `http` body or body file path, and in `group`. A name that is not in `[grid]` is refused. A literal brace is `{{` or `}}`, and every error about a brace says so.
 - **The grid** is every combination of the parameters, visited in name order with the first name changing slowest. A grid over 1000 cells is refused.
 - **Each grid value is a condition** of its runs, next to the spec's `conditions`. A name in both is refused.
 - **A group must be a name.** A grid whose values make no valid name needs `group`.

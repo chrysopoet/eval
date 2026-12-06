@@ -35,7 +35,8 @@ An unknown field, kind or `better` is an error. The text of a run is kept as its
 ## Contents
 
 - `run_data_from_json`, `run_to_json`, and the functions for observations and conditions.
-- `input_schema`: the JSON Schema of a run, generated from the same field lists and kinds the parser checks. `ledgerbook schema` prints it.
+- `input_schema`: the JSON Schema of a run, generated from the same field lists and kinds the parser checks. `ledgerbook schema` prints it under `input.run`.
+- `KINDS` and `DIRECTIONS`, the JSON names of kinds and directions, with `kind_name` and `direction_name`, so every output names them the same.
 
 ## Test
 
