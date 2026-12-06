@@ -1107,6 +1107,7 @@ dependencies = [
  "ledgerbook-sqlite",
  "ledgerbook-testkit",
  "serde_json",
+ "tempfile",
  "workroom",
  "workroom-fs",
 ]
@@ -1122,6 +1123,7 @@ dependencies = [
  "ledgerbook-runner",
  "ledgerbook-spec",
  "ledgerbook-sqlite",
+ "tempfile",
  "workroom",
  "workroom-fs",
 ]
@@ -1165,6 +1167,7 @@ dependencies = [
  "ledgerbook-spec",
  "ledgerbook-testkit",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

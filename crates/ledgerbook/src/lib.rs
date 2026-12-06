@@ -9,3 +9,4 @@ pub mod error;
 pub mod store;
 pub mod summary;
 pub mod unit;
+pub mod workflow;

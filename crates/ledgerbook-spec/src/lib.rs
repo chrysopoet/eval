@@ -3,9 +3,15 @@
 //! predictions, concurrent copies of the command and the values to read from its JSON output (ADR
 //! 0008, ADR 0015, ADR 0024, ADR 0025). This crate parses and checks a spec, expands its grid, and
 //! reads the values a spec names from a command's JSON output. It starts nothing and stores nothing.
+//!
+//! ADR 0026 adds untimed steps (`setup`, `prepare`, `cleanup`), variables (`env`), named variants
+//! (`[[cell]]`), the order of runs (`order`, `seed`), and conditions read at the start
+//! (`[conditions_from]`, `[digests]`).
 
 // Every public item is documented: a product that depends on ledgerbook reads this API in rustdoc.
 #![warn(missing_docs)]
+// The schema is one `json!` document, deeper than the macro's default limit.
+#![recursion_limit = "256"]
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -28,6 +34,41 @@ pub const MAX_COPIES: u32 = 64;
 /// The name of the spec field, and of the grid parameter, that sets how many copies of the command
 /// a run starts at once. It is also the condition that records it (ADR 0024).
 pub const COPIES: &str = "copies";
+
+/// The name of the parameter whose values are the names of a spec's `[[cell]]` entries (ADR 0026).
+pub const CELL: &str = "cell";
+
+/// Condition names the runner sets for every run of a spec (ADR 0026), which a spec may not use as a
+/// condition or a grid parameter.
+pub const RESERVED_CONDITIONS: &[&str] = &["batch", "order", "order_seed"];
+
+/// The order in which a spec runs its cells (ADR 0026), as the spec writes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SpecOrder {
+    /// Every run of a cell, then the next cell.
+    #[default]
+    Cells,
+    /// Round after round, each round every cell once.
+    Interleaved,
+    /// As interleaved, each round in an order drawn from the seed; without one, the runner draws it.
+    Shuffled {
+        /// The seed the spec gives, if any.
+        seed: Option<u64>,
+    },
+}
+
+/// A spec's `[[cell]]` entry (ADR 0026): a named variant with its own command, variables, prepare
+/// step and conditions.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CellSpec {
+    /// The name: the value of the parameter `cell`.
+    pub name: String,
+    command: Option<Vec<Template>>,
+    env: Vec<(String, Template)>,
+    prepare: Option<Vec<Template>>,
+    /// Conditions of this cell's runs.
+    pub conditions: Conditions,
+}
 
 /// A grid value. Its text form is what placeholders and conditions show.
 #[derive(Debug, Clone, PartialEq)]
@@ -410,8 +451,22 @@ pub struct Spec {
     pub observe: Vec<ObserveSpec>,
     /// Facts that hold for every run of the spec.
     pub conditions: Conditions,
-    /// The parameters, in name order, each with its values in the order given.
+    /// The parameters, in name order, each with its values in the order given. With `[[cell]]`
+    /// entries, it has the parameter `cell`, whose values are their names.
     pub grid: Vec<(String, Vec<Value>)>,
+    setup: Option<Vec<Template>>,
+    prepare: Option<Vec<Template>>,
+    cleanup: Option<Vec<Template>>,
+    env: Vec<(String, Template)>,
+    /// The `[[cell]]` entries, in the order the spec gives them.
+    pub cell_specs: Vec<CellSpec>,
+    /// The order of runs.
+    pub order: SpecOrder,
+    /// Conditions read at the start from commands' output: the name, and the command.
+    pub conditions_from: Vec<(String, Vec<String>)>,
+    /// Conditions read at the start from files' SHA-256: the name (the condition is
+    /// `<name>_sha256`), and the path.
+    pub digests: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -470,6 +525,39 @@ struct Raw {
     conditions: BTreeMap<String, String>,
     #[serde(default)]
     grid: BTreeMap<String, Vec<toml::Value>>,
+    setup: Option<Vec<String>>,
+    prepare: Option<Vec<String>>,
+    cleanup: Option<Vec<String>>,
+    #[serde(default)]
+    env: BTreeMap<String, String>,
+    #[serde(default)]
+    cell: Vec<RawCell>,
+    order: Option<RawOrder>,
+    seed: Option<u64>,
+    #[serde(default)]
+    conditions_from: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    digests: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCell {
+    name: String,
+    command: Option<Vec<String>>,
+    #[serde(default)]
+    env: BTreeMap<String, String>,
+    prepare: Option<Vec<String>>,
+    #[serde(default)]
+    conditions: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum RawOrder {
+    Cells,
+    Interleaved,
+    Shuffled,
 }
 
 #[derive(Deserialize)]
@@ -546,12 +634,13 @@ impl Spec {
             return Err(invalid("repeat must be at least 1".to_string()));
         }
         let timeout = parse_timeout(&raw.timeout)?;
+        let every_cell_has_a_command =
+            !raw.cell.is_empty() && raw.cell.iter().all(|cell| cell.command.is_some());
         let command = match &raw.command {
-            None if raw.service.is_none() => {
-                return Err(invalid(
-                    "command is required in a spec without a [service]".to_string(),
-                ))
-            }
+            None if raw.service.is_none() && !every_cell_has_a_command => return Err(invalid(
+                "command is required in a spec without a [service], unless every [[cell]] has one"
+                    .to_string(),
+            )),
             None => None,
             Some(command) if command.is_empty() => {
                 return Err(invalid("command must name a program".to_string()))
@@ -560,6 +649,22 @@ impl Spec {
         };
 
         let mut grid = Vec::new();
+        for reserved in RESERVED_CONDITIONS {
+            if raw.grid.contains_key(*reserved)
+                || raw.conditions.contains_key(*reserved)
+                || raw.conditions_from.contains_key(*reserved)
+            {
+                return Err(invalid(format!(
+                    "'{reserved}' is a condition the runner sets; use another name"
+                )));
+            }
+        }
+        if !raw.cell.is_empty() && raw.grid.contains_key(CELL) {
+            return Err(invalid(
+                "a grid parameter named cell and [[cell]] entries; the cells are the parameter cell"
+                    .to_string(),
+            ));
+        }
         for (name, values) in &raw.grid {
             check_name(name).map_err(|e| invalid(format!("grid parameter: {e}")))?;
             if values.is_empty() {
@@ -615,7 +720,7 @@ impl Spec {
         let http = raw.http.map(http_spec).transpose()?;
         let predictions = predictions(raw.prediction)?;
         let observe = observe_entries(raw.observe, &predictions)?;
-        if !observe.is_empty() && command.is_none() {
+        if !observe.is_empty() && command.is_none() && !every_cell_has_a_command {
             return Err(invalid(
                 "[[observe]] reads the command's output, and the spec has no command".to_string(),
             ));
@@ -636,6 +741,118 @@ impl Spec {
             })
             .transpose()?;
         let group = raw.group.as_deref().map(template).transpose()?;
+        let step =
+            |field: &str, argv: &Option<Vec<String>>| -> Result<Option<Vec<Template>>, SpecError> {
+                match argv {
+                    None => Ok(None),
+                    Some(argv) if argv.is_empty() => {
+                        Err(invalid(format!("{field} must name a program")))
+                    }
+                    Some(argv) => Ok(Some(templates(argv)?)),
+                }
+            };
+        let setup = step("setup", &raw.setup)?;
+        if setup.iter().flatten().any(|t| t.params().next().is_some()) {
+            return Err(invalid(
+                "setup runs once for the spec, so it has no placeholders".to_string(),
+            ));
+        }
+        let prepare = step("prepare", &raw.prepare)?;
+        let cleanup = step("cleanup", &raw.cleanup)?;
+        let env = env_entries(&raw.env)?;
+        let mut cell_specs: Vec<CellSpec> = Vec::new();
+        for cell in &raw.cell {
+            check_name(&cell.name).map_err(|e| invalid(format!("cell name: {e}")))?;
+            if cell_specs.iter().any(|c| c.name == cell.name) {
+                return Err(invalid(format!("two cells are named '{}'", cell.name)));
+            }
+            for key in cell.conditions.keys() {
+                check_name(key).map_err(|e| invalid(format!("condition of a cell: {e}")))?;
+                if RESERVED_CONDITIONS.contains(&key.as_str())
+                    || raw.grid.contains_key(key)
+                    || key == CELL
+                {
+                    return Err(SpecError::NameClash(key.clone()));
+                }
+            }
+            cell_specs.push(CellSpec {
+                name: cell.name.clone(),
+                command: step(
+                    &format!("the command of cell '{}'", cell.name),
+                    &cell.command,
+                )?,
+                env: env_entries(&cell.env)?,
+                prepare: step(
+                    &format!("the prepare of cell '{}'", cell.name),
+                    &cell.prepare,
+                )?,
+                conditions: cell.conditions.clone().into_iter().collect(),
+            });
+        }
+        if !cell_specs.is_empty() {
+            if raw.conditions.contains_key(CELL) {
+                return Err(SpecError::NameClash(CELL.to_string()));
+            }
+            grid.push((
+                CELL.to_string(),
+                cell_specs
+                    .iter()
+                    .map(|c| Value::Text(c.name.clone()))
+                    .collect(),
+            ));
+            grid.sort_by(|a, b| a.0.cmp(&b.0));
+        }
+        let order = match (raw.order, raw.seed) {
+            (None | Some(RawOrder::Cells), None) => SpecOrder::Cells,
+            (Some(RawOrder::Interleaved), None) => SpecOrder::Interleaved,
+            (Some(RawOrder::Shuffled), seed) => SpecOrder::Shuffled { seed },
+            (_, Some(_)) => {
+                return Err(invalid("seed is only for order = \"shuffled\"".to_string()))
+            }
+        };
+        if order != SpecOrder::Cells
+            && service
+                .as_ref()
+                .is_some_and(|s| s.lifetime == Lifetime::Cell)
+        {
+            return Err(invalid(
+                "a service with lifetime = \"cell\" lives for a cell's runs, which need order = \"cells\"; use lifetime = \"run\""
+                    .to_string(),
+            ));
+        }
+        let mut conditions_from = Vec::new();
+        for (name, argv) in &raw.conditions_from {
+            check_name(name).map_err(|e| invalid(format!("conditions_from: {e}")))?;
+            if argv.is_empty() {
+                return Err(invalid(format!(
+                    "conditions_from.{name} must name a program"
+                )));
+            }
+            if raw.conditions.contains_key(name) || raw.grid.contains_key(name) {
+                return Err(SpecError::NameClash(name.clone()));
+            }
+            if templates(argv)?.iter().any(|t| t.params().next().is_some()) {
+                return Err(invalid(format!(
+                    "conditions_from.{name} runs once for the spec, so it has no placeholders"
+                )));
+            }
+            conditions_from.push((name.clone(), argv.clone()));
+        }
+        let mut digests = Vec::new();
+        for (name, path) in &raw.digests {
+            let key = format!("{name}_sha256");
+            check_name(&key).map_err(|e| invalid(format!("digests: {e}")))?;
+            if path.is_empty() {
+                return Err(invalid(format!("digests.{name} names no file")));
+            }
+            if raw.conditions.contains_key(&key)
+                || raw.grid.contains_key(&key)
+                || raw.conditions_from.contains_key(&key)
+            {
+                return Err(SpecError::NameClash(key));
+            }
+            digests.push((name.clone(), path.clone()));
+        }
         if let Some(fixed) = group.as_ref().and_then(Template::fixed) {
             check_name(&fixed).map_err(|e| invalid(format!("group: {e}")))?;
         }
@@ -653,6 +870,14 @@ impl Spec {
             observe,
             conditions: raw.conditions.into_iter().collect(),
             grid,
+            setup,
+            prepare,
+            cleanup,
+            env,
+            cell_specs,
+            order,
+            conditions_from,
+            digests,
         };
         spec.check_placeholders()?;
         Ok(spec)
@@ -675,10 +900,21 @@ impl Spec {
             .map(|body| match body {
                 BodyTemplate::Text(template) | BodyTemplate::File(template) => template,
             });
+        let in_cells = self.cell_specs.iter().flat_map(|cell| {
+            cell.command
+                .iter()
+                .flatten()
+                .chain(cell.prepare.iter().flatten())
+                .chain(cell.env.iter().map(|(_, value)| value))
+        });
         let used = self
             .command
             .iter()
             .flatten()
+            .chain(self.prepare.iter().flatten())
+            .chain(self.cleanup.iter().flatten())
+            .chain(self.env.iter().map(|(_, value)| value))
+            .chain(in_cells)
             .chain(service_command)
             .chain(predictors)
             .chain(body)
@@ -728,10 +964,56 @@ impl Spec {
     /// The command for one cell, with its placeholders filled in, or `None` for a spec without a
     /// command, whose run is its service, its request and its predictions.
     pub fn command_for(&self, cell: &Cell) -> Result<Option<Vec<String>>, SpecError> {
-        self.command
-            .as_ref()
+        let own = self.cell_spec(cell).and_then(|c| c.command.as_ref());
+        own.or(self.command.as_ref())
             .map(|command| command.iter().map(|argument| argument.fill(cell)).collect())
             .transpose()
+    }
+
+    /// The `[[cell]]` entry of a cell, when the spec has cells.
+    fn cell_spec(&self, cell: &Cell) -> Option<&CellSpec> {
+        let name = cell.value(CELL).ok()?.render();
+        self.cell_specs.iter().find(|c| c.name == name)
+    }
+
+    /// The spec's `setup` command (ADR 0026): run once, before the first run, and not timed.
+    pub fn setup(&self) -> Option<Vec<String>> {
+        let empty = Cell { params: Vec::new() };
+        self.setup
+            .as_ref()
+            .map(|argv| argv.iter().filter_map(|t| t.fill(&empty).ok()).collect())
+    }
+
+    /// The `prepare` command of one cell (ADR 0026): the cell's own, else the spec's. Run before
+    /// every run, warm-up runs included, and not timed.
+    pub fn prepare_for(&self, cell: &Cell) -> Result<Option<Vec<String>>, SpecError> {
+        let own = self.cell_spec(cell).and_then(|c| c.prepare.as_ref());
+        own.or(self.prepare.as_ref())
+            .map(|argv| argv.iter().map(|t| t.fill(cell)).collect())
+            .transpose()
+    }
+
+    /// The `cleanup` command of one cell (ADR 0026): run after every run, and not timed.
+    pub fn cleanup_for(&self, cell: &Cell) -> Result<Option<Vec<String>>, SpecError> {
+        self.cleanup
+            .as_ref()
+            .map(|argv| argv.iter().map(|t| t.fill(cell)).collect())
+            .transpose()
+    }
+
+    /// The variables of one cell's command and steps (ADR 0026): the spec's `env`, then the cell's,
+    /// which wins; placeholders filled in. In name order.
+    pub fn env_for(&self, cell: &Cell) -> Result<Vec<(String, String)>, SpecError> {
+        let mut env: BTreeMap<String, String> = BTreeMap::new();
+        for (name, value) in &self.env {
+            env.insert(name.clone(), value.fill(cell)?);
+        }
+        if let Some(own) = self.cell_spec(cell) {
+            for (name, value) in &own.env {
+                env.insert(name.clone(), value.fill(cell)?);
+            }
+        }
+        Ok(env.into_iter().collect())
     }
 
     /// The spec's request for one cell, with the placeholders of its body or of its body's path
@@ -761,6 +1043,7 @@ impl Spec {
     /// predictions.
     pub fn has_command(&self) -> bool {
         self.command.is_some()
+            || (!self.cell_specs.is_empty() && self.cell_specs.iter().all(|c| c.command.is_some()))
     }
 
     /// The service command for one cell, with its placeholders filled in, when the spec has a service.
@@ -789,6 +1072,9 @@ impl Spec {
         }
         for (name, value) in &cell.params {
             conditions.insert(name.clone(), value.render());
+        }
+        if let Some(own) = self.cell_spec(cell) {
+            conditions.extend(own.conditions.clone());
         }
         conditions
     }
@@ -858,6 +1144,9 @@ impl Spec {
             "command": self.command_for(cell)?,
             "service": self.service_command_for(cell)?,
             "copies": self.copies_for(cell)?,
+            "prepare": self.prepare_for(cell)?,
+            "cleanup": self.cleanup_for(cell)?,
+            "env": self.env_for(cell)?.into_iter().map(|(k, v)| (k, json!(v))).collect::<serde_json::Map<String, Json>>(),
             "predictions": self
                 .predictions
                 .iter()
@@ -874,6 +1163,24 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 
 fn invalid(detail: String) -> SpecError {
     SpecError::Invalid(detail)
+}
+
+/// The variables of an `env` table: a name of letters, digits and `_` that does not start with a
+/// digit, and a value that may hold placeholders.
+fn env_entries(env: &BTreeMap<String, String>) -> Result<Vec<(String, Template)>, SpecError> {
+    env.iter()
+        .map(|(name, value)| {
+            let well_formed = !name.is_empty()
+                && !name.starts_with(|c: char| c.is_ascii_digit())
+                && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+            if !well_formed {
+                return Err(invalid(format!(
+                    "env: '{name}' is not a variable name (letters, digits and _, not first a digit)"
+                )));
+            }
+            Ok((name.clone(), template(value)?))
+        })
+        .collect()
 }
 
 fn templates(arguments: &[String]) -> Result<Vec<Template>, SpecError> {
@@ -1189,10 +1496,10 @@ pub fn schema() -> Json {
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "ledgerbook measurement spec",
-        "description": "A TOML file. `ledgerbook spec run FILE` runs it over its grid; each run is recorded. Rules across fields are checked when the spec is read and are not in this schema: placeholders name grid parameters, a grid parameter is not also a condition, the grid has at most 1000 cells, prediction names are unique and are neither an observation the runner records nor any prediction's `of`, `of` is a number this spec's runs record on this system, the units of a prediction and its `of` are the same or both memory units, and observe names are unique and are neither an observation the runner records nor a prediction's name (with copies, nor is NAME_median, NAME_max or NAME_sum of a number).",
+        "description": "A TOML file. `ledgerbook spec run FILE` runs it over its grid; each run is recorded. Rules across fields are checked when the spec is read and are not in this schema: placeholders name grid parameters, batch, order and order_seed are neither a condition nor a grid parameter, a cell's name is used once and a condition of a cell is not a grid parameter, conditions_from and digests names are not conditions or grid parameters, a service of lifetime cell needs order cells, a grid parameter is not also a condition, the grid has at most 1000 cells, prediction names are unique and are neither an observation the runner records nor any prediction's `of`, `of` is a number this spec's runs record on this system, the units of a prediction and its `of` are the same or both memory units, and observe names are unique and are neither an observation the runner records nor a prediction's name (with copies, nor is NAME_median, NAME_max or NAME_sum of a number).",
         "type": "object",
         "required": ["spec", "measurement", "timeout", "repeat"],
-        "anyOf": [{ "required": ["command"] }, { "required": ["service"] }],
+        "anyOf": [{ "required": ["command"] }, { "required": ["service"] }, { "required": ["cell"], "properties": { "cell": { "items": { "required": ["command"] } } } }],
         "allOf": [
             { "not": { "required": ["copies", "grid"], "properties": { "grid": { "required": [COPIES] } } } },
             {
@@ -1205,7 +1512,8 @@ pub fn schema() -> Json {
                 "not": { "anyOf": [{ "required": ["service"] }, { "required": ["http"] }, { "required": ["prediction"] }] },
                 "properties": { "conditions": { "not": { "required": [COPIES] } } },
             },
-            "observe": { "required": ["command"] },
+            "observe": { "anyOf": [{ "required": ["command"] }, { "required": ["cell"], "properties": { "cell": { "items": { "required": ["command"] } } } }] },
+            "seed": { "required": ["order"], "properties": { "order": { "const": "shuffled" } } },
         },
         "additionalProperties": false,
         "properties": {
@@ -1304,6 +1612,44 @@ pub fn schema() -> Json {
                 },
             },
             "group": { "type": "string", "pattern": "^([A-Za-z0-9_.-]|\\{[A-Za-z0-9_.-]+\\})+$", "description": "The group of the runs; placeholders allowed. Default: the grid values joined by `_`." },
+            "setup": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^([^{}]|\\{\\{|\\}\\})*$" },
+                "description": "A command run once, before the first run, and not timed (ADR 0026). No placeholders. A setup that fails stops the spec with setup_failed." },
+            "prepare": { "type": "array", "minItems": 1, "items": { "type": "string" },
+                "description": "A command run before every run, warm-up runs included, and not timed (ADR 0026). Placeholders as in command. One that fails makes its run not pass." },
+            "cleanup": { "type": "array", "minItems": 1, "items": { "type": "string" },
+                "description": "A command run after every run, passed or not, and not timed (ADR 0026). Placeholders as in command. One that fails makes its run not pass." },
+            "env": {
+                "type": "object", "additionalProperties": { "type": "string" },
+                "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+                "description": "Variables given to the command, prepare and cleanup (ADR 0026). Values may hold placeholders. A cell's env wins.",
+            },
+            "cell": {
+                "type": "array", "minItems": 1,
+                "description": "Named variants (ADR 0026): each name is a value of the parameter `cell`, usable as {cell} and in the default group; with a grid, crossed with it. A cell may have its own command, env, prepare and conditions. Names are unique; a grid parameter named cell is not allowed with them.",
+                "items": {
+                    "type": "object", "required": ["name"], "additionalProperties": false,
+                    "properties": {
+                        "name": { "type": "string", "pattern": "^[A-Za-z0-9_.-]{1,128}$" },
+                        "command": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "The cell's command, in place of the spec's." },
+                        "env": { "type": "object", "additionalProperties": { "type": "string" }, "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" } },
+                        "prepare": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "The cell's prepare, in place of the spec's." },
+                        "conditions": { "type": "object", "additionalProperties": { "type": "string" }, "propertyNames": { "pattern": "^[A-Za-z0-9_.-]{1,128}$" } },
+                    },
+                },
+            },
+            "order": { "enum": ["cells", "interleaved", "shuffled"],
+                "description": "cells (default): every run of a cell, then the next. interleaved: round after round, each round every cell once. shuffled: as interleaved, each round in an order drawn from the seed (ADR 0026). Recorded as the condition order. Not interleaved or shuffled with a service of lifetime cell." },
+            "seed": { "type": "integer", "minimum": 0, "description": "The seed of a shuffled order; without it the runner draws one. Recorded as the condition order_seed. Only with order = \"shuffled\"." },
+            "conditions_from": {
+                "type": "object", "propertyNames": { "pattern": "^[A-Za-z0-9_.-]{1,128}$" },
+                "additionalProperties": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^([^{}]|\\{\\{|\\}\\})*$" } },
+                "description": "Conditions read once at the start (ADR 0026): each command's standard output, trimmed, is the value of the condition of its name. No placeholders. One that fails stops the spec with setup_failed.",
+            },
+            "digests": {
+                "type": "object", "propertyNames": { "pattern": "^[A-Za-z0-9_.-]{1,121}$" },
+                "additionalProperties": { "type": "string", "minLength": 1 },
+                "description": "Files whose SHA-256 is read at the start (ADR 0026): the condition NAME_sha256 for each. A file that cannot be read stops the spec with setup_failed.",
+            },
             "conditions": {
                 "type": "object", "additionalProperties": { "type": "string" },
                 "propertyNames": { "pattern": "^[A-Za-z0-9_.-]{1,128}$" },
@@ -1701,6 +2047,39 @@ unit = "GiB"
 [grid]
 model = ["devstral-q3ks", "qwen-q4"]
 "#;
+
+    const WORKFLOW: &str = r#"
+spec = 1
+measurement = "build"
+command = ["make"]
+timeout = "10m"
+repeat = 3
+setup = ["./setup.sh"]
+prepare = ["./prepare.sh"]
+cleanup = ["./cleanup.sh"]
+order = "shuffled"
+seed = 7
+env = { CARGO_TERM_COLOR = "never" }
+conditions_from = { kernel = ["uname", "-r"] }
+digests = { runner = "target/release/runner" }
+
+[[cell]]
+name = "host"
+command = ["./host.sh"]
+env = { MODE = "host" }
+prepare = ["./fresh.sh"]
+conditions = { place = "host" }
+
+[[cell]]
+name = "guest"
+"#;
+
+    /// The same, for the workflow fields of ADR 0026.
+    #[test]
+    fn the_schema_and_the_parser_agree_on_the_workflow_fields() {
+        let checked = agree_on_every_one_field_change(WORKFLOW);
+        assert!(checked > 50, "only {checked} changes checked");
+    }
 
     fn agree_on_every_one_field_change(base_text: &str) -> usize {
         let validator = jsonschema::validator_for(&schema()).expect("a valid schema");
@@ -2382,6 +2761,144 @@ image = ["small"]
             let value = serde_json::to_value(toml::from_str::<toml::Table>(&text).unwrap()).unwrap();
             assert!(Spec::parse(&text).is_err(), "{text}");
             assert!(!validator.is_valid(&value), "the schema accepts {text}");
+        }
+    }
+
+    // ---- the workflow of ADR 0026 ----
+
+    #[test]
+    fn cells_are_a_parameter_with_their_own_command_env_prepare_and_conditions() {
+        let spec = Spec::parse(WORKFLOW).expect("a valid spec");
+        let cells = spec.cells().unwrap();
+        assert_eq!(cells.len(), 2);
+        let host = &cells[0];
+        assert_eq!(spec.group_for(host).unwrap().as_deref(), Some("host"));
+        assert_eq!(spec.command_for(host).unwrap().unwrap(), ["./host.sh"]);
+        assert_eq!(spec.prepare_for(host).unwrap().unwrap(), ["./fresh.sh"]);
+        assert_eq!(
+            spec.env_for(host).unwrap(),
+            [
+                ("CARGO_TERM_COLOR".to_string(), "never".to_string()),
+                ("MODE".to_string(), "host".to_string())
+            ]
+        );
+        assert_eq!(
+            spec.conditions_for(host).get("place").map(String::as_str),
+            Some("host")
+        );
+        assert_eq!(
+            spec.conditions_for(host).get("cell").map(String::as_str),
+            Some("host")
+        );
+        let guest = &cells[1];
+        assert_eq!(
+            spec.command_for(guest).unwrap().unwrap(),
+            ["make"],
+            "the spec's command"
+        );
+        assert_eq!(spec.prepare_for(guest).unwrap().unwrap(), ["./prepare.sh"]);
+        assert_eq!(spec.cleanup_for(guest).unwrap().unwrap(), ["./cleanup.sh"]);
+        assert_eq!(spec.setup().unwrap(), ["./setup.sh"]);
+        assert_eq!(spec.order, SpecOrder::Shuffled { seed: Some(7) });
+        assert_eq!(
+            spec.conditions_from,
+            [(
+                "kernel".to_string(),
+                vec!["uname".to_string(), "-r".to_string()]
+            )]
+        );
+        assert_eq!(
+            spec.digests,
+            [("runner".to_string(), "target/release/runner".to_string())]
+        );
+    }
+
+    #[test]
+    fn cells_cross_a_grid_and_fill_placeholders_in_env_and_steps() {
+        let text = format!(
+            "{BASE}prepare = [\"cp\", \"{{cell}}\", \"{{size}}\"]\nenv = {{ SIZE = \"{{size}}\" }}\n[[cell]]\nname = \"a\"\n[[cell]]\nname = \"b\"\n[grid]\nsize = [1, 2]\n"
+        );
+        let spec = Spec::parse(&text).expect("a valid spec");
+        let cells = spec.cells().unwrap();
+        assert_eq!(cells.len(), 4);
+        assert_eq!(
+            spec.prepare_for(&cells[3]).unwrap().unwrap(),
+            ["cp", "b", "2"]
+        );
+        assert_eq!(
+            spec.env_for(&cells[3]).unwrap(),
+            [("SIZE".to_string(), "2".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_spec_without_a_command_needs_one_in_every_cell() {
+        let without = "spec = 1\nmeasurement = \"m\"\ntimeout = \"5s\"\nrepeat = 1\n";
+        let all = format!("{without}[[cell]]\nname = \"a\"\ncommand = [\"x\"]\n[[cell]]\nname = \"b\"\ncommand = [\"y\"]\n");
+        assert!(Spec::parse(&all).expect("valid").has_command());
+        let one =
+            format!("{without}[[cell]]\nname = \"a\"\ncommand = [\"x\"]\n[[cell]]\nname = \"b\"\n");
+        assert!(Spec::parse(&one).is_err());
+    }
+
+    #[test]
+    fn the_runners_conditions_and_clashes_are_refused() {
+        for bad in [
+            "conditions = { batch = \"x\" }\n",
+            "conditions = { order = \"x\" }\n",
+            "[grid]\norder_seed = [1]\n",
+            "conditions_from = { batch = [\"x\"] }\n",
+        ] {
+            assert!(Spec::parse(&format!("{BASE}{bad}")).is_err(), "{bad}");
+        }
+        let two = format!("{BASE}[[cell]]\nname = \"a\"\n[[cell]]\nname = \"a\"\n");
+        assert!(Spec::parse(&two).is_err(), "two cells of one name");
+        let grid_cell = format!("{BASE}[[cell]]\nname = \"a\"\n[grid]\ncell = [\"b\"]\n");
+        assert!(Spec::parse(&grid_cell).is_err());
+        let clash = format!(
+            "{BASE}digests = {{ runner = \"f\" }}\nconditions = {{ runner_sha256 = \"x\" }}\n"
+        );
+        assert_eq!(
+            Spec::parse(&clash),
+            Err(SpecError::NameClash("runner_sha256".into()))
+        );
+    }
+
+    #[test]
+    fn setup_and_conditions_from_have_no_placeholders_and_seed_needs_shuffled() {
+        assert!(Spec::parse(&format!(
+            "{BASE}setup = [\"x\", \"{{m}}\"]\n[grid]\nm = [1]\n"
+        ))
+        .is_err());
+        assert!(Spec::parse(&format!(
+            "{BASE}conditions_from = {{ k = [\"{{m}}\"] }}\n[grid]\nm = [1]\n"
+        ))
+        .is_err());
+        assert!(Spec::parse(&format!("{BASE}seed = 3\n")).is_err());
+        assert!(Spec::parse(&format!("{BASE}order = \"interleaved\"\nseed = 3\n")).is_err());
+        let shuffled = Spec::parse(&format!("{BASE}order = \"shuffled\"\n")).unwrap();
+        assert_eq!(shuffled.order, SpecOrder::Shuffled { seed: None });
+        assert_eq!(Spec::parse(BASE).unwrap().order, SpecOrder::Cells);
+    }
+
+    #[test]
+    fn a_cell_service_needs_the_cells_order() {
+        let service =
+            "[service]\ncommand = [\"./s\"]\nready = \"http://h.test/\"\nready_timeout = \"5s\"\n";
+        assert!(Spec::parse(&format!("{BASE}order = \"interleaved\"\n{service}")).is_err());
+        assert!(Spec::parse(&format!(
+            "{BASE}order = \"interleaved\"\n{service}lifetime = \"run\"\n"
+        ))
+        .is_ok());
+    }
+
+    #[test]
+    fn an_env_name_is_a_variable_name() {
+        for bad in ["\"1A\"", "\"A-B\"", "\"\""] {
+            assert!(
+                Spec::parse(&format!("{BASE}env = {{ {bad} = \"x\" }}\n")).is_err(),
+                "{bad}"
+            );
         }
     }
 }

@@ -26,6 +26,65 @@ pub fn machine_conditions() -> Conditions {
     .collect()
 }
 
+/// More of the machine's conditions (ADR 0026), read where the system offers them and left out where
+/// it does not: `cpu` (the processor's name), `cpus` (logical processors), `memory_bytes` and
+/// `os_version`. On macOS they come from `sysctl` and `sw_vers`, started through `program`; on Linux
+/// from `/proc/cpuinfo`, `/proc/meminfo` and `/etc/os-release`. A failure leaves a condition out:
+/// it never fails a measurement.
+pub fn machine_details(program: &dyn Program) -> Conditions {
+    let mut found = Conditions::new();
+    if let Ok(cpus) = std::thread::available_parallelism() {
+        found.insert("cpus".to_string(), cpus.get().to_string());
+    }
+    let run = |argv: &[&str]| -> Option<String> {
+        let argv: Vec<std::ffi::OsString> = argv.iter().map(std::ffi::OsString::from).collect();
+        let execution = Start::from_argv(&argv)
+            .and_then(|start| program.execute(&start, Some(std::time::Duration::from_secs(5))))
+            .ok()?;
+        let text = String::from_utf8_lossy(&execution.stdout)
+            .trim()
+            .to_string();
+        (execution.code == Some(0) && !text.is_empty()).then_some(text)
+    };
+    if cfg!(target_os = "macos") {
+        let pairs = [
+            ("cpu", run(&["sysctl", "-n", "machdep.cpu.brand_string"])),
+            ("memory_bytes", run(&["sysctl", "-n", "hw.memsize"])),
+            ("os_version", run(&["sw_vers", "-productVersion"])),
+        ];
+        for (key, value) in pairs {
+            if let Some(value) = value {
+                found.insert(key.to_string(), value);
+            }
+        }
+    } else if cfg!(target_os = "linux") {
+        let read = |path: &str| std::fs::read_to_string(path).ok();
+        if let Some(cpu) = read("/proc/cpuinfo").and_then(|text| field(&text, "model name", ':')) {
+            found.insert("cpu".to_string(), cpu);
+        }
+        if let Some(kib) = read("/proc/meminfo")
+            .and_then(|text| field(&text, "MemTotal", ':'))
+            .and_then(|value| value.trim_end_matches("kB").trim().parse::<u64>().ok())
+        {
+            found.insert("memory_bytes".to_string(), (kib * 1024).to_string());
+        }
+        if let Some(name) =
+            read("/etc/os-release").and_then(|text| field(&text, "PRETTY_NAME", '='))
+        {
+            found.insert("os_version".to_string(), name.trim_matches('"').to_string());
+        }
+    }
+    found
+}
+
+/// The value of the first line `KEY<sep>VALUE` of `text`, trimmed.
+fn field(text: &str, key: &str, separator: char) -> Option<String> {
+    text.lines().find_map(|line| {
+        let (name, value) = line.split_once(separator)?;
+        (name.trim() == key).then(|| value.trim().to_string())
+    })
+}
+
 /// Reads a run from a command's standard output. The output must be UTF-8 text in the JSON form.
 pub fn read_run(stdout: &[u8], recorded_at_ms: i64) -> Result<RunData, JsonError> {
     let text = std::str::from_utf8(stdout)

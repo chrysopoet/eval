@@ -10,6 +10,13 @@ A run is, in order: its predictors, its service (with `lifetime = "run"`), its c
 
 A run fails when the command exits with a code other than 0, is stopped at its time limit, prints something that is not a run (with `[[observe]]`: output that is not JSON, or a pointer that finds nothing or a value of another kind; the reason names each such pointer), or uses an observation name the runner records or a prediction's name; when the service is not ready; when the body file cannot be read or is over the limit; when the request answers outside 2xx; or when a predictor fails. A run that fails is recorded too, with `passed` false. `summary` and `compare` leave a failed run out of every observation but `passed` unless `--include-failed` is given ([ADR 0018](../../docs/adr/0018-summary-reads-the-runs-that-passed.md)).
 
+## Untimed steps, order and batches
+
+- **`setup`** runs once before the first run; **`prepare`** before every run, warm-up runs included; **`cleanup`** after every run, passed or not. None is timed, and each gets the spec's `env` ([ADR 0026](../../docs/adr/0026-a-measurement-workflow-without-wrappers.md)).
+- **A failing `setup`**, a failing command of `conditions_from`, or a file of `digests` that cannot be read is `RunnerError::SetupFailed`, before anything is recorded. A failing `prepare` skips the command, and the run is recorded as not passed; a failing `cleanup` makes the run not pass.
+- **Order:** with `order = "cells"` each cell's runs come together, as before; otherwise warm-up rounds and then recorded rounds, by `ledgerbook::workflow::run_order`.
+- **Every run records** `batch` (the caller's `Runner::batch`), `order`, `order_seed` when shuffled, `git_commit` and `git_dirty` when the spec's folder (`Runner::spec_dir`) is in a git repository, and the spec's `conditions_from` and `digests`.
+
 ## Observations
 
 `ledgerbook schema` lists, under `observations`, what the runner records with every run: each name, its unit, its direction, when it is recorded, `os`, the only system it is recorded on when it is not every system (`service_peak_footprint`: `macos`), and `copies`, whether a spec with copies records it (`with`), one without (`without`), or both. The list is the table `RECORDED`, and a test keeps it equal to what a run records, with copies and without ([ADR 0006](../../docs/adr/0006-spec-and-runner.md), [ADR 0007](../../docs/adr/0007-observers.md), [ADR 0008](../../docs/adr/0008-services.md), [ADR 0024](../../docs/adr/0024-concurrent-copies.md)). It also lists, under `combined`, the table `COMBINED`: the suffixes of the copies' numbers, combined (below).

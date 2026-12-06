@@ -8,6 +8,7 @@ mod workspace;
 
 pub use workspace::{locate_store, WorkspaceStore, FILE_NAME, PRODUCT};
 
+use std::collections::BTreeSet;
 use std::fmt::Display;
 use std::path::Path;
 
@@ -18,8 +19,9 @@ use ledgerbook_json as json;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value as Json;
 
-/// The schema this build reads and writes. A newer file is refused, never changed.
-const SCHEMA_VERSION: i64 = 1;
+/// The schema this build reads and writes. A newer file is refused, never changed. Version 2 adds the
+/// table of tags (ADR 0026); a file of version 1 is upgraded in place, and keeps every run.
+const SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS runs (
@@ -32,6 +34,11 @@ const SCHEMA: &str = "
         raw            TEXT
     );
     CREATE INDEX IF NOT EXISTS runs_by_measurement ON runs (measurement, grp);
+    CREATE TABLE IF NOT EXISTS tags (
+        run_id INTEGER NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+        tag    TEXT NOT NULL,
+        PRIMARY KEY (run_id, tag)
+    );
 ";
 
 const COLUMNS: &str = "id, measurement, grp, recorded_at_ms, conditions, observations, raw";
@@ -82,6 +89,8 @@ impl SqliteStore {
             });
         }
         conn.execute_batch(SCHEMA).map_err(unreachable)?;
+        conn.pragma_update(None, "foreign_keys", true)
+            .map_err(unreachable)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)
             .map_err(unreachable)?;
         Ok(Self { conn })
@@ -195,13 +204,14 @@ impl RunStore for SqliteStore {
         let rows = statement
             .query_map(params![filter.measurement, filter.group], read_row)
             .map_err(unreachable)?;
+        let tagged = self.tagged_with(&filter.without_tags)?;
         let mut runs = Vec::new();
         for row in rows {
             if filter.limit.is_some_and(|limit| runs.len() >= limit) {
                 break;
             }
             let run = to_run(row.map_err(unreachable)?)?;
-            if filter.matches(&run) {
+            if filter.matches(&run) && !tagged.contains(&run.id.0) {
                 runs.push(run);
             }
         }
@@ -210,6 +220,102 @@ impl RunStore for SqliteStore {
         }
         Ok(runs)
     }
+
+    fn delete(&mut self, ids: &[RunId]) -> Result<usize, StoreError> {
+        let tx = self.conn.transaction().map_err(unreachable)?;
+        check_all(&tx, ids)?;
+        let mut removed = 0;
+        for id in ids {
+            tx.execute("DELETE FROM tags WHERE run_id = ?1", params![id.0])
+                .map_err(unreachable)?;
+            removed += tx
+                .execute("DELETE FROM runs WHERE id = ?1", params![id.0])
+                .map_err(unreachable)?;
+        }
+        tx.commit().map_err(unreachable)?;
+        Ok(removed)
+    }
+
+    fn tag(&mut self, ids: &[RunId], tag: &str) -> Result<usize, StoreError> {
+        let tx = self.conn.transaction().map_err(unreachable)?;
+        check_all(&tx, ids)?;
+        let mut added = 0;
+        for id in ids {
+            added += tx
+                .execute(
+                    "INSERT OR IGNORE INTO tags (run_id, tag) VALUES (?1, ?2)",
+                    params![id.0, tag],
+                )
+                .map_err(unreachable)?;
+        }
+        tx.commit().map_err(unreachable)?;
+        Ok(added)
+    }
+
+    fn untag(&mut self, ids: &[RunId], tag: &str) -> Result<usize, StoreError> {
+        let tx = self.conn.transaction().map_err(unreachable)?;
+        let mut taken = 0;
+        for id in ids {
+            taken += tx
+                .execute(
+                    "DELETE FROM tags WHERE run_id = ?1 AND tag = ?2",
+                    params![id.0, tag],
+                )
+                .map_err(unreachable)?;
+        }
+        tx.commit().map_err(unreachable)?;
+        Ok(taken)
+    }
+
+    fn tags_of(&self, id: RunId) -> Result<BTreeSet<String>, StoreError> {
+        check_all(&self.conn, &[id])?;
+        let mut statement = self
+            .conn
+            .prepare("SELECT tag FROM tags WHERE run_id = ?1 ORDER BY tag")
+            .map_err(unreachable)?;
+        let tags = statement
+            .query_map(params![id.0], |row| row.get::<_, String>(0))
+            .map_err(unreachable)?
+            .collect::<Result<BTreeSet<_>, _>>()
+            .map_err(unreachable)?;
+        Ok(tags)
+    }
+}
+
+impl SqliteStore {
+    /// The ids of the runs that carry any of `tags`.
+    fn tagged_with(&self, tags: &[String]) -> Result<BTreeSet<i64>, StoreError> {
+        let mut found = BTreeSet::new();
+        let mut statement = self
+            .conn
+            .prepare("SELECT run_id FROM tags WHERE tag = ?1")
+            .map_err(unreachable)?;
+        for tag in tags {
+            let ids = statement
+                .query_map(params![tag], |row| row.get::<_, i64>(0))
+                .map_err(unreachable)?;
+            for id in ids {
+                found.insert(id.map_err(unreachable)?);
+            }
+        }
+        Ok(found)
+    }
+}
+
+/// Refuses with `NotFound` the first id that names no run.
+fn check_all(conn: &Connection, ids: &[RunId]) -> Result<(), StoreError> {
+    for id in ids {
+        let there: Option<i64> = conn
+            .query_row("SELECT id FROM runs WHERE id = ?1", params![id.0], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(unreachable)?;
+        if there.is_none() {
+            return Err(StoreError::NotFound(*id));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -239,6 +345,38 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    /// A store of schema version 1, written before tags (ADR 0026), opens, keeps its runs, and takes
+    /// tags; its version becomes 2.
+    #[test]
+    fn a_store_of_version_1_is_upgraded_and_keeps_its_runs() {
+        let path =
+            std::env::temp_dir().join(format!("ledgerbook-upgrade-test-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE runs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, measurement TEXT NOT NULL, grp TEXT,
+                    recorded_at_ms INTEGER NOT NULL, conditions TEXT NOT NULL,
+                    observations TEXT NOT NULL, raw TEXT);
+                 INSERT INTO runs (measurement, grp, recorded_at_ms, conditions, observations)
+                 VALUES ('m', 'g', 1, '{}', '[{\"name\":\"x\",\"kind\":\"flag\",\"value\":true}]');",
+            )
+            .unwrap();
+            conn.pragma_update(None, "user_version", 1).unwrap();
+        }
+        let mut store = SqliteStore::open(&path).unwrap();
+        assert_eq!(store.list(&Filter::default()).unwrap().len(), 1);
+        assert_eq!(store.tag(&[RunId(1)], "kept").unwrap(), 1);
+        let version: i64 = store
+            .conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 2);
+        drop(store);
+        let _ = std::fs::remove_file(&path);
+    }
+
     #[test]
     fn a_newer_schema_is_refused_not_changed() {
         let path =
@@ -253,7 +391,7 @@ mod tests {
             result,
             Err(StoreError::UnsupportedSchema {
                 found: 99,
-                supported: 1
+                supported: 2
             })
         ));
         let _ = std::fs::remove_file(&path);

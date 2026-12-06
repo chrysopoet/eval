@@ -16,3 +16,4 @@ serde_json.workspace = true
 
 [dev-dependencies]
 ledgerbook-testkit = { path = "../ledgerbook-testkit" }
+tempfile = "3"

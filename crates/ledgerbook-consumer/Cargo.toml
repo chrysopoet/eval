@@ -17,3 +17,4 @@ ledgerbook-spec = { path = "../ledgerbook-spec" }
 ledgerbook-sqlite = { path = "../ledgerbook-sqlite" }
 workroom.workspace = true
 workroom-fs.workspace = true
+tempfile = "3"

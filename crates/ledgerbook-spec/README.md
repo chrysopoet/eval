@@ -78,6 +78,15 @@ copies = [1, 4, 8]
 | `copies` | no | How many copies of the command each run starts at once: a whole number from 1 to 64. Or a grid parameter named `copies` with such values, not both. Not with `[service]`, `[http]` or `[[prediction]]` ([ADR 0024](../../docs/adr/0024-concurrent-copies.md)) |
 | `[[observe]]` | no | A value read from the command's output, a JSON document of any shape, and recorded as one observation. With entries, the output is not read as a run. Not without a command ([ADR 0025](../../docs/adr/0025-observations-read-from-a-commands-json.md)) |
 | `[grid]` | no | The parameters, each a list of strings, integers, floats or booleans |
+| `setup` | no | A command run once, before the first run, not timed. No placeholders. One that fails stops the spec (`setup_failed`) ([ADR 0026](../../docs/adr/0026-a-measurement-workflow-without-wrappers.md)) |
+| `prepare`, `cleanup` | no | Commands run before and after every run (warm-up runs too), not timed. Placeholders allowed. One that fails makes its run not pass |
+| `env` | no | Variables for the command and its steps, such as `{ CARGO_TERM_COLOR = "never" }`. Values may hold placeholders |
+| `[[cell]]` | no | Named variants: each `name` is a value of the parameter `cell` (`{cell}`, and the default group), crossed with the grid. A cell may have its own `command`, `env`, `prepare` and `conditions`. Without a top-level `command`, every cell needs one |
+| `order`, `seed` | no | `cells` (default), `interleaved` (round after round, every cell once a round) or `shuffled` (each round drawn from `seed`, or from one the runner draws). Recorded as the conditions `order` and `order_seed`. A service of lifetime `cell` needs `cells` |
+| `[conditions_from]` | no | Conditions read once at the start: each command's trimmed output, such as `{ kernel = ["uname", "-r"] }` |
+| `[digests]` | no | Files whose SHA-256 is recorded at the start, as the condition `NAME_sha256`, such as `{ runner = "target/release/runner" }`; relative to the spec's folder |
+
+The runner records `batch`, `order` and `order_seed` itself, so a spec may not use them as names.
 
 | `[service]` field | Required | Meaning |
 |---|---|---|

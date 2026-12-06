@@ -20,6 +20,12 @@
 //! own, released together, and records one run for them: the time until the last ended, the spread
 //! of the copies' times, how many passed, and the median, the largest and the sum of each number
 //! every passing copy gave in one unit (ADR 0024).
+//!
+//! ADR 0026: a spec's `setup` runs once before the first run, its `prepare` before every run and
+//! its `cleanup` after every run, none of them timed; its `env` is given to the command and to
+//! those steps; its runs go cell by cell, round by round, or shuffled by a seed; and every run
+//! records its batch, its order, and the conditions read at the start (the source's commit, the
+//! spec's `conditions_from` and `digests`).
 
 // Every public item is documented: a product that depends on ledgerbook reads this API in rustdoc.
 #![warn(missing_docs)]
@@ -39,9 +45,11 @@ use ledgerbook::error::RecordError;
 use ledgerbook::store::{record, RunStore};
 use ledgerbook::summary::spread;
 use ledgerbook::unit::{convert, convertible};
+use ledgerbook::workflow::{run_order, Order, BATCH};
 use ledgerbook_run::{command_line, read_run};
 use ledgerbook_spec::{
-    BodySource, Cell, CellRequest, Lifetime, ObserveKind, PredictionSpec, Spec, SpecError, VERSION,
+    sha256_hex, BodySource, Cell, CellRequest, Lifetime, ObserveKind, PredictionSpec, Spec,
+    SpecError, SpecOrder, VERSION,
 };
 
 /// The method of the request the [`HttpClient`] port sends, as the spec gives it.
@@ -367,6 +375,9 @@ pub enum RunnerError {
     ServiceNotStarted(ampoule::Error),
     /// A run could not be stored.
     Record(RecordError),
+    /// What runs once before the first run failed (ADR 0026): the spec's `setup`, a command of its
+    /// `conditions_from`, or a file of its `digests`. Nothing was recorded.
+    SetupFailed(String),
     /// The user interrupted. What was running was stopped; the runs recorded before stay.
     Interrupted,
 }
@@ -384,6 +395,7 @@ impl fmt::Display for RunnerError {
                 "the service could not be started: {error}; the runs before it are recorded"
             ),
             Self::Record(error) => write!(f, "{error}"),
+            Self::SetupFailed(reason) => write!(f, "{reason}; nothing was recorded"),
             Self::Interrupted => write!(
                 f,
                 "interrupted; what was running is stopped and the runs before it are recorded"
@@ -608,6 +620,19 @@ pub struct Runner<'a> {
     pub poll: Duration,
     /// Whether the user interrupted. Checked between attempts and while a service starts.
     pub interrupted: &'a dyn Fn() -> bool,
+    /// The batch this run of the spec is (ADR 0026), recorded as the condition `batch`.
+    pub batch: String,
+    /// The seed of a shuffled order when the spec gives none, recorded as `order_seed`.
+    pub seed: u64,
+    /// The folder of the spec file, for the source's conditions (`git_commit`, `git_dirty`) and the
+    /// paths of `digests`; `None` reads neither from a repository and takes paths as they are.
+    pub spec_dir: Option<std::path::PathBuf>,
+}
+
+/// What one spec's runs share, read before the first run (ADR 0026).
+struct Shared {
+    /// The conditions read at the start, and the runner's own: batch, order, seed.
+    conditions: Conditions,
 }
 
 impl Runner<'_> {
@@ -623,46 +648,258 @@ impl Runner<'_> {
         check(spec)?;
         let cells = spec.cells()?;
         let total = cells.len();
+        let order = match spec.order {
+            SpecOrder::Cells => Order::Cells,
+            SpecOrder::Interleaved => Order::Interleaved,
+            SpecOrder::Shuffled { seed } => Order::Shuffled {
+                seed: seed.unwrap_or(self.seed),
+            },
+        };
+        let shared = self.start(spec, order)?;
         let mut recorded = Vec::new();
-        for (index, cell) in cells.iter().enumerate() {
-            let position = index + 1;
+        if order == Order::Cells {
+            for (index, cell) in cells.iter().enumerate() {
+                let position = index + 1;
+                let argv = spec.command_for(cell)?.map(to_os);
+                // With a cell lifetime the service is up for the whole cell. It is stopped when this
+                // value is dropped: at the end of the cell, or on any error.
+                let service = match spec.service.as_ref().map(|service| service.lifetime) {
+                    Some(Lifetime::Cell) => Some(self.bring_up(spec, cell)?),
+                    _ => None,
+                };
+                for warmup in 1..=spec.warmup {
+                    self.go_steps(spec, cell, argv.as_deref(), service.as_ref())?;
+                    progress(&format!(
+                        "cell {position}/{total} warm-up {warmup}/{}",
+                        spec.warmup
+                    ));
+                }
+                for repetition in 1..=spec.repeat {
+                    let attempt = self.go_steps(spec, cell, argv.as_deref(), service.as_ref())?;
+                    recorded.push(self.keep(
+                        spec,
+                        cell,
+                        argv.as_deref(),
+                        attempt,
+                        &shared,
+                        store,
+                        progress,
+                        (position, total, repetition),
+                    )?);
+                }
+            }
+            return Ok(recorded);
+        }
+        // Round by round (ADR 0026): the warm-up rounds, then the recorded ones. A service lives for
+        // one run here, since a spec with a cell's service needs the cells order.
+        for (index, warmup) in run_order(cells.len(), spec.warmup, order) {
+            let argv = spec.command_for(&cells[index])?.map(to_os);
+            self.go_steps(spec, &cells[index], argv.as_deref(), None)?;
+            progress(&format!(
+                "cell {}/{total} warm-up {warmup}/{}",
+                index + 1,
+                spec.warmup
+            ));
+        }
+        for (index, repetition) in run_order(cells.len(), spec.repeat, order) {
+            let cell = &cells[index];
             let argv = spec.command_for(cell)?.map(to_os);
-            // With a cell lifetime the service is up for the whole cell. It is stopped when this
-            // value is dropped: at the end of the cell, or on any error.
-            let shared = match spec.service.as_ref().map(|service| service.lifetime) {
-                Some(Lifetime::Cell) => Some(self.bring_up(spec, cell)?),
-                _ => None,
-            };
-            for warmup in 1..=spec.warmup {
-                self.go(spec, cell, argv.as_deref(), shared.as_ref())?;
-                progress(&format!(
-                    "cell {position}/{total} warm-up {warmup}/{}",
-                    spec.warmup
-                ));
-            }
-            for repetition in 1..=spec.repeat {
-                let attempt = self.go(spec, cell, argv.as_deref(), shared.as_ref())?;
-                let reason = attempt.reason();
-                let passed = reason.is_none();
-                let data = self.run_data(spec, cell, argv.as_deref(), attempt)?;
-                let id = record(store, data).map_err(RunnerError::Record)?;
-                progress(&format!(
-                    "cell {position}/{total} run {repetition}/{}: {} recorded as {}",
-                    spec.repeat,
-                    match &reason {
-                        None => "passed".to_string(),
-                        Some(reason) => format!("not passed ({reason})"),
-                    },
-                    id.0
-                ));
-                recorded.push(RecordedRun {
-                    id,
-                    cell: position,
-                    passed,
-                });
-            }
+            let attempt = self.go_steps(spec, cell, argv.as_deref(), None)?;
+            recorded.push(self.keep(
+                spec,
+                cell,
+                argv.as_deref(),
+                attempt,
+                &shared,
+                store,
+                progress,
+                (index + 1, total, repetition),
+            )?);
         }
         Ok(recorded)
+    }
+
+    /// Records one attempt and reports it.
+    #[allow(clippy::too_many_arguments)]
+    fn keep(
+        &self,
+        spec: &Spec,
+        cell: &Cell,
+        argv: Option<&[OsString]>,
+        attempt: Attempt,
+        shared: &Shared,
+        store: &mut dyn RunStore,
+        progress: &mut dyn FnMut(&str),
+        (position, total, repetition): (usize, usize, u32),
+    ) -> Result<RecordedRun, RunnerError> {
+        let reason = attempt.reason();
+        let passed = reason.is_none();
+        let mut data = self.run_data(spec, cell, argv, attempt)?;
+        for (key, value) in &shared.conditions {
+            data.conditions
+                .entry(key.clone())
+                .or_insert_with(|| value.clone());
+        }
+        let id = record(store, data).map_err(RunnerError::Record)?;
+        progress(&format!(
+            "cell {position}/{total} run {repetition}/{}: {} recorded as {}",
+            spec.repeat,
+            match &reason {
+                None => "passed".to_string(),
+                Some(reason) => format!("not passed ({reason})"),
+            },
+            id.0
+        ));
+        Ok(RecordedRun {
+            id,
+            cell: position,
+            passed,
+        })
+    }
+
+    /// What runs once before the first run (ADR 0026): the source's conditions, the spec's
+    /// `conditions_from` and `digests`, then its `setup`. Any failure but the source's stops the
+    /// spec before anything is recorded.
+    fn start(&self, spec: &Spec, order: Order) -> Result<Shared, RunnerError> {
+        let mut conditions = Conditions::new();
+        conditions.insert(BATCH.to_string(), self.batch.clone());
+        conditions.insert("order".to_string(), order.name().to_string());
+        if let Order::Shuffled { seed } = order {
+            conditions.insert("order_seed".to_string(), seed.to_string());
+        }
+        if let Some(dir) = &self.spec_dir {
+            let git = |args: &[&str]| -> Option<String> {
+                let mut argv: Vec<OsString> = vec!["git".into(), "-C".into(), dir.into()];
+                argv.extend(args.iter().map(OsString::from));
+                let execution = Start::from_argv(&argv)
+                    .and_then(|start| self.program.execute(&start, Some(spec.timeout)))
+                    .ok()?;
+                (execution.code == Some(0)).then(|| {
+                    String::from_utf8_lossy(&execution.stdout)
+                        .trim()
+                        .to_string()
+                })
+            };
+            if let Some(commit) = git(&["rev-parse", "HEAD"]).filter(|c| !c.is_empty()) {
+                conditions.insert("git_commit".to_string(), commit);
+                if let Some(status) = git(&["status", "--porcelain"]) {
+                    conditions.insert("git_dirty".to_string(), (!status.is_empty()).to_string());
+                }
+            }
+        }
+        for (name, argv) in &spec.conditions_from {
+            let execution = Start::from_argv(&to_os(argv.clone()))
+                .and_then(|start| self.program.execute(&start, Some(spec.timeout)));
+            match execution {
+                Err(ampoule::Error::Interrupted) => return Err(RunnerError::Interrupted),
+                Err(error) => {
+                    return Err(RunnerError::SetupFailed(format!(
+                        "the command of conditions_from.{name} could not be started: {error}"
+                    )))
+                }
+                Ok(execution) if execution.timed_out || execution.code != Some(0) => {
+                    return Err(RunnerError::SetupFailed(format!(
+                        "the command of conditions_from.{name} {}",
+                        ended(&execution, spec.timeout)
+                    )))
+                }
+                Ok(execution) => {
+                    let value = String::from_utf8_lossy(&execution.stdout)
+                        .trim()
+                        .to_string();
+                    conditions.insert(name.clone(), value);
+                }
+            }
+        }
+        for (name, path) in &spec.digests {
+            let path = match &self.spec_dir {
+                Some(dir) => dir.join(path),
+                None => std::path::PathBuf::from(path),
+            };
+            let bytes = std::fs::read(&path).map_err(|error| {
+                RunnerError::SetupFailed(format!(
+                    "digests.{name}: {} cannot be read ({error})",
+                    path.display()
+                ))
+            })?;
+            conditions.insert(format!("{name}_sha256"), sha256_hex(&bytes));
+        }
+        if let Some(argv) = spec.setup() {
+            let start = Start::from_argv(&to_os(argv)).map_err(|error| {
+                RunnerError::SetupFailed(format!("the setup could not be started: {error}"))
+            })?;
+            let start = with_env(start, &spec.env_for(&Cell { params: vec![] })?);
+            match self.program.execute(&start, Some(spec.timeout)) {
+                Err(ampoule::Error::Interrupted) => return Err(RunnerError::Interrupted),
+                Err(error) => {
+                    return Err(RunnerError::SetupFailed(format!(
+                        "the setup could not be started: {error}"
+                    )))
+                }
+                Ok(execution) if execution.timed_out || execution.code != Some(0) => {
+                    return Err(RunnerError::SetupFailed(format!(
+                        "the setup {}",
+                        ended(&execution, spec.timeout)
+                    )))
+                }
+                Ok(_) => {}
+            }
+        }
+        Ok(Shared { conditions })
+    }
+
+    /// One attempt with the spec's untimed steps around it (ADR 0026): its `prepare`, which must
+    /// succeed for the command to run, then the attempt, then its `cleanup`, whatever came of it.
+    fn go_steps(
+        &self,
+        spec: &Spec,
+        cell: &Cell,
+        argv: Option<&[OsString]>,
+        shared: Option<&Bring>,
+    ) -> Result<Attempt, RunnerError> {
+        if (self.interrupted)() {
+            return Err(RunnerError::Interrupted);
+        }
+        let env = spec.env_for(cell)?;
+        let prepared = match spec.prepare_for(cell)? {
+            Some(prepare) => self.step("prepare", prepare, &env, spec.timeout)?,
+            None => None,
+        };
+        let mut attempt = match prepared {
+            Some(reason) => Attempt::not_run(reason, vec![]),
+            None => self.go(spec, cell, argv, shared)?,
+        };
+        if let Some(cleanup) = spec.cleanup_for(cell)? {
+            if let Some(reason) = self.step("cleanup", cleanup, &env, spec.timeout)? {
+                attempt.outcome = match attempt.outcome {
+                    Ok(_) => Err(reason),
+                    Err(earlier) => Err(format!("{earlier}; {reason}")),
+                };
+            }
+        }
+        Ok(attempt)
+    }
+
+    /// Runs an untimed step and says why it failed, or `None` when it succeeded. Only an
+    /// interruption stops the spec.
+    fn step(
+        &self,
+        what: &str,
+        argv: Vec<String>,
+        env: &[(String, String)],
+        limit: Duration,
+    ) -> Result<Option<String>, RunnerError> {
+        let executed = Start::from_argv(&to_os(argv))
+            .map(|start| with_env(start, env))
+            .and_then(|start| self.program.execute(&start, Some(limit)));
+        Ok(match executed {
+            Err(ampoule::Error::Interrupted) => return Err(RunnerError::Interrupted),
+            Err(error) => Some(format!("the {what} could not be started: {error}")),
+            Ok(execution) if execution.timed_out || execution.code != Some(0) => {
+                Some(format!("the {what} {}", ended(&execution, limit)))
+            }
+            Ok(_) => None,
+        })
     }
 
     /// One attempt: the predictors, then the run. With a run lifetime the service is started before
@@ -812,13 +1049,16 @@ impl Runner<'_> {
         };
         match (argv, spec.copies_for(cell)?) {
             (Some(argv), Some(copies)) => {
-                let (wall, outcome, copied) = self.copies(spec, argv, copies)?;
+                let env = spec.env_for(cell)?;
+                let (wall, outcome, copied) = self.copies(spec, argv, copies, &env)?;
                 attempt.elapsed = Some(wall);
                 attempt.outcome = outcome;
                 attempt.copies = Some(copied);
             }
             (Some(argv), None) => {
+                let env = spec.env_for(cell)?;
                 let execution = Start::from_argv(argv)
+                    .map(|start| with_env(start, &env))
                     .and_then(|start| self.program.execute(&start, Some(spec.timeout)))
                     .map_err(started)?;
                 attempt.elapsed = Some(execution.elapsed);
@@ -848,7 +1088,13 @@ impl Runner<'_> {
     /// Starts `copies` copies of the command, each on a thread of its own, releases them together,
     /// and waits until every one has ended or been stopped at the spec's time limit (ADR 0024). A copy
     /// that cannot be started stops the spec, as a command does; an interruption stops it too.
-    fn copies(&self, spec: &Spec, argv: &[OsString], copies: u32) -> Result<Copies, RunnerError> {
+    fn copies(
+        &self,
+        spec: &Spec,
+        argv: &[OsString],
+        copies: u32,
+        env: &[(String, String)],
+    ) -> Result<Copies, RunnerError> {
         let gate = Gate::default();
         let program = self.program;
         let limit = spec.timeout;
@@ -856,7 +1102,7 @@ impl Runner<'_> {
             let mut copies_running = Vec::new();
             for _ in 0..copies {
                 let spawned = thread::Builder::new().spawn_scoped(scope, || {
-                    let start = Start::from_argv(argv);
+                    let start = Start::from_argv(argv).map(|start| with_env(start, env));
                     if !gate.wait() {
                         return None;
                     }
@@ -1147,6 +1393,27 @@ fn read_execution(spec: &Spec, execution: &Execution) -> Result<Printed, String>
 }
 
 /// The error of a command that could not be run to its end.
+/// A start with the spec's variables (ADR 0026).
+fn with_env(start: Start, env: &[(String, String)]) -> Start {
+    env.iter()
+        .fold(start, |start, (name, value)| start.env(name, value))
+}
+
+/// How a command that did not succeed ended, for a reason: its time limit, its exit code, or a signal.
+fn ended(execution: &Execution, limit: Duration) -> String {
+    if execution.timed_out {
+        format!(
+            "was stopped after its time limit of {}",
+            describe_timeout(limit)
+        )
+    } else {
+        match execution.code {
+            Some(code) => format!("exited with code {code}"),
+            None => "was killed by a signal".to_string(),
+        }
+    }
+}
+
 fn started(error: ampoule::Error) -> RunnerError {
     match error {
         ampoule::Error::Interrupted => RunnerError::Interrupted,
@@ -1329,6 +1596,7 @@ mod tests {
     use super::*;
 
     /// A program that answers from a script, one reply per start, and records what it was asked.
+    #[derive(Clone)]
     enum Reply {
         Finished {
             stdout: &'static str,
@@ -1424,6 +1692,8 @@ mod tests {
         predictors: Mutex<BTreeMap<String, VecDeque<Reply>>>,
         /// "start <command>", "predict <program>", "run" and "stop", in the order they happened.
         events: Arc<Mutex<Vec<String>>>,
+        /// The variables each executed program was given, in order.
+        envs: Mutex<Vec<Vec<(String, String)>>>,
     }
 
     impl Scripted {
@@ -1505,6 +1775,18 @@ mod tests {
                 return Self::reply(replies.pop_front().unwrap_or(ok(r#"{"total": 2}"#)));
             }
             self.calls.lock().unwrap().push((words, limit));
+            self.envs.lock().unwrap().push(
+                start
+                    .env_changes()
+                    .iter()
+                    .filter_map(|(k, v)| {
+                        Some((
+                            k.to_string_lossy().into_owned(),
+                            v.as_ref()?.to_string_lossy().into_owned(),
+                        ))
+                    })
+                    .collect(),
+            );
             self.events.lock().unwrap().push("run".to_string());
             match self.replies.lock().unwrap().pop_front() {
                 Some(reply) => Self::reply(reply),
@@ -1590,6 +1872,9 @@ mod tests {
             http,
             poll: Duration::ZERO,
             interrupted: &|| false,
+            batch: "b1".to_string(),
+            seed: 1,
+            spec_dir: None,
         }
     }
 
@@ -3422,5 +3707,246 @@ mod tests {
                 "{of} in {unit} should be refused"
             );
         }
+    }
+
+    // ---- the workflow of ADR 0026 ----
+
+    fn workflow(extra: &str) -> Spec {
+        Spec::parse(&format!(
+            "spec = 1\nmeasurement = \"build\"\ncommand = [\"bench\", \"{{model}}\"]\ntimeout = \"10m\"\nrepeat = 2\n{extra}\n[grid]\nmodel = [\"a\", \"b\"]\n"
+        ))
+        .expect("a valid spec")
+    }
+
+    fn took_ms(millis: u64) -> Reply {
+        Reply::Took {
+            stdout: OUTPUT.to_string(),
+            millis,
+        }
+    }
+
+    fn programs(program: &Scripted) -> Vec<String> {
+        program
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(words, _)| words.join(" "))
+            .collect()
+    }
+
+    fn wall_times(store: &InMemoryStore) -> Vec<f64> {
+        store
+            .list(&Filter::default())
+            .unwrap()
+            .iter()
+            .map(|run| {
+                run.data
+                    .observations
+                    .iter()
+                    .find_map(|o| match (&o.name[..], &o.value) {
+                        ("wall_time", Value::Number { value, .. }) => Some(*value),
+                        _ => None,
+                    })
+                    .unwrap()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn prepare_and_cleanup_run_around_every_run_and_are_not_timed() {
+        // prepare (9 s), command (250 ms), cleanup (7 s), four times.
+        let program = Scripted::with(
+            (0..4)
+                .flat_map(|_| [took_ms(9_000), took_ms(250), took_ms(7_000)])
+                .collect(),
+        );
+        let mut store = InMemoryStore::default();
+        let spec = workflow("prepare = [\"fresh\", \"{model}\"]\ncleanup = [\"tidy\"]");
+        run_all(&spec, &program, &mut store).unwrap();
+        assert_eq!(
+            programs(&program)[..3],
+            ["fresh a", "bench a", "tidy"],
+            "prepare, the command, cleanup"
+        );
+        assert_eq!(wall_times(&store), [250.0; 4], "only the command is timed");
+    }
+
+    #[test]
+    fn a_prepare_that_fails_skips_the_command_and_a_cleanup_that_fails_fails_the_run() {
+        let failed = Reply::Finished {
+            stdout: "",
+            code: Some(3),
+            timed_out: false,
+        };
+        let program = Scripted::with(vec![
+            failed.clone(),
+            ok(""),
+            ok(OUTPUT),
+            ok(OUTPUT),
+            failed,
+            ok(OUTPUT),
+            ok(OUTPUT),
+            ok(""),
+            ok(OUTPUT),
+            ok(OUTPUT),
+            ok(""),
+        ]);
+        let mut store = InMemoryStore::default();
+        let spec = workflow("prepare = [\"fresh\"]\ncleanup = [\"tidy\"]");
+        let recorded = run_all(&spec, &program, &mut store).unwrap();
+        assert_eq!(
+            recorded.iter().map(|r| r.passed).collect::<Vec<_>>(),
+            [false, false, true, true]
+        );
+        assert_eq!(
+            programs(&program)[..2],
+            ["fresh", "tidy"],
+            "the command did not run after a failed prepare; the cleanup did"
+        );
+    }
+
+    #[test]
+    fn setup_runs_once_and_one_that_fails_records_nothing() {
+        let program = Scripted::with((0..5).map(|_| ok(OUTPUT)).collect());
+        let mut store = InMemoryStore::default();
+        run_all(&workflow("setup = [\"warm\"]"), &program, &mut store).unwrap();
+        let calls = programs(&program);
+        assert_eq!(calls[0], "warm");
+        assert_eq!(calls.iter().filter(|c| *c == "warm").count(), 1);
+
+        let failing = Scripted::with(vec![Reply::Finished {
+            stdout: "",
+            code: Some(1),
+            timed_out: false,
+        }]);
+        let mut empty = InMemoryStore::default();
+        let error = run_all(&workflow("setup = [\"warm\"]"), &failing, &mut empty).unwrap_err();
+        assert!(matches!(error, RunnerError::SetupFailed(_)), "{error}");
+        assert!(empty.list(&Filter::default()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn interleaved_runs_go_round_by_round_and_record_their_order_and_batch() {
+        let program = Scripted::with((0..4).map(|_| ok(OUTPUT)).collect());
+        let mut store = InMemoryStore::default();
+        run_all(&workflow("order = \"interleaved\""), &program, &mut store).unwrap();
+        assert_eq!(
+            programs(&program),
+            ["bench a", "bench b", "bench a", "bench b"]
+        );
+        let run = store.get(RunId(1)).unwrap();
+        assert_eq!(
+            run.data.conditions.get("order").map(String::as_str),
+            Some("interleaved")
+        );
+        assert_eq!(
+            run.data.conditions.get("batch").map(String::as_str),
+            Some("b1")
+        );
+        assert_eq!(run.data.conditions.get("order_seed"), None);
+    }
+
+    #[test]
+    fn shuffled_runs_use_the_spec_seed_or_the_runners_and_record_it() {
+        let program = Scripted::with((0..4).map(|_| ok(OUTPUT)).collect());
+        let mut store = InMemoryStore::default();
+        run_all(
+            &workflow("order = \"shuffled\"\nseed = 42"),
+            &program,
+            &mut store,
+        )
+        .unwrap();
+        let run = store.get(RunId(1)).unwrap();
+        assert_eq!(
+            run.data.conditions.get("order_seed").map(String::as_str),
+            Some("42")
+        );
+        let expected: Vec<String> = run_order(2, 2, Order::Shuffled { seed: 42 })
+            .iter()
+            .map(|(cell, _)| format!("bench {}", ["a", "b"][*cell]))
+            .collect();
+        assert_eq!(programs(&program), expected);
+
+        let unseeded = Scripted::with((0..4).map(|_| ok(OUTPUT)).collect());
+        let mut store = InMemoryStore::default();
+        run_all(&workflow("order = \"shuffled\""), &unseeded, &mut store).unwrap();
+        let run = store.get(RunId(1)).unwrap();
+        assert_eq!(
+            run.data.conditions.get("order_seed").map(String::as_str),
+            Some("1"),
+            "the runner's seed"
+        );
+    }
+
+    #[test]
+    fn the_variables_reach_the_command_and_its_steps_and_a_cell_has_its_own_command() {
+        let program = Scripted::with((0..6).map(|_| ok(OUTPUT)).collect());
+        let mut store = InMemoryStore::default();
+        let spec = Spec::parse(
+            "spec = 1\nmeasurement = \"m\"\ncommand = [\"bench\"]\ntimeout = \"1m\"\nrepeat = 1\nprepare = [\"fresh\"]\nenv = { MODE = \"{cell}\" }\n[[cell]]\nname = \"docker\"\ncommand = [\"docker-run\"]\nenv = { EXTRA = \"1\" }\nconditions = { place = \"vm\" }\n[[cell]]\nname = \"host\"\n",
+        )
+        .unwrap();
+        run_all(&spec, &program, &mut store).unwrap();
+        assert_eq!(
+            programs(&program),
+            ["fresh", "docker-run", "fresh", "bench"]
+        );
+        let envs = program.envs.lock().unwrap().clone();
+        assert_eq!(
+            envs[1],
+            [
+                ("EXTRA".to_string(), "1".to_string()),
+                ("MODE".to_string(), "docker".to_string())
+            ]
+        );
+        assert_eq!(envs[0], envs[1], "prepare has the same variables");
+        assert_eq!(envs[3], [("MODE".to_string(), "host".to_string())]);
+        let runs = store.list(&Filter::default()).unwrap();
+        assert_eq!(runs[0].data.group.as_deref(), Some("docker"));
+        assert_eq!(
+            runs[0].data.conditions.get("place").map(String::as_str),
+            Some("vm")
+        );
+        assert_eq!(runs[1].data.group.as_deref(), Some("host"));
+    }
+
+    #[test]
+    fn conditions_are_read_at_the_start_from_commands_and_files() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("runner.bin"), b"abc").unwrap();
+        let program = Scripted::with(
+            std::iter::once(ok("6.12\n"))
+                .chain((0..4).map(|_| ok(OUTPUT)))
+                .collect(),
+        );
+        let mut store = InMemoryStore::default();
+        let spec = workflow("conditions_from = { kernel = [\"uname\", \"-r\"] }\ndigests = { runner = \"runner.bin\" }");
+        let mut runner = runner(&program);
+        runner.spec_dir = None;
+        let cwd_file = dir.path().join("runner.bin");
+        let spec_text = format!(
+            "spec = 1\nmeasurement = \"build\"\ncommand = [\"bench\", \"{{model}}\"]\ntimeout = \"10m\"\nrepeat = 2\nconditions_from = {{ kernel = [\"uname\", \"-r\"] }}\ndigests = {{ runner = \"{}\" }}\n[grid]\nmodel = [\"a\", \"b\"]\n",
+            cwd_file.display()
+        );
+        let _ = spec;
+        let spec = Spec::parse(&spec_text).unwrap();
+        runner.run(&spec, &mut store, &mut |_| {}).unwrap();
+        let run = store.get(RunId(1)).unwrap();
+        assert_eq!(
+            run.data.conditions.get("kernel").map(String::as_str),
+            Some("6.12")
+        );
+        assert_eq!(
+            run.data.conditions.get("runner_sha256").map(String::as_str),
+            Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        );
+
+        let missing = Spec::parse(&spec_text.replace("runner.bin", "not-there.bin")).unwrap();
+        let none = Scripted::with(vec![ok("6.12\n")]);
+        let error = runner_with(&none, &NoHttp)
+            .run(&missing, &mut InMemoryStore::default(), &mut |_| {})
+            .unwrap_err();
+        assert!(matches!(error, RunnerError::SetupFailed(_)), "{error}");
     }
 }

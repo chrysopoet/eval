@@ -27,8 +27,15 @@ pub fn recorded(id: RunId) -> Answer {
     }
 }
 
-/// The runs listed, and whether more matched than are shown.
-pub fn runs(runs: &[Run], truncated: bool) -> Answer {
+/// A run's JSON with its tags (ADR 0026).
+fn with_tags(run: &Run, tags: &std::collections::BTreeSet<String>) -> Json {
+    let mut value = run_json::run_to_json(run);
+    value["tags"] = json!(tags.iter().collect::<Vec<_>>());
+    value
+}
+
+/// The runs listed, with their tags, and whether more matched than are shown.
+pub fn runs(runs: &[Run], tags: &[std::collections::BTreeSet<String>], truncated: bool) -> Answer {
     let mut text = String::new();
     for run in runs {
         let group = run.data.group.as_deref().unwrap_or("-");
@@ -42,14 +49,18 @@ pub fn runs(runs: &[Run], truncated: bool) -> Answer {
             observations.join("  ")
         );
     }
-    let all: Vec<Json> = runs.iter().map(run_json::run_to_json).collect();
+    let all: Vec<Json> = runs
+        .iter()
+        .zip(tags)
+        .map(|(run, tags)| with_tags(run, tags))
+        .collect();
     Answer {
         text,
         json: json!({ "runs": all, "truncated": truncated }),
     }
 }
 
-pub fn run(run: &Run) -> Answer {
+pub fn run(run: &Run, tags: &std::collections::BTreeSet<String>) -> Answer {
     let data = &run.data;
     let mut text = String::new();
     let _ = writeln!(text, "run {}", run.id.0);
@@ -64,9 +75,16 @@ pub fn run(run: &Run) -> Answer {
     for observation in &data.observations {
         let _ = writeln!(text, "  {}", describe(observation));
     }
+    if !tags.is_empty() {
+        let _ = writeln!(
+            text,
+            "tags: {}",
+            tags.iter().cloned().collect::<Vec<_>>().join(", ")
+        );
+    }
     Answer {
         text,
-        json: run_json::run_to_json(run),
+        json: with_tags(run, tags),
     }
 }
 
@@ -168,8 +186,8 @@ pub fn spec_checked(measurement: &str, warmup: u32, repeat: u32, cells: Vec<Json
     }
 }
 
-/// The runs a spec recorded, with how many passed.
-pub fn spec_run(recorded: &[RecordedRun]) -> Answer {
+/// The runs a spec recorded, with how many passed, and their batch.
+pub fn spec_run(recorded: &[RecordedRun], batch: &str) -> Answer {
     let passed = recorded.iter().filter(|run| run.passed).count();
     let not_passed = recorded.len() - passed;
     let runs: Vec<Json> = recorded
@@ -178,11 +196,162 @@ pub fn spec_run(recorded: &[RecordedRun]) -> Answer {
         .collect();
     Answer {
         text: format!(
-            "recorded {} runs: {passed} passed, {not_passed} not passed\n",
+            "recorded {} runs: {passed} passed, {not_passed} not passed, batch {batch}\n",
             recorded.len()
         ),
-        json: json!({ "runs": runs, "passed": passed, "not_passed": not_passed }),
+        json: json!({ "runs": runs, "passed": passed, "not_passed": not_passed, "batch": batch }),
     }
+}
+
+/// A report (ADR 0026): one row per group, as text, as Markdown, or as JSON.
+pub fn report(
+    observation: &str,
+    baseline: Option<&str>,
+    rows: &[ledgerbook::workflow::ReportRow],
+    markdown: bool,
+) -> Answer {
+    let cell = |row: &ledgerbook::workflow::ReportRow| {
+        let number = row.summary.number.as_ref();
+        let median = number.map_or("-".to_string(), |n| number_text(n.spread.median));
+        let range = number.map_or("-".to_string(), |n| {
+            format!(
+                "{}–{}",
+                number_text(n.spread.min),
+                number_text(n.spread.max)
+            )
+        });
+        let unit = number.map_or(String::new(), |n| n.unit.clone());
+        let n = number.map_or(0, |n| n.spread.count);
+        let against = match (row.percent, row.within_spread) {
+            (Some(percent), Some(within)) => format!(
+                "{}{}% ({})",
+                if percent >= 0.0 { "+" } else { "" },
+                number_text((percent * 10.0).round() / 10.0),
+                if within { "within the noise" } else { "apart" }
+            ),
+            (None, Some(within)) => (if within { "within the noise" } else { "apart" }).to_string(),
+            _ if Some(row.summary.key.as_str()) == baseline => "baseline".to_string(),
+            _ => "-".to_string(),
+        };
+        let drift = match row.drifted {
+            Some(true) => "drifted",
+            _ => "",
+        };
+        (
+            row.summary.key.clone(),
+            n,
+            median,
+            range,
+            unit,
+            against,
+            drift,
+        )
+    };
+    let mut text = String::new();
+    if markdown {
+        let _ = writeln!(
+            text,
+            "| Group | n | Median | Range | Unit | Against {} | Drift |",
+            baseline.unwrap_or("-")
+        );
+        let _ = writeln!(text, "|---|---|---|---|---|---|---|");
+        for row in rows {
+            let (key, n, median, range, unit, against, drift) = cell(row);
+            let _ = writeln!(
+                text,
+                "| {key} | {n} | {median} | {range} | {unit} | {against} | {drift} |"
+            );
+        }
+    } else {
+        for row in rows {
+            let (key, n, median, range, unit, against, drift) = cell(row);
+            let _ = writeln!(
+                text,
+                "{key}\tn={n}\tmedian={median}\trange={range}\t{unit}\t{against}{}",
+                if drift.is_empty() {
+                    String::new()
+                } else {
+                    format!("\t{drift}")
+                }
+            );
+        }
+    }
+    let json_rows: Vec<Json> = rows
+        .iter()
+        .map(|row| {
+            json!({
+                "group": group_json(&row.summary),
+                "percent": row.percent,
+                "within_spread": row.within_spread,
+                "drifted": row.drifted,
+            })
+        })
+        .collect();
+    Answer {
+        text,
+        json: json!({ "observation": observation, "baseline": baseline, "rows": json_rows }),
+    }
+}
+
+/// What `tag` did.
+pub fn tagged(tag: &str, removed: bool, runs: usize, changed: usize) -> Answer {
+    let verb = if removed { "taken off" } else { "put on" };
+    Answer {
+        text: format!("tag {tag} {verb} {changed} of {runs} runs\n"),
+        json: json!({ "tag": tag, "removed": removed, "runs": runs, "changed": changed }),
+    }
+}
+
+/// What `rm` did.
+pub fn removed(count: usize) -> Answer {
+    Answer {
+        text: format!("removed {count} runs\n"),
+        json: json!({ "removed": count }),
+    }
+}
+
+/// A job that `spec run --background` started.
+pub fn job_started(job: &crate::jobs::Job) -> Answer {
+    Answer {
+        text: format!(
+            "started job {}; its output is in {}; follow it with `ledgerbook status {}`\n",
+            job.id,
+            job.log.display(),
+            job.id
+        ),
+        json: job.json(),
+    }
+}
+
+/// One job, for `status JOB`.
+pub fn job(job: &crate::jobs::Job) -> Answer {
+    Answer {
+        text: job_line(job),
+        json: job.json(),
+    }
+}
+
+/// Every job, for `status`.
+pub fn jobs(jobs: &[crate::jobs::Job]) -> Answer {
+    Answer {
+        text: jobs.iter().map(job_line).collect(),
+        json: json!({ "jobs": jobs.iter().map(crate::jobs::Job::json).collect::<Vec<_>>() }),
+    }
+}
+
+fn job_line(job: &crate::jobs::Job) -> String {
+    let state = match job.exit {
+        None => "running".to_string(),
+        Some(code) => format!("finished, exit {code}"),
+    };
+    format!(
+        "{}\t{state}\t{} passed, {} not passed\t{}\t{}\n",
+        job.id,
+        job.passed,
+        job.not_passed,
+        job.spec,
+        job.last.as_deref().unwrap_or("")
+    )
 }
 
 fn group_json(group: &GroupSummary) -> Json {

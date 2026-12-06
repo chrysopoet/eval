@@ -38,6 +38,10 @@
                 "spec_name_clash",
                 "spec_unreadable",
                 "service_not_started",
+                "setup_failed",
+                "not_confirmed",
+                "no_batch",
+                "no_such_job",
                 "interrupted",
                 "no_command",
                 "command_not_started",
@@ -212,6 +216,73 @@
       ],
       "type": "object"
     },
+    "job": {
+      "additionalProperties": false,
+      "description": "A job of `spec run --background` (ADR 0026).",
+      "properties": {
+        "exit": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "description": "The job's exit code, once finished.",
+              "type": "integer"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "last": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "description": "The last line of its output.",
+              "type": "string"
+            }
+          ]
+        },
+        "log": {
+          "description": "The file with the job's output.",
+          "type": "string"
+        },
+        "not_passed": {
+          "type": "integer"
+        },
+        "passed": {
+          "type": "integer"
+        },
+        "spec": {
+          "description": "The spec file's path.",
+          "type": "string"
+        },
+        "started_ms": {
+          "type": "integer"
+        },
+        "state": {
+          "description": "running until the job has written its end.",
+          "enum": [
+            "running",
+            "finished"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "spec",
+        "log",
+        "started_ms",
+        "state",
+        "exit",
+        "last",
+        "passed",
+        "not_passed"
+      ],
+      "type": "object"
+    },
     "observation": {
       "description": "A stored observation. Numbers always carry their direction.",
       "oneOf": [
@@ -362,6 +433,13 @@
         },
         "recorded_at_ms": {
           "type": "integer"
+        },
+        "tags": {
+          "description": "The run's tags (ADR 0026), in order. Always present in list and show.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -381,6 +459,20 @@
           "items": {
             "additionalProperties": false,
             "properties": {
+              "cleanup": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "description": "The untimed step after each run (ADR 0026).",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ]
+              },
               "command": {
                 "anyOf": [
                   {
@@ -405,6 +497,13 @@
                     "type": "integer"
                   }
                 ]
+              },
+              "env": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "The variables of the cell's command and steps.",
+                "type": "object"
               },
               "group": {
                 "anyOf": [
@@ -432,6 +531,20 @@
                 "description": "Each prediction's predictor, by its name.",
                 "type": "object"
               },
+              "prepare": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "description": "The untimed step before each run (ADR 0026).",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ]
+              },
               "service": {
                 "anyOf": [
                   {
@@ -452,7 +565,10 @@
               "command",
               "service",
               "copies",
-              "predictions"
+              "predictions",
+              "prepare",
+              "cleanup",
+              "env"
             ],
             "type": "object"
           },
@@ -483,6 +599,10 @@
     "spec_run": {
       "additionalProperties": false,
       "properties": {
+        "batch": {
+          "description": "The batch of these runs (ADR 0026), the condition batch of each; --batch selects them.",
+          "type": "string"
+        },
         "not_passed": {
           "type": "integer"
         },
@@ -516,7 +636,8 @@
       "required": [
         "runs",
         "passed",
-        "not_passed"
+        "not_passed",
+        "batch"
       ],
       "type": "object"
     }
@@ -898,6 +1019,91 @@
     "record": {
       "$ref": "#/$defs/recorded"
     },
+    "report": {
+      "additionalProperties": false,
+      "description": "One row per group (ADR 0026): the group's summary as summary gives it, and against the baseline the difference of medians in percent of the baseline's median and whether the spreads overlap; null for the baseline, without a baseline, or without numbers. drifted: whether the earlier and later halves of the group's runs, by time, do not overlap; null with fewer than four numbers.",
+      "properties": {
+        "baseline": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "observation": {
+          "type": "string"
+        },
+        "rows": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "drifted": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "boolean"
+                  }
+                ]
+              },
+              "group": {
+                "$ref": "#/$defs/group"
+              },
+              "percent": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ]
+              },
+              "within_spread": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "boolean"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "group",
+              "percent",
+              "within_spread",
+              "drifted"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "observation",
+        "baseline",
+        "rows"
+      ],
+      "type": "object"
+    },
+    "rm": {
+      "additionalProperties": false,
+      "properties": {
+        "removed": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "removed"
+      ],
+      "type": "object"
+    },
     "run": {
       "$ref": "#/$defs/recorded"
     },
@@ -909,6 +1115,28 @@
     },
     "spec_run": {
       "$ref": "#/$defs/spec_run"
+    },
+    "spec_run_background": {
+      "$ref": "#/$defs/job"
+    },
+    "status": {
+      "additionalProperties": false,
+      "description": "Every job, the oldest first; `status JOB` prints one job as status_job.",
+      "properties": {
+        "jobs": {
+          "items": {
+            "$ref": "#/$defs/job"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "jobs"
+      ],
+      "type": "object"
+    },
+    "status_job": {
+      "$ref": "#/$defs/job"
     },
     "summary": {
       "additionalProperties": false,
@@ -926,6 +1154,33 @@
       "required": [
         "observation",
         "groups"
+      ],
+      "type": "object"
+    },
+    "tag": {
+      "additionalProperties": false,
+      "properties": {
+        "changed": {
+          "description": "On how many it was put, or from how many taken.",
+          "type": "integer"
+        },
+        "removed": {
+          "description": "Whether the tag was taken off (--remove).",
+          "type": "boolean"
+        },
+        "runs": {
+          "description": "How many runs were named.",
+          "type": "integer"
+        },
+        "tag": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tag",
+        "removed",
+        "runs",
+        "changed"
       ],
       "type": "object"
     }
@@ -995,6 +1250,20 @@
         "required": [
           "service"
         ]
+      },
+      {
+        "properties": {
+          "cell": {
+            "items": {
+              "required": [
+                "command"
+              ]
+            }
+          }
+        },
+        "required": [
+          "cell"
+        ]
       }
     ],
     "dependentSchemas": {
@@ -1029,13 +1298,101 @@
         }
       },
       "observe": {
+        "anyOf": [
+          {
+            "required": [
+              "command"
+            ]
+          },
+          {
+            "properties": {
+              "cell": {
+                "items": {
+                  "required": [
+                    "command"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "cell"
+            ]
+          }
+        ]
+      },
+      "seed": {
+        "properties": {
+          "order": {
+            "const": "shuffled"
+          }
+        },
         "required": [
-          "command"
+          "order"
         ]
       }
     },
-    "description": "A TOML file. `ledgerbook spec run FILE` runs it over its grid; each run is recorded. Rules across fields are checked when the spec is read and are not in this schema: placeholders name grid parameters, a grid parameter is not also a condition, the grid has at most 1000 cells, prediction names are unique and are neither an observation the runner records nor any prediction's `of`, `of` is a number this spec's runs record on this system, the units of a prediction and its `of` are the same or both memory units, and observe names are unique and are neither an observation the runner records nor a prediction's name (with copies, nor is NAME_median, NAME_max or NAME_sum of a number).",
+    "description": "A TOML file. `ledgerbook spec run FILE` runs it over its grid; each run is recorded. Rules across fields are checked when the spec is read and are not in this schema: placeholders name grid parameters, batch, order and order_seed are neither a condition nor a grid parameter, a cell's name is used once and a condition of a cell is not a grid parameter, conditions_from and digests names are not conditions or grid parameters, a service of lifetime cell needs order cells, a grid parameter is not also a condition, the grid has at most 1000 cells, prediction names are unique and are neither an observation the runner records nor any prediction's `of`, `of` is a number this spec's runs record on this system, the units of a prediction and its `of` are the same or both memory units, and observe names are unique and are neither an observation the runner records nor a prediction's name (with copies, nor is NAME_median, NAME_max or NAME_sum of a number).",
     "properties": {
+      "cell": {
+        "description": "Named variants (ADR 0026): each name is a value of the parameter `cell`, usable as {cell} and in the default group; with a grid, crossed with it. A cell may have its own command, env, prepare and conditions. Names are unique; a grid parameter named cell is not allowed with them.",
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "description": "The cell's command, in place of the spec's.",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "conditions": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "propertyNames": {
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+              },
+              "type": "object"
+            },
+            "env": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "propertyNames": {
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+              },
+              "type": "object"
+            },
+            "name": {
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+              "type": "string"
+            },
+            "prepare": {
+              "description": "The cell's prepare, in place of the spec's.",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "minItems": 1,
+        "type": "array"
+      },
+      "cleanup": {
+        "description": "A command run after every run, passed or not, and not timed (ADR 0026). Placeholders as in command. One that fails makes its run not pass.",
+        "items": {
+          "type": "string"
+        },
+        "minItems": 1,
+        "type": "array"
+      },
       "command": {
         "description": "The program and its arguments; no shell. `{name}` is replaced by the cell's value of grid parameter `name`. It may be left out when the spec has a service: the run is then the service, its request and its predictions.",
         "items": {
@@ -1054,11 +1411,47 @@
         },
         "type": "object"
       },
+      "conditions_from": {
+        "additionalProperties": {
+          "items": {
+            "pattern": "^([^{}]|\\{\\{|\\}\\})*$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "description": "Conditions read once at the start (ADR 0026): each command's standard output, trimmed, is the value of the condition of its name. No placeholders. One that fails stops the spec with setup_failed.",
+        "propertyNames": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+        },
+        "type": "object"
+      },
       "copies": {
         "description": "How many copies of the command each run starts at once, released together (ADR 0024). One run is recorded for them, and copies is a condition of it. Not with a grid parameter named copies, a service, http or a prediction; copies is not also a condition.",
         "maximum": 64,
         "minimum": 1,
         "type": "integer"
+      },
+      "digests": {
+        "additionalProperties": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "description": "Files whose SHA-256 is read at the start (ADR 0026): the condition NAME_sha256 for each. A file that cannot be read stops the spec with setup_failed.",
+        "propertyNames": {
+          "pattern": "^[A-Za-z0-9_.-]{1,121}$"
+        },
+        "type": "object"
+      },
+      "env": {
+        "additionalProperties": {
+          "type": "string"
+        },
+        "description": "Variables given to the command, prepare and cleanup (ADR 0026). Values may hold placeholders. A cell's env wins.",
+        "propertyNames": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "type": "object"
       },
       "grid": {
         "additionalProperties": {
@@ -1257,6 +1650,14 @@
         },
         "type": "array"
       },
+      "order": {
+        "description": "cells (default): every run of a cell, then the next. interleaved: round after round, each round every cell once. shuffled: as interleaved, each round in an order drawn from the seed (ADR 0026). Recorded as the condition order. Not interleaved or shuffled with a service of lifetime cell.",
+        "enum": [
+          "cells",
+          "interleaved",
+          "shuffled"
+        ]
+      },
       "prediction": {
         "description": "Predictors (ADR 0015). Each runs before every run, prints JSON, and its number is recorded as a predicted observation against the run's value of `of`.",
         "items": {
@@ -1302,9 +1703,22 @@
         },
         "type": "array"
       },
+      "prepare": {
+        "description": "A command run before every run, warm-up runs included, and not timed (ADR 0026). Placeholders as in command. One that fails makes its run not pass.",
+        "items": {
+          "type": "string"
+        },
+        "minItems": 1,
+        "type": "array"
+      },
       "repeat": {
         "description": "Recorded runs per cell.",
         "minimum": 1,
+        "type": "integer"
+      },
+      "seed": {
+        "description": "The seed of a shuffled order; without it the runner draws one. Recorded as the condition order_seed. Only with order = \"shuffled\".",
+        "minimum": 0,
         "type": "integer"
       },
       "service": {
@@ -1343,6 +1757,15 @@
           "ready_timeout"
         ],
         "type": "object"
+      },
+      "setup": {
+        "description": "A command run once, before the first run, and not timed (ADR 0026). No placeholders. A setup that fails stops the spec with setup_failed.",
+        "items": {
+          "pattern": "^([^{}]|\\{\\{|\\}\\})*$",
+          "type": "string"
+        },
+        "minItems": 1,
+        "type": "array"
       },
       "spec": {
         "const": 1,

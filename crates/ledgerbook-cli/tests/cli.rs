@@ -2497,3 +2497,271 @@ mod list_limit {
         assert_eq!(sqlite.list(&filter).unwrap().len(), 3);
     }
 }
+
+// ---- the workflow of ADR 0026 ----
+
+/// Runs a spec and returns its batch, from the JSON answer.
+fn spec_batch(store: &Store, spec: &std::path::Path) -> String {
+    let ran = store.run(&["--json", "spec", "run", spec.to_str().unwrap()], "");
+    assert_eq!(code(&ran), Some(0), "{}", stderr(&ran));
+    assert_matches(&schema_document(), "spec_run", &stdout(&ran));
+    json_of(&stdout(&ran))["batch"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn a_spec_run_is_one_batch_that_report_and_list_select() {
+    let dir = spec_dir("batch");
+    let store = Store::new("batch");
+    let script = write_script(&dir, "ok", COLD_LOAD, 0);
+    let spec = write_spec(&dir, "batch", &script, "");
+    let first = spec_batch(&store, &spec);
+    let second = spec_batch(&store, &spec);
+    assert_ne!(first, second);
+    let listed = |batch: &str| {
+        let out = store.run(&["--json", "list", "--batch", batch], "");
+        assert_eq!(code(&out), Some(0), "{}", stderr(&out));
+        json_of(&stdout(&out))["runs"].as_array().unwrap().len()
+    };
+    assert_eq!(listed(&first), 4);
+    assert_eq!(listed("last"), 4);
+    assert_eq!(listed_runs(&store), 8);
+
+    let report = store.run(
+        &[
+            "--json",
+            "report",
+            "--measurement",
+            "cold-load",
+            "--observation",
+            "wall_time",
+            "--baseline",
+            "devstral",
+            "--batch",
+            "last",
+        ],
+        "",
+    );
+    assert_eq!(code(&report), Some(0), "{}", stderr(&report));
+    assert_matches(&schema_document(), "report", &stdout(&report));
+    let rows = json_of(&stdout(&report))["rows"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["group"]["runs"], 2, "only the last batch");
+    assert!(rows[0]["percent"].is_null(), "the baseline");
+    assert!(rows[1]["percent"].is_number());
+
+    let markdown = store.run(
+        &[
+            "report",
+            "--measurement",
+            "cold-load",
+            "--observation",
+            "wall_time",
+            "--baseline",
+            "devstral",
+            "--markdown",
+        ],
+        "",
+    );
+    let text = stdout(&markdown);
+    assert!(
+        text.starts_with("| Group | n | Median | Range | Unit | Against devstral | Drift |"),
+        "{text}"
+    );
+    assert!(text.contains("| devstral | 4 |"), "{text}");
+    assert!(text.contains("| baseline |"), "{text}");
+
+    let missing = store.run(
+        &[
+            "--json",
+            "report",
+            "--measurement",
+            "cold-load",
+            "--observation",
+            "wall_time",
+            "--baseline",
+            "nope",
+        ],
+        "",
+    );
+    assert_eq!(code(&missing), Some(2));
+    let none = store.run(
+        &[
+            "--json",
+            "list",
+            "--measurement",
+            "other",
+            "--batch",
+            "last",
+        ],
+        "",
+    );
+    assert_eq!(code(&none), Some(2));
+    assert!(stderr(&none).contains("\"no_batch\""), "{}", stderr(&none));
+}
+
+#[test]
+fn runs_are_tagged_left_out_and_removed_with_confirmation() {
+    let store = Store::new("tags");
+    for value in [1.0, 2.0, 3.0] {
+        store.record_ms("m", "g", value);
+    }
+    let tagged = store.run(&["--json", "tag", "--tag", "excluded", "1", "2"], "");
+    assert_eq!(code(&tagged), Some(0), "{}", stderr(&tagged));
+    assert_matches(&schema_document(), "tag", &stdout(&tagged));
+    assert_eq!(json_of(&stdout(&tagged))["changed"], 2);
+    let shown = store.run(&["--json", "show", "1"], "");
+    assert_matches(&schema_document(), "show", &stdout(&shown));
+    assert_eq!(
+        json_of(&stdout(&shown))["tags"],
+        serde_json::json!(["excluded"])
+    );
+    let without = store.run(&["--json", "list", "--without-tag", "excluded"], "");
+    assert_eq!(
+        json_of(&stdout(&without))["runs"].as_array().unwrap().len(),
+        1
+    );
+    let summary = store.run(
+        &[
+            "--json",
+            "summary",
+            "--measurement",
+            "m",
+            "--observation",
+            "prompt_ms",
+            "--without-tag",
+            "excluded",
+        ],
+        "",
+    );
+    assert_eq!(
+        json_of(&stdout(&summary))["groups"][0]["number"]["count"],
+        1
+    );
+    let untagged = store.run(&["tag", "--tag", "excluded", "--remove", "2"], "");
+    assert_eq!(code(&untagged), Some(0));
+
+    // Without a terminal and without --yes, nothing is removed.
+    let refused = store.run(&["--json", "rm", "1", "2"], "");
+    assert_eq!(code(&refused), Some(2));
+    assert!(
+        stderr(&refused).contains("\"not_confirmed\""),
+        "{}",
+        stderr(&refused)
+    );
+    assert_eq!(listed_runs(&store), 3);
+    let removed = store.run(&["--json", "rm", "--yes", "1", "2"], "");
+    assert_eq!(code(&removed), Some(0), "{}", stderr(&removed));
+    assert_matches(&schema_document(), "rm", &stdout(&removed));
+    assert_eq!(listed_runs(&store), 1);
+    let unknown = store.run(&["--json", "rm", "--yes", "99"], "");
+    assert_eq!(code(&unknown), Some(2));
+    let nothing = store.run(&["--json", "rm", "--yes"], "");
+    assert_eq!(code(&nothing), Some(2));
+}
+
+#[cfg(unix)]
+#[test]
+fn setup_prepare_and_cleanup_are_not_timed_and_a_failing_setup_records_nothing() {
+    let dir = spec_dir("steps");
+    let store = Store::new("steps");
+    let script = write_script(&dir, "ok", COLD_LOAD, 0);
+    let marks = dir.join("marks");
+    let spec = write_spec(
+        &dir,
+        "steps",
+        &script,
+        &format!(
+            "setup = ['sh', '-c', 'echo setup >> {m}']\nprepare = ['sh', '-c', 'sleep 0.3; echo prepare >> {m}']\ncleanup = ['sh', '-c', 'sleep 0.3; echo cleanup >> {m}']\norder = 'interleaved'",
+            m = marks.display()
+        ),
+    );
+    spec_batch(&store, &spec);
+    let lines = std::fs::read_to_string(&marks).unwrap();
+    assert_eq!(lines.lines().filter(|l| *l == "setup").count(), 1);
+    assert_eq!(
+        lines.lines().filter(|l| *l == "prepare").count(),
+        6,
+        "warm-up runs too"
+    );
+    assert_eq!(lines.lines().filter(|l| *l == "cleanup").count(), 6);
+    let listed = store.run(&["--json", "list"], "");
+    for run in json_of(&stdout(&listed))["runs"].as_array().unwrap() {
+        let wall = run["observations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["name"] == "wall_time")
+            .unwrap()["value"]
+            .as_f64()
+            .unwrap();
+        assert!(wall < 300.0, "the steps are not timed: {wall} ms");
+        assert_eq!(run["conditions"]["order"], "interleaved");
+        assert!(run["conditions"]["cpus"].is_string(), "{run}");
+    }
+
+    let failing = write_spec(&dir, "failing", &script, "setup = ['sh', '-c', 'exit 4']");
+    let before = listed_runs(&store);
+    let ran = store.run(&["--json", "spec", "run", failing.to_str().unwrap()], "");
+    assert_eq!(code(&ran), Some(1));
+    assert!(
+        stderr(&ran).contains("\"setup_failed\""),
+        "{}",
+        stderr(&ran)
+    );
+    assert_eq!(listed_runs(&store), before, "nothing recorded");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_background_run_is_followed_with_status_until_it_ends() {
+    let dir = spec_dir("background");
+    let store = Store::new("background");
+    let script = write_script(&dir, "ok", COLD_LOAD, 0);
+    let spec = write_spec(&dir, "background", &script, "");
+    let started = store.run(
+        &[
+            "--json",
+            "spec",
+            "run",
+            "--background",
+            spec.to_str().unwrap(),
+        ],
+        "",
+    );
+    assert_eq!(code(&started), Some(0), "{}", stderr(&started));
+    assert_matches(&schema_document(), "spec_run_background", &stdout(&started));
+    let id = json_of(&stdout(&started))["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let job = loop {
+        let status = store.run(&["--json", "status", &id], "");
+        assert_eq!(code(&status), Some(0), "{}", stderr(&status));
+        let job = json_of(&stdout(&status));
+        if job["state"] == "finished" {
+            assert_matches(&schema_document(), "status_job", &stdout(&status));
+            break job;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the job did not end: {job}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    assert_eq!(job["exit"], 0, "{job}");
+    assert_eq!(job["passed"], 4, "{job}");
+    assert_eq!(listed_runs(&store), 4);
+    let all = store.run(&["--json", "status"], "");
+    assert_matches(&schema_document(), "status", &stdout(&all));
+    let unknown = store.run(&["--json", "status", "no-such-job"], "");
+    assert_eq!(code(&unknown), Some(2));
+    let jobs = store.path.parent().unwrap().join("jobs");
+    let _ = std::fs::remove_dir_all(jobs);
+}
