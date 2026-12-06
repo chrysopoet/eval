@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 
 use ledgerbook_runner::{HttpClient, HttpReply, Method, Request};
 
-/// Requests URLs over the network, with the system's own TLS and proxy settings.
+/// Requests URLs over the network, with the environment's proxy settings. TLS offers the
+/// post-quantum hybrid key exchange X25519MLKEM768 first (ADR 0029).
 pub struct System;
 
 impl HttpClient for System {
@@ -231,5 +232,71 @@ mod tests {
             .recv_timeout(Duration::from_secs(10))
             .expect("the request arrived");
         assert!(head.starts_with("GET /v1/completions "), "{head}");
+    }
+
+    /// What a TLS server saw of the client's handshake: the key exchange group it negotiated, and
+    /// whether the client offered a key share for it at once or only after a retry.
+    struct Handshake {
+        group: Option<rustls::NamedGroup>,
+        kind: Option<rustls::HandshakeKind>,
+    }
+
+    /// Serves TLS on a local port, accepting only the post-quantum hybrid group X25519MLKEM768, and
+    /// returns the URL and what the server saw. Its certificate is self-signed, so the client
+    /// refuses it after the key exchange: the group is settled by then.
+    fn serve_tls_hybrid_only() -> (String, mpsc::Receiver<Handshake>) {
+        use std::sync::Arc;
+
+        use rustls::crypto::aws_lc_rs::{default_provider, kx_group};
+        use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+
+        let certified = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_string()])
+            .expect("a test certificate");
+        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
+            certified.signing_key.serialize_der(),
+        ));
+        let mut provider = default_provider();
+        provider.kx_groups = vec![kx_group::X25519MLKEM768];
+        let config = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .expect("TLS 1.3")
+            .with_no_client_auth()
+            .with_single_cert(vec![certified.cert.der().clone()], key)
+            .expect("a server configuration");
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind a local port");
+        let url = format!("https://{}/ready", listener.local_addr().unwrap());
+        let (sender, receiver) = mpsc::channel();
+        thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut connection =
+                    rustls::ServerConnection::new(Arc::new(config)).expect("a connection");
+                // The client ends the handshake when it refuses the certificate.
+                while connection.is_handshaking() {
+                    if connection.complete_io(&mut stream).is_err() {
+                        break;
+                    }
+                }
+                let _ = sender.send(Handshake {
+                    group: connection
+                        .negotiated_key_exchange_group()
+                        .map(|group| group.name()),
+                    kind: connection.handshake_kind(),
+                });
+            }
+        });
+        (url, receiver)
+    }
+
+    #[test]
+    fn a_tls_request_offers_the_post_quantum_hybrid_key_exchange_first() {
+        let (url, seen) = serve_tls_hybrid_only();
+        // The certificate is not trusted, so the request fails; the key exchange came before.
+        let _ = System.send(&Request::get(&url), Duration::from_secs(10));
+        let handshake = seen
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the server saw a handshake");
+        assert_eq!(handshake.group, Some(rustls::NamedGroup::X25519MLKEM768));
+        // A full handshake without a retry: the client's first message had a key share for it.
+        assert_eq!(handshake.kind, Some(rustls::HandshakeKind::Full));
     }
 }
