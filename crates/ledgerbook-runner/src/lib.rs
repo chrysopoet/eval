@@ -21,6 +21,11 @@
 //! of the copies' times, how many passed, and the median, the largest and the sum of each number
 //! every passing copy gave in one unit (ADR 0024).
 //!
+//! ADR 0030: with `output = "lines"`, the command prints a run on each line, one JSON document on
+//! each, and each line is recorded as a run of its own as soon as ampoule hands it over, so a
+//! command that is stopped keeps the runs it printed. An execution that fails adds one run that did
+//! not pass. Such runs have no `wall_time` or `peak_memory`, which belong to the process.
+//!
 //! ADR 0026: a spec's `setup` runs once before the first run, its `prepare` before every run and
 //! its `cleanup` after every run, none of them timed; its `env` is given to the command and to
 //! those steps; its runs go cell by cell, round by round, or shuffled by a seed; and every run
@@ -46,10 +51,10 @@ use ledgerbook::store::{record, RunStore};
 use ledgerbook::summary::spread;
 use ledgerbook::unit::{convert, convertible};
 use ledgerbook::workflow::{run_order, Order, BATCH};
-use ledgerbook_run::{command_line, read_run};
+use ledgerbook_run::{command_line, read_run, LineReader};
 use ledgerbook_spec::{
     sha256_hex, BodySource, Cell, CellRequest, Lifetime, ObserveKind, PredictionSpec, Spec,
-    SpecError, SpecOrder, VERSION,
+    SpecError, SpecOrder, MAX_LINES, MAX_LINE_BYTES, VERSION,
 };
 
 /// The method of the request the [`HttpClient`] port sends, as the spec gives it.
@@ -165,12 +170,12 @@ impl CopiesRule {
     }
 }
 
-fn has_command(spec: &Spec) -> bool {
-    spec.has_command()
+fn has_command_of_one_run(spec: &Spec) -> bool {
+    spec.has_command() && !spec.has_lines()
 }
 
 fn has_command_without_copies(spec: &Spec) -> bool {
-    spec.has_command() && !spec.has_copies()
+    has_command_of_one_run(spec) && !spec.has_copies()
 }
 
 fn has_copies(spec: &Spec) -> bool {
@@ -199,9 +204,9 @@ pub const RECORDED: &[Recorded] = &[
         unit: Some(MS),
         better: "lower",
         copies: CopiesRule::Both,
-        when: "Whenever the command ran: the time from starting it until it ended. With copies: from releasing the copies until the last one ended.",
+        when: "Whenever the command ran: the time from starting it until it ended. With copies: from releasing the copies until the last one ended. Not with output lines, since the time of the process is not the time of one of its runs.",
         os: None,
-        in_spec: has_command,
+        in_spec: has_command_of_one_run,
     },
     Recorded {
         name: PEAK_MEMORY,
@@ -209,7 +214,7 @@ pub const RECORDED: &[Recorded] = &[
         unit: Some(MIB),
         better: "lower",
         copies: CopiesRule::Without,
-        when: "Whenever the command ran, without copies: the largest resident memory it used. Not with copies, since one process's memory does not stand for the copies.",
+        when: "Whenever the command ran, without copies: the largest resident memory it used. Not with copies, since one process's memory does not stand for the copies, nor with output lines, since it does not stand for one run.",
         os: None,
         in_spec: has_command_without_copies,
     },
@@ -219,7 +224,7 @@ pub const RECORDED: &[Recorded] = &[
         unit: None,
         better: "none",
         copies: CopiesRule::Both,
-        when: "Always: true when the service, if any, was ready, the command, if any, exited 0 in time and printed a run (with [[observe]], JSON in which every pointer found a value of its kind), the spec's http request, if any, answered 2xx, and every predictor gave its number. With copies: true only when every copy passed.",
+        when: "Always: true when the service, if any, was ready, the command, if any, exited 0 in time and printed a run (with [[observe]], JSON in which every pointer found a value of its kind), the spec's http request, if any, answered 2xx, and every predictor gave its number. With copies: true only when every copy passed. With output lines: true for a line that is a run (with [[observe]], JSON in which every pointer found a value of its kind); false for a line that is not, and for the one run added when the execution failed, past a limit, printed no line, or its prepare or cleanup failed.",
         os: None,
         in_spec: always,
     },
@@ -550,6 +555,8 @@ enum Bring {
 struct Printed {
     conditions: Conditions,
     observations: Vec<Observation>,
+    /// The time the output gives its run, or the time it was read when it gives none.
+    recorded_at_ms: i64,
 }
 
 /// What one attempt at a run came to. A fact that was not measured is `None`.
@@ -571,6 +578,9 @@ struct Attempt {
     predictions: Vec<Result<f64, String>>,
     /// With copies, what the runner recorded of them, whether the run passed or not.
     copies: Option<Copied>,
+    /// The time the run is recorded with, when it is not the time it is recorded: a line's (ADR
+    /// 0030).
+    recorded_at_ms: Option<i64>,
 }
 
 impl Attempt {
@@ -585,6 +595,7 @@ impl Attempt {
             outcome: Err(reason),
             predictions,
             copies: None,
+            recorded_at_ms: None,
         }
     }
 
@@ -629,6 +640,15 @@ pub struct Runner<'a> {
     pub spec_dir: Option<std::path::PathBuf>,
 }
 
+/// Where a recorded run goes, and how it is reported: the spec's shared conditions, the store, the
+/// progress, and the run's place (its cell, of how many, and its repetition).
+struct Keeping<'k> {
+    shared: &'k Shared,
+    store: &'k mut dyn RunStore,
+    progress: &'k mut dyn FnMut(&str),
+    at: (usize, usize, u32),
+}
+
 /// What one spec's runs share, read before the first run (ADR 0026).
 struct Shared {
     /// The conditions read at the start, and the runner's own: batch, order, seed.
@@ -668,13 +688,27 @@ impl Runner<'_> {
                     _ => None,
                 };
                 for warmup in 1..=spec.warmup {
-                    self.go_steps(spec, cell, argv.as_deref(), service.as_ref())?;
+                    if spec.has_lines() {
+                        self.lines(spec, cell, argv.as_deref(), None)?;
+                    } else {
+                        self.go_steps(spec, cell, argv.as_deref(), service.as_ref())?;
+                    }
                     progress(&format!(
                         "cell {position}/{total} warm-up {warmup}/{}",
                         spec.warmup
                     ));
                 }
                 for repetition in 1..=spec.repeat {
+                    if spec.has_lines() {
+                        let keeping = Keeping {
+                            shared: &shared,
+                            store: &mut *store,
+                            progress: &mut *progress,
+                            at: (position, total, repetition),
+                        };
+                        recorded.extend(self.lines(spec, cell, argv.as_deref(), Some(keeping))?);
+                        continue;
+                    }
                     let attempt = self.go_steps(spec, cell, argv.as_deref(), service.as_ref())?;
                     recorded.push(self.keep(
                         spec,
@@ -694,7 +728,11 @@ impl Runner<'_> {
         // one run here, since a spec with a cell's service needs the cells order.
         for (index, warmup) in run_order(cells.len(), spec.warmup, order) {
             let argv = spec.command_for(&cells[index])?.map(to_os);
-            self.go_steps(spec, &cells[index], argv.as_deref(), None)?;
+            if spec.has_lines() {
+                self.lines(spec, &cells[index], argv.as_deref(), None)?;
+            } else {
+                self.go_steps(spec, &cells[index], argv.as_deref(), None)?;
+            }
             progress(&format!(
                 "cell {}/{total} warm-up {warmup}/{}",
                 index + 1,
@@ -704,6 +742,16 @@ impl Runner<'_> {
         for (index, repetition) in run_order(cells.len(), spec.repeat, order) {
             let cell = &cells[index];
             let argv = spec.command_for(cell)?.map(to_os);
+            if spec.has_lines() {
+                let keeping = Keeping {
+                    shared: &shared,
+                    store: &mut *store,
+                    progress: &mut *progress,
+                    at: (index + 1, total, repetition),
+                };
+                recorded.extend(self.lines(spec, cell, argv.as_deref(), Some(keeping))?);
+                continue;
+            }
             let attempt = self.go_steps(spec, cell, argv.as_deref(), None)?;
             recorded.push(self.keep(
                 spec,
@@ -732,6 +780,36 @@ impl Runner<'_> {
         progress: &mut dyn FnMut(&str),
         (position, total, repetition): (usize, usize, u32),
     ) -> Result<RecordedRun, RunnerError> {
+        self.keep_as(
+            spec,
+            cell,
+            argv,
+            attempt,
+            Keeping {
+                shared,
+                store,
+                progress,
+                at: (position, total, repetition),
+            },
+            None,
+        )
+    }
+
+    /// Records one attempt and reports it, as the run of `line` when it is one (ADR 0030).
+    fn keep_as(
+        &self,
+        spec: &Spec,
+        cell: &Cell,
+        argv: Option<&[OsString]>,
+        attempt: Attempt,
+        Keeping {
+            shared,
+            store,
+            progress,
+            at: (position, total, repetition),
+        }: Keeping<'_>,
+        line: Option<usize>,
+    ) -> Result<RecordedRun, RunnerError> {
         let reason = attempt.reason();
         let passed = reason.is_none();
         let mut data = self.run_data(spec, cell, argv, attempt)?;
@@ -741,8 +819,9 @@ impl Runner<'_> {
                 .or_insert_with(|| value.clone());
         }
         let id = record(store, data).map_err(RunnerError::Record)?;
+        let line = line.map(|line| format!(" line {line}")).unwrap_or_default();
         progress(&format!(
-            "cell {position}/{total} run {repetition}/{}: {} recorded as {}",
+            "cell {position}/{total} run {repetition}/{}{line}: {} recorded as {}",
             spec.repeat,
             match &reason {
                 None => "passed".to_string(),
@@ -755,6 +834,136 @@ impl Runner<'_> {
             cell: position,
             passed,
         })
+    }
+
+    /// One execution of a command that prints a run on each line (ADR 0030): its `prepare`, the
+    /// command, its `cleanup`. With `keep`, each line is recorded as a run as soon as ampoule hands
+    /// it over, and one more run that did not pass is recorded when the execution failed, went past
+    /// a limit, printed no line, or its prepare or cleanup failed. Without `keep`, a warm-up,
+    /// nothing is recorded. An interruption keeps what was recorded and stops the spec.
+    fn lines(
+        &self,
+        spec: &Spec,
+        cell: &Cell,
+        argv: Option<&[OsString]>,
+        mut keep: Option<Keeping<'_>>,
+    ) -> Result<Vec<RecordedRun>, RunnerError> {
+        if (self.interrupted)() {
+            return Err(RunnerError::Interrupted);
+        }
+        // A spec with lines has a command: it has no service, the only thing that runs without one.
+        let Some(argv) = argv else {
+            return Ok(Vec::new());
+        };
+        let env = spec.env_for(cell)?;
+        let mut reasons = Vec::new();
+        let mut recorded = Vec::new();
+        // A run that cannot be stored stops the recording; the error is returned once the command
+        // has ended.
+        let mut failure = None;
+        let prepared = match spec.prepare_for(cell)? {
+            Some(prepare) => self.step("prepare", prepare, &env, spec.timeout)?,
+            None => None,
+        };
+        match prepared {
+            Some(reason) => reasons.push(reason),
+            None => {
+                let mut reader = LineReader::new(MAX_LINES, MAX_LINE_BYTES);
+                let mut any_line = false;
+                let mut each = |number: usize, text: &[u8]| {
+                    any_line = true;
+                    let (Some(keeping), None) = (keep.as_mut(), &failure) else {
+                        return;
+                    };
+                    match self.keep_line(spec, cell, argv, keeping, number, text) {
+                        Ok(run) => recorded.push(run),
+                        Err(error) => failure = Some(error),
+                    }
+                };
+                let executed = Start::from_argv(argv)
+                    .map(|start| with_env(start, &env))
+                    .and_then(|start| {
+                        self.program
+                            .execute_streaming(&start, Some(spec.timeout), &mut |bytes| {
+                                reader.feed(bytes, &mut each)
+                            })
+                    });
+                match executed {
+                    Err(ampoule::Error::Interrupted) => {
+                        drop(each);
+                        return match failure {
+                            Some(error) => Err(error),
+                            None => Err(RunnerError::Interrupted),
+                        };
+                    }
+                    Err(error) => return Err(started(error)),
+                    Ok(execution) => {
+                        // A last line with no newline is a line only when the command ended by
+                        // itself: one cut off by its limit or a signal may be cut in the middle.
+                        let ended_itself = !execution.timed_out && execution.code.is_some();
+                        let limit = if ended_itself {
+                            reader.finish(&mut each)
+                        } else {
+                            reader.stopped()
+                        };
+                        reasons.extend(limit.map(|limit| limit.to_string()));
+                        if execution.timed_out || execution.code != Some(0) {
+                            reasons
+                                .push(format!("the command {}", ended(&execution, spec.timeout)));
+                        }
+                        if !any_line && reasons.is_empty() {
+                            reasons.push("the command printed no line".to_string());
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        if let Some(cleanup) = spec.cleanup_for(cell)? {
+            reasons.extend(self.step("cleanup", cleanup, &env, spec.timeout)?);
+        }
+        if let (Some(keeping), false) = (keep, reasons.is_empty()) {
+            let attempt = Attempt::not_run(reasons.join("; "), vec![]);
+            recorded.push(self.keep_as(spec, cell, Some(argv), attempt, keeping, None)?);
+        }
+        Ok(recorded)
+    }
+
+    /// Records one line of a command that prints a run on each line, as the run it is or as a run
+    /// that did not pass, naming the line (ADR 0030).
+    fn keep_line(
+        &self,
+        spec: &Spec,
+        cell: &Cell,
+        argv: &[OsString],
+        keeping: &mut Keeping<'_>,
+        number: usize,
+        text: &[u8],
+    ) -> Result<RecordedRun, RunnerError> {
+        let printed = read_output(spec, text, (self.clock)());
+        let recorded_at_ms = printed.as_ref().ok().map(|printed| printed.recorded_at_ms);
+        let attempt = Attempt {
+            elapsed: None,
+            peak_memory: None,
+            service_ready: None,
+            service: None,
+            http: None,
+            outcome: printed
+                .map(Some)
+                .map_err(|reason| format!("line {number}: {reason}")),
+            predictions: vec![],
+            copies: None,
+            recorded_at_ms,
+        };
+        let reborrowed = Keeping {
+            shared: keeping.shared,
+            store: &mut *keeping.store,
+            progress: &mut *keeping.progress,
+            at: keeping.at,
+        };
+        self.keep_as(spec, cell, Some(argv), attempt, reborrowed, Some(number))
     }
 
     /// What runs once before the first run (ADR 0026): the source's conditions, the spec's
@@ -1048,6 +1257,7 @@ impl Runner<'_> {
             outcome: Ok(None),
             predictions,
             copies: None,
+            recorded_at_ms: None,
         };
         match (argv, spec.copies_for(cell)?) {
             (Some(argv), Some(copies)) => {
@@ -1159,6 +1369,7 @@ impl Runner<'_> {
         attempt: Attempt,
     ) -> Result<RunData, RunnerError> {
         let passed = attempt.reason().is_none();
+        let recorded_at_ms = attempt.recorded_at_ms;
         let mut conditions = Conditions::new();
         let mut observations = Vec::new();
         if let Ok(Some(output)) = attempt.outcome {
@@ -1223,7 +1434,7 @@ impl Runner<'_> {
         Ok(RunData {
             measurement: spec.measurement.clone(),
             group: spec.group_for(cell)?,
-            recorded_at_ms: (self.clock)(),
+            recorded_at_ms: recorded_at_ms.unwrap_or_else(|| (self.clock)()),
             conditions,
             observations,
             raw: None,
@@ -1370,17 +1581,24 @@ fn read_execution(spec: &Spec, execution: &Execution) -> Result<Printed, String>
         Some(code) => return Err(format!("exit code {code}")),
         None => return Err("killed by a signal".to_string()),
     }
+    read_output(spec, &execution.stdout, 0)
+}
+
+/// Reads one output: a run, or, with `[[observe]]`, a JSON document in which every pointer finds a
+/// value of its kind. `now_ms` is its time unless it is a run that gives its own.
+fn read_output(spec: &Spec, stdout: &[u8], now_ms: i64) -> Result<Printed, String> {
     if !spec.observe.is_empty() {
         return spec
-            .read_observations(&execution.stdout)
+            .read_observations(stdout)
             .map(|observations| Printed {
                 conditions: Conditions::new(),
                 observations,
+                recorded_at_ms: now_ms,
             })
             .map_err(|error| error.to_string());
     }
-    let data = read_run(&execution.stdout, 0)
-        .map_err(|error| format!("its output is not a run: {error}"))?;
+    let data =
+        read_run(stdout, now_ms).map_err(|error| format!("its output is not a run: {error}"))?;
     if let Some(reason) = data
         .observations
         .iter()
@@ -1391,6 +1609,7 @@ fn read_execution(spec: &Spec, execution: &Execution) -> Result<Printed, String>
     Ok(Printed {
         conditions: data.conditions,
         observations: data.observations,
+        recorded_at_ms: data.recorded_at_ms,
     })
 }
 
@@ -3950,5 +4169,362 @@ mod tests {
             .run(&missing, &mut InMemoryStore::default(), &mut |_| {})
             .unwrap_err();
         assert!(matches!(error, RunnerError::SetupFailed(_)), "{error}");
+    }
+
+    // ---- many runs from one command (ADR 0030) ----
+
+    /// How a printing command ends.
+    #[derive(Clone, Copy)]
+    enum End {
+        Exit(i32),
+        TimedOut,
+        Interrupted,
+    }
+
+    /// A command that hands its output in the pieces it is given, logging each, then ends as it is
+    /// told; one script per execution. Its steps (prepare, cleanup) succeed, unless the program is
+    /// named `fail`.
+    #[derive(Default)]
+    struct Printer {
+        scripts: Mutex<VecDeque<(Vec<Vec<u8>>, End)>>,
+        events: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Printer {
+        fn with(scripts: Vec<(Vec<&str>, End)>) -> Printer {
+            Printer {
+                scripts: Mutex::new(
+                    scripts
+                        .into_iter()
+                        .map(|(pieces, end)| {
+                            (
+                                pieces.into_iter().map(|p| p.as_bytes().to_vec()).collect(),
+                                end,
+                            )
+                        })
+                        .collect(),
+                ),
+                ..Printer::default()
+            }
+        }
+
+        fn log(&self, event: String) {
+            self.events.lock().unwrap().push(event);
+        }
+
+        fn events(&self) -> Vec<String> {
+            self.events.lock().unwrap().clone()
+        }
+    }
+
+    fn ended(code: Option<i32>, timed_out: bool) -> Execution {
+        Execution {
+            stdout: Vec::new(),
+            stderr_tail: Vec::new(),
+            code,
+            elapsed: Duration::from_millis(250),
+            peak_memory: 2 * 1_048_576,
+            timed_out,
+        }
+    }
+
+    impl Program for Printer {
+        fn execute(&self, start: &Start, _: Option<Duration>) -> Result<Execution, ampoule::Error> {
+            let program = start.program().to_string_lossy().into_owned();
+            self.log(format!("step {program}"));
+            Ok(ended(Some(if program == "fail" { 1 } else { 0 }), false))
+        }
+
+        fn execute_streaming(
+            &self,
+            _: &Start,
+            _: Option<Duration>,
+            stdout: &mut dyn FnMut(&[u8]),
+        ) -> Result<Execution, ampoule::Error> {
+            self.log("command".to_string());
+            let (pieces, end) = self
+                .scripts
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("the command was started more often than scripted");
+            for piece in pieces {
+                self.log("piece".to_string());
+                stdout(&piece);
+            }
+            match end {
+                End::Exit(code) => Ok(ended(Some(code), false)),
+                End::TimedOut => Ok(ended(None, true)),
+                End::Interrupted => Err(ampoule::Error::Interrupted),
+            }
+        }
+
+        fn start(&self, _: &Start) -> Result<Box<dyn Service>, ampoule::Error> {
+            panic!("a spec with lines starts no service")
+        }
+    }
+
+    /// A spec with lines, one recorded execution unless `extra` sets `repeat`.
+    fn lines_spec(extra: &str) -> Spec {
+        let repeat = if extra.contains("repeat =") {
+            ""
+        } else {
+            "repeat = 1\n"
+        };
+        Spec::parse(&format!(
+            "spec = 1\nmeasurement = \"cases\"\ncommand = [\"run-cases\"]\ntimeout = \"10m\"\n{repeat}output = \"lines\"\ngroup = \"g\"\n{extra}\n"
+        ))
+        .expect("a valid spec")
+    }
+
+    fn case(ok: bool) -> String {
+        format!(
+            "{{\"measurement\":\"x\",\"conditions\":{{\"case\":\"c\"}},\"observations\":[{{\"name\":\"ok\",\"kind\":\"flag\",\"value\":{ok}}}]}}\n"
+        )
+    }
+
+    /// Runs a spec with the printer, logging each progress line that records a run into its events.
+    fn run_printing(
+        spec: &Spec,
+        printer: &Printer,
+        store: &mut InMemoryStore,
+    ) -> Result<Vec<RecordedRun>, RunnerError> {
+        let events = printer.events.clone();
+        runner(printer).run(spec, store, &mut |line| {
+            if line.contains("recorded as") {
+                events.lock().unwrap().push(format!("recorded: {line}"));
+            }
+        })
+    }
+
+    fn names_of(store: &InMemoryStore, id: RunId) -> Vec<String> {
+        names(store, id)
+    }
+
+    #[test]
+    fn each_line_is_recorded_as_a_run_as_soon_as_it_is_read() {
+        let (one, two) = (case(true), case(false));
+        let whole = format!("{one}{two}");
+        let (first, rest) = whole.split_at(one.len() + 10);
+        let printer = Printer::with(vec![(vec![first, rest], End::Exit(0))]);
+        let mut store = InMemoryStore::default();
+        let recorded = run_printing(&lines_spec(""), &printer, &mut store).unwrap();
+        assert_eq!(recorded.len(), 2);
+        assert!(recorded.iter().all(|run| run.passed && run.cell == 1));
+        let events = printer.events();
+        assert_eq!(events[0], "command");
+        assert_eq!(events[1], "piece");
+        assert!(
+            events[2].starts_with("recorded: ") && events[2].contains("line 1: passed"),
+            "{events:?}"
+        );
+        assert_eq!(
+            events[3], "piece",
+            "the first line is recorded before the next piece comes"
+        );
+        assert!(events[4].contains("line 2: passed"), "{events:?}");
+        let run = store.get(recorded[0].id).unwrap();
+        assert_eq!(names_of(&store, recorded[0].id), ["ok", "passed"]);
+        assert_eq!(run.data.group.as_deref(), Some("g"));
+        assert_eq!(run.data.measurement, "cases");
+        for key in ["case", "batch", "command", "spec_sha256", "os"] {
+            assert!(run.data.conditions.contains_key(key), "{key}");
+        }
+        assert_eq!(
+            store.get(recorded[1].id).unwrap().data.observations[0].value,
+            Value::Flag(false),
+            "a flag the line prints is its own; the line still passed"
+        );
+    }
+
+    #[test]
+    fn a_line_that_is_not_a_run_does_not_pass_and_names_its_number_and_the_next_are_read() {
+        let output = format!("{}\nnot json\n{}", case(true), case(true));
+        let printer = Printer::with(vec![(vec![&output], End::Exit(0))]);
+        let mut store = InMemoryStore::default();
+        let recorded = run_printing(&lines_spec(""), &printer, &mut store).unwrap();
+        let passed: Vec<bool> = recorded.iter().map(|run| run.passed).collect();
+        assert_eq!(passed, [true, false, true]);
+        assert_eq!(names_of(&store, recorded[1].id), ["passed"]);
+        let events = printer.events();
+        assert!(
+            events
+                .iter()
+                .any(|e| e.contains("line 3: not passed (line 3: its output is not a run")),
+            "{events:?}"
+        );
+        assert!(
+            events.iter().any(|e| e.contains("line 4: passed")),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn a_failed_execution_keeps_its_runs_and_adds_one_that_did_not_pass() {
+        let one = case(true);
+        let cut = &one[..20];
+        let printer = Printer::with(vec![
+            (vec![&one, &one], End::Exit(3)),
+            (vec![&one, cut], End::TimedOut),
+        ]);
+        let mut store = InMemoryStore::default();
+        let recorded = run_printing(&lines_spec("repeat = 2\n"), &printer, &mut store).unwrap();
+        let passed: Vec<bool> = recorded.iter().map(|run| run.passed).collect();
+        assert_eq!(
+            passed,
+            [true, true, false, true, false],
+            "a line cut by the limit is not read"
+        );
+        assert_eq!(names_of(&store, recorded[2].id), ["passed"]);
+        let events = printer.events();
+        assert!(
+            events
+                .iter()
+                .any(|e| e.contains("not passed (the command exited with code 3)")),
+            "{events:?}"
+        );
+        assert!(
+            events.iter().any(|e| e
+                .contains("not passed (the command was stopped after its time limit of 10 min)")),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn an_interruption_keeps_the_runs_already_recorded() {
+        let one = case(true);
+        let printer = Printer::with(vec![(vec![&one, &one], End::Interrupted)]);
+        let mut store = InMemoryStore::default();
+        let error = run_printing(&lines_spec(""), &printer, &mut store).unwrap_err();
+        assert!(matches!(error, RunnerError::Interrupted), "{error:?}");
+        assert_eq!(store.list(&Filter::default()).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn warm_up_lines_are_not_recorded_and_the_steps_run_once_per_execution() {
+        let one = case(true);
+        let printer = Printer::with(vec![
+            (vec![&one, &one], End::Exit(0)),
+            (vec![&one, &one, &one], End::Exit(0)),
+        ]);
+        let mut store = InMemoryStore::default();
+        let spec = lines_spec("warmup = 1\nprepare = [\"prep\"]\ncleanup = [\"clean\"]\n");
+        let recorded = run_printing(&spec, &printer, &mut store).unwrap();
+        assert_eq!(recorded.len(), 3);
+        let steps: Vec<String> = printer
+            .events()
+            .into_iter()
+            .filter(|e| e.starts_with("step") || e == "command")
+            .collect();
+        assert_eq!(
+            steps,
+            [
+                "step prep",
+                "command",
+                "step clean",
+                "step prep",
+                "command",
+                "step clean"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_failed_step_or_an_output_with_no_line_is_one_run_that_did_not_pass() {
+        let printer = Printer::with(vec![(vec!["\n  \n"], End::Exit(0))]);
+        let mut store = InMemoryStore::default();
+        let recorded = run_printing(&lines_spec(""), &printer, &mut store).unwrap();
+        assert_eq!(recorded.len(), 1);
+        assert!(!recorded[0].passed);
+        assert!(printer
+            .events()
+            .iter()
+            .any(|e| e.contains("printed no line")));
+
+        let printer = Printer::with(vec![]);
+        let mut store = InMemoryStore::default();
+        let recorded =
+            run_printing(&lines_spec("prepare = [\"fail\"]\n"), &printer, &mut store).unwrap();
+        assert_eq!(recorded.len(), 1, "the command did not run");
+        assert!(!recorded[0].passed);
+
+        let one = case(true);
+        let printer = Printer::with(vec![(vec![&one], End::Exit(0))]);
+        let mut store = InMemoryStore::default();
+        let recorded =
+            run_printing(&lines_spec("cleanup = [\"fail\"]\n"), &printer, &mut store).unwrap();
+        let passed: Vec<bool> = recorded.iter().map(|run| run.passed).collect();
+        assert_eq!(passed, [true, false]);
+    }
+
+    #[test]
+    fn a_line_is_stamped_when_it_is_read_unless_it_gives_its_own_time() {
+        let own = r#"{"measurement":"x","recorded_at_ms":42,"observations":[{"name":"ok","kind":"flag","value":true}]}"#;
+        let output = format!("{own}\n{}", case(true));
+        let printer = Printer::with(vec![(vec![&output], End::Exit(0))]);
+        let mut store = InMemoryStore::default();
+        let recorded = run_printing(&lines_spec(""), &printer, &mut store).unwrap();
+        assert_eq!(store.get(recorded[0].id).unwrap().data.recorded_at_ms, 42);
+        assert_eq!(
+            store.get(recorded[1].id).unwrap().data.recorded_at_ms,
+            1_000
+        );
+    }
+
+    #[test]
+    fn observe_entries_read_each_line() {
+        let output = "{\"ok\": true}\n{\"ok\": 3}\n";
+        let printer = Printer::with(vec![(vec![output], End::Exit(0))]);
+        let mut store = InMemoryStore::default();
+        let spec = lines_spec("[[observe]]\nname = \"ok\"\npointer = \"/ok\"\nkind = \"flag\"\n");
+        let recorded = run_printing(&spec, &printer, &mut store).unwrap();
+        let passed: Vec<bool> = recorded.iter().map(|run| run.passed).collect();
+        assert_eq!(
+            passed,
+            [true, false],
+            "a pointer that finds no flag fails its line"
+        );
+        assert_eq!(names_of(&store, recorded[0].id), ["ok", "passed"]);
+    }
+
+    #[test]
+    fn past_a_limit_the_output_stops_being_read_and_one_run_names_the_limit() {
+        let one = case(true);
+        let many = one.repeat(MAX_LINES + 5);
+        let printer = Printer::with(vec![(vec![&many], End::Exit(0))]);
+        let mut store = InMemoryStore::default();
+        let recorded = run_printing(&lines_spec(""), &printer, &mut store).unwrap();
+        assert_eq!(recorded.len(), MAX_LINES + 1);
+        assert!(!recorded[MAX_LINES].passed);
+        assert!(printer
+            .events()
+            .iter()
+            .any(|e| e.contains(&format!("more than {MAX_LINES} lines"))));
+
+        let long = format!("{one}{}\n{one}", "x".repeat(MAX_LINE_BYTES + 1));
+        let printer = Printer::with(vec![(vec![&long], End::Exit(0))]);
+        let mut store = InMemoryStore::default();
+        let recorded = run_printing(&lines_spec(""), &printer, &mut store).unwrap();
+        let passed: Vec<bool> = recorded.iter().map(|run| run.passed).collect();
+        assert_eq!(
+            passed,
+            [true, false],
+            "the line after the long one is not read"
+        );
+        assert!(printer
+            .events()
+            .iter()
+            .any(|e| e.contains("line 2 is longer than")));
+    }
+
+    #[test]
+    fn a_spec_with_lines_records_no_time_or_memory_of_the_process() {
+        let lines = lines_spec("");
+        let listed: Vec<&str> = RECORDED
+            .iter()
+            .filter(|r| r.recorded_by(&lines))
+            .map(|r| r.name)
+            .collect();
+        assert_eq!(listed, ["passed"]);
     }
 }

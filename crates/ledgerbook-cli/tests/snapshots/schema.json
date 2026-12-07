@@ -586,8 +586,19 @@
         "measurement": {
           "type": "string"
         },
+        "output": {
+          "description": "What the command prints: one run, or one on each line (ADR 0030).",
+          "enum": [
+            "one",
+            "lines"
+          ]
+        },
         "recorded_runs": {
-          "type": "integer"
+          "description": "repeat times the number of cells. Null with output lines, where it is the number of lines the command prints.",
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "repeat": {
           "type": "integer"
@@ -600,6 +611,7 @@
         "measurement",
         "warmup",
         "repeat",
+        "output",
         "recorded_runs",
         "cells"
       ],
@@ -856,6 +868,56 @@
               "copies",
               "grid"
             ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "output": {
+                "const": "lines"
+              }
+            },
+            "required": [
+              "output"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "copies"
+                  ]
+                },
+                {
+                  "required": [
+                    "service"
+                  ]
+                },
+                {
+                  "required": [
+                    "http"
+                  ]
+                },
+                {
+                  "required": [
+                    "prediction"
+                  ]
+                },
+                {
+                  "properties": {
+                    "grid": {
+                      "required": [
+                        "copies"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "grid"
+                  ]
+                }
+              ]
+            }
           }
         },
         {
@@ -1312,6 +1374,13 @@
             "shuffled"
           ]
         },
+        "output": {
+          "description": "What the command prints on standard output (ADR 0030). one (default): one run, or one JSON document for the [[observe]] entries. lines: JSON Lines, one such document on each non-empty line, each recorded as a run of its own as soon as it is read, with the cell's group and conditions and the batch; recorded_at_ms is when the line was read unless the line gives its own. A line that is not valid JSON, or in which a pointer finds no value of its kind, is a run that did not pass, and the lines after it are still read. A command that exits other than 0, or runs past its time limit, adds one run that did not pass; the runs before it stay, also when it is interrupted. A prepare or cleanup that fails, and a command that prints no line, add one such run too. repeat and warmup count executions; warm-up lines are not recorded; prepare and cleanup run once per execution. No wall_time or peak_memory is recorded: they belong to the process, not to one run. At most 10000 lines per execution and 1048576 bytes per line; past either, the output stops being read and one run that did not pass names the limit. Not with copies, a service, http or a prediction.",
+          "enum": [
+            "one",
+            "lines"
+          ]
+        },
         "prediction": {
           "description": "Predictors (ADR 0015). Each runs before every run, prints JSON, and its number is recorded as a predicted observation against the run's value of `of`.",
           "items": {
@@ -1469,7 +1538,7 @@
         "kind": "number",
         "name": "wall_time",
         "os": null,
-        "recorded": "Whenever the command ran: the time from starting it until it ended. With copies: from releasing the copies until the last one ended.",
+        "recorded": "Whenever the command ran: the time from starting it until it ended. With copies: from releasing the copies until the last one ended. Not with output lines, since the time of the process is not the time of one of its runs.",
         "unit": "ms"
       },
       {
@@ -1478,7 +1547,7 @@
         "kind": "number",
         "name": "peak_memory",
         "os": null,
-        "recorded": "Whenever the command ran, without copies: the largest resident memory it used. Not with copies, since one process's memory does not stand for the copies.",
+        "recorded": "Whenever the command ran, without copies: the largest resident memory it used. Not with copies, since one process's memory does not stand for the copies, nor with output lines, since it does not stand for one run.",
         "unit": "MiB"
       },
       {
@@ -1487,7 +1556,7 @@
         "kind": "flag",
         "name": "passed",
         "os": null,
-        "recorded": "Always: true when the service, if any, was ready, the command, if any, exited 0 in time and printed a run (with [[observe]], JSON in which every pointer found a value of its kind), the spec's http request, if any, answered 2xx, and every predictor gave its number. With copies: true only when every copy passed.",
+        "recorded": "Always: true when the service, if any, was ready, the command, if any, exited 0 in time and printed a run (with [[observe]], JSON in which every pointer found a value of its kind), the spec's http request, if any, answered 2xx, and every predictor gave its number. With copies: true only when every copy passed. With output lines: true for a line that is a run (with [[observe]], JSON in which every pointer found a value of its kind); false for a line that is not, and for the one run added when the execution failed, past a limit, printed no line, or its prepare or cleanup failed.",
         "unit": null
       },
       {
@@ -1567,6 +1636,7 @@
   "outputs": {
     "compare": {
       "additionalProperties": false,
+      "description": "Numbers and predictions are compared by their spreads; flags by their counts, with Fisher's exact test, two-sided, which takes each run as independent (ADR 0030). The fields of the other kind are null.",
       "properties": {
         "a": {
           "$ref": "#/$defs/group"
@@ -1575,38 +1645,85 @@
           "$ref": "#/$defs/group"
         },
         "better": {
-          "description": "The group that is better, or null when no direction is set or the spreads overlap. For a predicted observation, the group with the lower error.",
+          "description": "The group that is better, or null when no direction is set or the spreads overlap. For a predicted observation, the group with the lower error. Null for flags.",
           "type": [
             "string",
             "null"
           ]
         },
         "difference": {
-          "description": "The median of b minus the median of a: of the numbers, or of the errors for a predicted observation.",
+          "description": "b minus a: the difference of the medians of the numbers, or of the errors for a predicted observation; for flags, of the shares of true, in percentage points.",
           "type": "number"
+        },
+        "kind": {
+          "description": "What the groups hold: numbers, predictions, or flags.",
+          "enum": [
+            "number",
+            "predicted",
+            "flag"
+          ]
+        },
+        "larger": {
+          "description": "For flags: the group with the larger share of true when p_value is at most 0.05; null when it is above, within the noise.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "observation": {
           "type": "string"
         },
+        "p_value": {
+          "description": "For flags: the chance, if both groups shared one rate, of a split as uneven as this one or more, by Fisher's exact test, two-sided.",
+          "maximum": 1,
+          "minimum": 0,
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "rate_a": {
+          "description": "For flags: the share of a's runs whose flag is true, in percent. The counts are in a.flags.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "rate_b": {
+          "description": "For flags: the same for b.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "signed_difference": {
-          "description": "For a predicted observation: the median of the signed error of b minus that of a. It never decides `better`. Null for numbers.",
+          "description": "For a predicted observation: the median of the signed error of b minus that of a. It never decides `better`. Null otherwise.",
           "type": [
             "number",
             "null"
           ]
         },
         "within_spread": {
-          "type": "boolean"
+          "description": "Whether the ranges of the two groups overlap. Null for flags.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "required": [
         "observation",
         "a",
         "b",
+        "kind",
         "difference",
         "within_spread",
         "better",
-        "signed_difference"
+        "signed_difference",
+        "rate_a",
+        "rate_b",
+        "p_value",
+        "larger"
       ],
       "type": "object"
     },

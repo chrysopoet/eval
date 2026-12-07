@@ -102,7 +102,8 @@ impl From<StoreError> for RecordError {
 /// Summarising failed because the runs do not agree on what an observation is.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SummaryError {
-    /// A group holds both numbers and flags of this observation.
+    /// A group holds figures of two kinds of this observation, such as numbers and flags, or two
+    /// groups to compare hold different kinds.
     MixedKinds(String),
     /// A group holds numbers of this observation with different units or directions.
     MixedUnits(String),
@@ -113,8 +114,7 @@ pub enum SummaryError {
     /// A group to compare has no figures of this observation at all: every run was left out, or
     /// none carries it. Not a mix of kinds.
     NoFigures(String),
-    /// A group to compare has flags of this observation, but no numbers or predictions, so it
-    /// cannot be compared.
+    /// The observation is carried only as text, which cannot be compared at all (ADR 0030).
     NotNumeric(String),
 }
 
@@ -123,7 +123,7 @@ impl fmt::Display for SummaryError {
         match self {
             Self::MixedKinds(name) => write!(
                 f,
-                "observation '{name}' has numbers and flags in the same group"
+                "observation '{name}' has figures of different kinds in the same group or in the groups to compare"
             ),
             Self::MixedUnits(name) => write!(
                 f,
@@ -135,7 +135,7 @@ impl fmt::Display for SummaryError {
             ),
             Self::NotNumeric(name) => write!(
                 f,
-                "observation '{name}' has no numbers or predictions in one of the groups to compare"
+                "observation '{name}' is text, which cannot be compared"
             ),
             Self::ZeroPrediction(name) => write!(
                 f,

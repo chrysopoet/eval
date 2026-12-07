@@ -216,6 +216,12 @@ enum Command {
         job: Option<String>,
     },
     /// Compare two groups of one observation, and say whether the difference is noise.
+    ///
+    /// Numbers and predictions are compared by their spreads: the difference is within the noise
+    /// when the ranges overlap. Flags, `passed` included, are compared by their counts: the share of
+    /// true in each group, and the p-value of Fisher's exact test, two-sided. The difference is
+    /// within the noise when p is above 0.05. The test takes each run as independent; runs of one
+    /// case repeated tend to agree, which makes p smaller than the evidence deserves.
     Compare {
         /// The observation to compare.
         #[arg(long)]
@@ -612,6 +618,7 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             let store = open()?;
             let filter = FilterArgs::from(filter);
             let runs = measurement_runs(&store, &filter)?;
+            summary::check_comparable(&runs, &observation)?;
             let groups = summary::summarise(&runs, &observation, which_runs(include_failed))?;
             if groups.is_empty() {
                 explain_empty(&store, &filter, Some(&observation))?;
@@ -685,20 +692,19 @@ fn explain_empty(
     Ok(())
 }
 
-/// The library's refusal of a group that cannot be compared, with the group's name and the count
-/// of runs left out, so the command can say what to do: pass `--include-failed`.
+/// The library's refusal of a group with no figures, with the group's name and the count of runs
+/// left out, so the command can say what to do: pass `--include-failed`.
 fn not_comparable(error: SummaryError, a: &GroupSummary, b: &GroupSummary) -> CliError {
-    let side = if a.number.is_none() && a.predicted.is_none() {
-        a
-    } else {
-        b
-    };
+    let side = if has_figures(a) { b } else { a };
     match error {
-        SummaryError::NotNumeric(_) | SummaryError::NoFigures(_) => {
-            CliError::NotNumeric(side.key.clone(), side.not_passed)
-        }
+        SummaryError::NoFigures(_) => CliError::NoFigures(side.key.clone(), side.not_passed),
         other => CliError::Summary(other),
     }
+}
+
+/// Whether a group has any figures of its observation.
+fn has_figures(group: &GroupSummary) -> bool {
+    group.number.is_some() || group.predicted.is_some() || group.flags.is_some()
 }
 
 /// The runs of one measurement. Summaries always need one measurement, which clap requires:
@@ -845,6 +851,7 @@ fn spec_command(
                 &spec.measurement,
                 spec.warmup,
                 spec.repeat,
+                spec.output,
                 described,
             ))
         }

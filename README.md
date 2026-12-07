@@ -6,7 +6,7 @@ Part of the [chrysopoet](https://github.com/chrysopoet) family. Stage: incubatin
 
 ## Golden path
 
-A measurement is a spec: a command, a grid of parameters, and how often to run each cell. The command prints one run as JSON, or any JSON whose fields the spec names; `ledgerbook schema` shows the formats. Each project's runs are kept in its workspace, which [workroom](https://github.com/chrysopoet/workroom) makes.
+A measurement is a spec: a command, a grid of parameters, and how often to run each cell. The command prints one run as JSON, or any JSON whose fields the spec names, or one of these on each line; `ledgerbook schema` shows the formats. Each project's runs are kept in its workspace, which [workroom](https://github.com/chrysopoet/workroom) makes.
 
 ```sh
 workroom init --name anvil            # one workspace for each project
