@@ -22,7 +22,7 @@
 //! every passing copy gave in one unit (ADR 0024).
 //!
 //! ADR 0030: with `output = "lines"`, the command prints a run on each line, one JSON document on
-//! each, and each line is recorded as a run of its own as soon as ampoule hands it over, so a
+//! each, and each line is recorded as a run of its own as soon as sequester hands it over, so a
 //! command that is stopped keeps the runs it printed. An execution that fails adds one run that did
 //! not pass. Such runs have no `wall_time` or `peak_memory`, which belong to the process.
 //!
@@ -43,7 +43,7 @@ use std::sync::{Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ampoule::{wait_ready, Execution, Program, Readiness, Service, Start, Stopped};
+use sequester::{wait_ready, Execution, Program, Readiness, Service, Start, Stopped};
 
 use ledgerbook::domain::{check_name, Conditions, Direction, Observation, RunData, RunId, Value};
 use ledgerbook::error::RecordError;
@@ -375,9 +375,9 @@ pub enum RunnerError {
     /// The spec cannot be run: its grid, its placeholders or its predictions are wrong.
     Spec(SpecError),
     /// A command could not be started. The runs recorded before it stay recorded.
-    NotStarted(ampoule::Error),
+    NotStarted(sequester::Error),
     /// The service program could not be started, or its state or its memory could not be read.
-    ServiceNotStarted(ampoule::Error),
+    ServiceNotStarted(sequester::Error),
     /// A run could not be stored.
     Record(RecordError),
     /// What runs once before the first run failed (ADR 0026): the spec's `setup`, a command of its
@@ -837,7 +837,7 @@ impl Runner<'_> {
     }
 
     /// One execution of a command that prints a run on each line (ADR 0030): its `prepare`, the
-    /// command, its `cleanup`. With `keep`, each line is recorded as a run as soon as ampoule hands
+    /// command, its `cleanup`. With `keep`, each line is recorded as a run as soon as sequester hands
     /// it over, and one more run that did not pass is recorded when the execution failed, went past
     /// a limit, printed no line, or its prepare or cleanup failed. Without `keep`, a warm-up,
     /// nothing is recorded. An interruption keeps what was recorded and stops the spec.
@@ -889,7 +889,7 @@ impl Runner<'_> {
                             })
                     });
                 match executed {
-                    Err(ampoule::Error::Interrupted) => {
+                    Err(sequester::Error::Interrupted) => {
                         drop(each);
                         return match failure {
                             Some(error) => Err(error),
@@ -982,7 +982,7 @@ impl Runner<'_> {
                 argv.extend(args.iter().map(OsString::from));
                 // Quietly: a folder that is not a repository is not an error to show.
                 let execution = Start::from_argv(&argv)
-                    .map(|start| start.stderr(ampoule::Stderr::Tail))
+                    .map(|start| start.stderr(sequester::Stderr::Tail))
                     .and_then(|start| self.program.execute(&start, Some(spec.timeout)))
                     .ok()?;
                 (execution.code == Some(0)).then(|| {
@@ -1002,7 +1002,7 @@ impl Runner<'_> {
             let execution = Start::from_argv(&to_os(argv.clone()))
                 .and_then(|start| self.program.execute(&start, Some(spec.timeout)));
             match execution {
-                Err(ampoule::Error::Interrupted) => return Err(RunnerError::Interrupted),
+                Err(sequester::Error::Interrupted) => return Err(RunnerError::Interrupted),
                 Err(error) => {
                     return Err(RunnerError::SetupFailed(format!(
                         "the command of conditions_from.{name} could not be started: {error}"
@@ -1041,7 +1041,7 @@ impl Runner<'_> {
             })?;
             let start = with_env(start, &spec.env_for(&Cell { params: vec![] })?);
             match self.program.execute(&start, Some(spec.timeout)) {
-                Err(ampoule::Error::Interrupted) => return Err(RunnerError::Interrupted),
+                Err(sequester::Error::Interrupted) => return Err(RunnerError::Interrupted),
                 Err(error) => {
                     return Err(RunnerError::SetupFailed(format!(
                         "the setup could not be started: {error}"
@@ -1104,7 +1104,7 @@ impl Runner<'_> {
             .map(|start| with_env(start, env))
             .and_then(|start| self.program.execute(&start, Some(limit)));
         Ok(match executed {
-            Err(ampoule::Error::Interrupted) => return Err(RunnerError::Interrupted),
+            Err(sequester::Error::Interrupted) => return Err(RunnerError::Interrupted),
             Err(error) => Some(format!("the {what} could not be started: {error}")),
             Ok(execution) if execution.timed_out || execution.code != Some(0) => {
                 Some(format!("the {what} {}", ended(&execution, limit)))
@@ -1163,7 +1163,7 @@ impl Runner<'_> {
             let executed = Start::from_argv(&argv)
                 .and_then(|start| self.program.execute(&start, Some(spec.timeout)));
             let number = match executed {
-                Err(ampoule::Error::Interrupted) => return Err(RunnerError::Interrupted),
+                Err(sequester::Error::Interrupted) => return Err(RunnerError::Interrupted),
                 Err(error) => Err(format!(
                     "the predictor of '{name}' could not be started: {error}"
                 )),
@@ -1212,7 +1212,7 @@ impl Runner<'_> {
             self.interrupted,
         )
         .map_err(|error| match error {
-            ampoule::Error::Interrupted => RunnerError::Interrupted,
+            sequester::Error::Interrupted => RunnerError::Interrupted,
             other => RunnerError::ServiceNotStarted(other),
         })?;
         Ok(match readiness {
@@ -1325,13 +1325,13 @@ impl Runner<'_> {
                     Ok(copy) => copies_running.push(copy),
                     Err(error) => {
                         gate.open(false);
-                        return Err(RunnerError::NotStarted(ampoule::Error::Machine(error)));
+                        return Err(RunnerError::NotStarted(sequester::Error::Machine(error)));
                     }
                 }
             }
             let released = Instant::now();
             gate.open(true);
-            let ended: Vec<(Result<Execution, ampoule::Error>, Instant)> = copies_running
+            let ended: Vec<(Result<Execution, sequester::Error>, Instant)> = copies_running
                 .into_iter()
                 .map(|copy| match copy.join() {
                     Ok(ended) => ended.expect("an opened gate runs every copy"),
@@ -1347,7 +1347,7 @@ impl Runner<'_> {
             last = last.max(at);
             match execution {
                 Ok(execution) => executions.push(execution),
-                Err(ampoule::Error::Interrupted) => return Err(RunnerError::Interrupted),
+                Err(sequester::Error::Interrupted) => return Err(RunnerError::Interrupted),
                 Err(error) => not_started = not_started.or(Some(error)),
             }
         }
@@ -1635,9 +1635,9 @@ fn ended(execution: &Execution, limit: Duration) -> String {
     }
 }
 
-fn started(error: ampoule::Error) -> RunnerError {
+fn started(error: sequester::Error) -> RunnerError {
     match error {
-        ampoule::Error::Interrupted => RunnerError::Interrupted,
+        sequester::Error::Interrupted => RunnerError::Interrupted,
         other => RunnerError::NotStarted(other),
     }
 }
@@ -1810,9 +1810,9 @@ mod tests {
     use std::collections::{BTreeMap, VecDeque};
     use std::sync::{Arc, Mutex};
 
-    use ampoule::{Execution, Reading, ServiceState};
     use ledgerbook::store::{Filter, RunStore};
     use ledgerbook_testkit::InMemoryStore;
+    use sequester::{Execution, Reading, ServiceState};
 
     use super::*;
 
@@ -1864,28 +1864,28 @@ mod tests {
     }
 
     impl Service for FakeService {
-        fn state(&mut self) -> Result<ServiceState, ampoule::Error> {
+        fn state(&mut self) -> Result<ServiceState, sequester::Error> {
             Ok(match self.exit {
                 Some(code) => ServiceState::Exited(code),
                 None => ServiceState::Running,
             })
         }
 
-        fn memory(&mut self) -> Result<Option<Reading>, ampoule::Error> {
+        fn memory(&mut self) -> Result<Option<Reading>, sequester::Error> {
             Ok(None)
         }
 
-        fn tail(&mut self) -> Result<Vec<u8>, ampoule::Error> {
+        fn tail(&mut self) -> Result<Vec<u8>, sequester::Error> {
             Ok(Vec::new())
         }
 
-        fn stop(&mut self) -> Result<Stopped, ampoule::Error> {
+        fn stop(&mut self) -> Result<Stopped, sequester::Error> {
             if !self.stopped {
                 self.stopped = true;
                 self.events.lock().unwrap().push("stop".to_string());
             }
             if self.unreadable {
-                return Err(ampoule::Error::Machine(io::Error::other("no memory")));
+                return Err(sequester::Error::Machine(io::Error::other("no memory")));
             }
             Ok(Stopped {
                 peak_memory: SERVICE_BYTES,
@@ -1942,7 +1942,7 @@ mod tests {
             self
         }
 
-        fn reply(reply: Reply) -> Result<Execution, ampoule::Error> {
+        fn reply(reply: Reply) -> Result<Execution, sequester::Error> {
             match reply {
                 Reply::Finished {
                     stdout,
@@ -1964,10 +1964,10 @@ mod tests {
                     peak_memory: 2 * 1_048_576,
                     timed_out: false,
                 }),
-                Reply::NotStarted => Err(ampoule::Error::not_started(io::Error::from(
+                Reply::NotStarted => Err(sequester::Error::not_started(io::Error::from(
                     io::ErrorKind::NotFound,
                 ))),
-                Reply::Interrupted => Err(ampoule::Error::Interrupted),
+                Reply::Interrupted => Err(sequester::Error::Interrupted),
             }
         }
     }
@@ -1985,7 +1985,7 @@ mod tests {
             &self,
             start: &Start,
             limit: Option<Duration>,
-        ) -> Result<Execution, ampoule::Error> {
+        ) -> Result<Execution, sequester::Error> {
             let words = words(start);
             let program: String = start.program().to_string_lossy().into_owned();
             if let Some(replies) = self.predictors.lock().unwrap().get_mut(&program) {
@@ -2015,11 +2015,11 @@ mod tests {
             }
         }
 
-        fn start(&self, start: &Start) -> Result<Box<dyn Service>, ampoule::Error> {
+        fn start(&self, start: &Start) -> Result<Box<dyn Service>, sequester::Error> {
             let words = words(start);
             let behaviour = self.services.lock().unwrap().pop_front().unwrap_or(Svc::Up);
             if let Svc::CannotStart = behaviour {
-                return Err(ampoule::Error::not_started(io::Error::from(
+                return Err(sequester::Error::not_started(io::Error::from(
                     io::ErrorKind::NotFound,
                 )));
             }
@@ -3488,7 +3488,7 @@ mod tests {
     }
 
     impl Program for Together {
-        fn execute(&self, _: &Start, _: Option<Duration>) -> Result<Execution, ampoule::Error> {
+        fn execute(&self, _: &Start, _: Option<Duration>) -> Result<Execution, sequester::Error> {
             let mut state = self.running.lock().unwrap();
             state.0 += 1;
             state.1 = state.1.max(state.0);
@@ -3501,7 +3501,7 @@ mod tests {
             Scripted::reply(ok(OUTPUT))
         }
 
-        fn start(&self, _: &Start) -> Result<Box<dyn Service>, ampoule::Error> {
+        fn start(&self, _: &Start) -> Result<Box<dyn Service>, sequester::Error> {
             panic!("no service was expected")
         }
     }
@@ -4229,7 +4229,11 @@ mod tests {
     }
 
     impl Program for Printer {
-        fn execute(&self, start: &Start, _: Option<Duration>) -> Result<Execution, ampoule::Error> {
+        fn execute(
+            &self,
+            start: &Start,
+            _: Option<Duration>,
+        ) -> Result<Execution, sequester::Error> {
             let program = start.program().to_string_lossy().into_owned();
             self.log(format!("step {program}"));
             Ok(ended(Some(if program == "fail" { 1 } else { 0 }), false))
@@ -4240,7 +4244,7 @@ mod tests {
             _: &Start,
             _: Option<Duration>,
             stdout: &mut dyn FnMut(&[u8]),
-        ) -> Result<Execution, ampoule::Error> {
+        ) -> Result<Execution, sequester::Error> {
             self.log("command".to_string());
             let (pieces, end) = self
                 .scripts
@@ -4255,11 +4259,11 @@ mod tests {
             match end {
                 End::Exit(code) => Ok(ended(Some(code), false)),
                 End::TimedOut => Ok(ended(None, true)),
-                End::Interrupted => Err(ampoule::Error::Interrupted),
+                End::Interrupted => Err(sequester::Error::Interrupted),
             }
         }
 
-        fn start(&self, _: &Start) -> Result<Box<dyn Service>, ampoule::Error> {
+        fn start(&self, _: &Start) -> Result<Box<dyn Service>, sequester::Error> {
             panic!("a spec with lines starts no service")
         }
     }

@@ -38,20 +38,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 
 [[package]]
-name = "ampoule"
-version = "0.1.0"
-
-[[package]]
-name = "ampoule-process"
-version = "0.1.0"
-dependencies = [
- "ampoule",
- "libc",
- "tempfile",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "anstream"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1168,8 +1154,6 @@ dependencies = [
 name = "ledgerbook-cli"
 version = "0.1.0"
 dependencies = [
- "ampoule",
- "ampoule-process",
  "clap",
  "ctrlc",
  "jsonschema",
@@ -1181,6 +1165,8 @@ dependencies = [
  "ledgerbook-spec",
  "ledgerbook-sqlite",
  "ledgerbook-testkit",
+ "sequester",
+ "sequester-process",
  "serde_json",
  "tempfile",
  "workroom",
@@ -1191,13 +1177,13 @@ dependencies = [
 name = "ledgerbook-consumer"
 version = "0.1.0"
 dependencies = [
- "ampoule-process",
  "ledgerbook",
  "ledgerbook-http",
  "ledgerbook-run",
  "ledgerbook-runner",
  "ledgerbook-spec",
  "ledgerbook-sqlite",
+ "sequester-process",
  "tempfile",
  "workroom",
  "workroom-fs",
@@ -1227,23 +1213,23 @@ dependencies = [
 name = "ledgerbook-run"
 version = "0.1.0"
 dependencies = [
- "ampoule",
- "ampoule-process",
  "ledgerbook",
  "ledgerbook-json",
  "ledgerbook-testkit",
+ "sequester",
+ "sequester-process",
 ]
 
 [[package]]
 name = "ledgerbook-runner"
 version = "0.1.0"
 dependencies = [
- "ampoule",
  "ledgerbook",
  "ledgerbook-json",
  "ledgerbook-run",
  "ledgerbook-spec",
  "ledgerbook-testkit",
+ "sequester",
  "serde_json",
  "tempfile",
 ]
@@ -1953,6 +1939,20 @@ name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
+
+[[package]]
+name = "sequester"
+version = "0.1.0"
+
+[[package]]
+name = "sequester-process"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "sequester",
+ "tempfile",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "serde"

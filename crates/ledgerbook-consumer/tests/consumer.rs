@@ -10,7 +10,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use ampoule_process::System;
 use ledgerbook::domain::{Observation, RunData, Value};
 use ledgerbook::store::{record, Filter, RunStore};
 use ledgerbook::summary::{
@@ -20,6 +19,7 @@ use ledgerbook_run::machine_conditions;
 use ledgerbook_runner::Runner;
 use ledgerbook_spec::{sha256_hex, Spec};
 use ledgerbook_sqlite::SqliteStore;
+use sequester_process::System;
 use workroom_fs::Place;
 
 /// A machine for one test: a home, a project below it, and a command that prints a run.

@@ -7,7 +7,7 @@ The organisation's product principle says a product must be usable "without a sh
 ## What the test does
 
 1. Creates a workspace for a project with workroom, and finds its store from a directory below it with `locate_store` of [`ledgerbook-sqlite`](../ledgerbook-sqlite/README.md) ([ADR 0012](../../docs/adr/0012-workspaces-from-workroom.md)).
-2. Writes a measurement spec and runs it. The runner is composed from the adapters a product would choose: ampoule's `ampoule-process` for processes, [`ledgerbook-http`](../ledgerbook-http/README.md) for requests, [`ledgerbook-sqlite`](../ledgerbook-sqlite/README.md) for the store, and [`ledgerbook-runner`](../ledgerbook-runner/README.md) with [`ledgerbook-spec`](../ledgerbook-spec/README.md).
+2. Writes a measurement spec and runs it. The runner is composed from the adapters a product would choose: sequester's `sequester-process` for processes, [`ledgerbook-http`](../ledgerbook-http/README.md) for requests, [`ledgerbook-sqlite`](../ledgerbook-sqlite/README.md) for the store, and [`ledgerbook-runner`](../ledgerbook-runner/README.md) with [`ledgerbook-spec`](../ledgerbook-spec/README.md).
 3. Reads the runs back through the core, summarises them by group, and compares two groups ([`ledgerbook`](../ledgerbook/README.md)).
 4. Reads a group without its failed runs, and sees how many were left out ([ADR 0018](../../docs/adr/0018-summary-reads-the-runs-that-passed.md)).
 5. Records predicted and measured numbers, and reads back the error of the predictions of two groups, and which group is closer ([ADR 0014](../../docs/adr/0014-summary-of-predicted.md)).
