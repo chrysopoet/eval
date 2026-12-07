@@ -374,7 +374,7 @@ fn a_group_whose_every_run_failed_is_listed_and_not_compared() {
     let refused = compare(&[]);
     assert_eq!(code(&refused), Some(2));
     let error = json_of(&stderr(&refused));
-    assert_eq!(error["error"]["code"], "not_numeric");
+    assert_eq!(error["error"]["code"], "no_figures");
     assert!(error["error"]["message"]
         .as_str()
         .unwrap()
@@ -1172,6 +1172,215 @@ fn spec_run_records_every_recorded_run_and_no_warm_up_run() {
     assert!(stdout(&shown).contains("wall_time"), "{}", stdout(&shown));
     assert!(stdout(&shown).contains("spec_sha256"), "{}", stdout(&shown));
     assert!(stdout(&shown).contains("cache=cold"), "{}", stdout(&shown));
+}
+
+/// A command that prints a run on each line (ADR 0030) is recorded one run per line, with no
+/// process time or memory, and its warm-up lines are not recorded.
+#[cfg(unix)]
+#[test]
+fn spec_run_with_lines_records_a_run_for_each_line() {
+    let dir = spec_dir("lines");
+    let store = Store::new("spec-lines");
+    let line = r#"{"measurement":"x","observations":[{"name":"ok","kind":"flag","value":true}]}"#;
+    let script = dir.join("cases.sh");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\nfor i in 1 2 3; do printf '%s\\n' '{line}'; done\n"),
+    )
+    .unwrap();
+    let spec = write_spec(&dir, "lines", &script, "output = \"lines\"");
+    let document = schema_document();
+    let checked = store.run(&["--json", "spec", "check", spec.to_str().unwrap()], "");
+    assert_eq!(code(&checked), Some(0), "{}", stderr(&checked));
+    assert_matches(&document, "spec_check", &stdout(&checked));
+    let value: serde_json::Value = serde_json::from_str(&stdout(&checked)).unwrap();
+    assert_eq!(value["output"], "lines");
+    assert!(
+        value["recorded_runs"].is_null(),
+        "the lines decide how many"
+    );
+    let text = store.run(&["spec", "check", spec.to_str().unwrap()], "");
+    assert!(
+        stdout(&text).contains("2 recorded executions, one run for each line"),
+        "{}",
+        stdout(&text)
+    );
+    let output = store.run(&["--json", "spec", "run", spec.to_str().unwrap()], "");
+    assert_eq!(code(&output), Some(0), "{}", stderr(&output));
+    assert_matches(&document, "spec_run", &stdout(&output));
+    let value: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(
+        value["passed"],
+        serde_json::json!(12),
+        "2 cells, 2 runs each, 3 lines each"
+    );
+    assert_eq!(value["not_passed"], serde_json::json!(0));
+    assert_eq!(listed_runs(&store), 12);
+    let shown = store.run(&["show", "1"], "");
+    assert!(!stdout(&shown).contains("wall_time"), "{}", stdout(&shown));
+    assert!(stdout(&shown).contains("ok"), "{}", stdout(&shown));
+    assert!(
+        stderr(&output).contains("line 3: passed"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn spec_check_refuses_lines_with_copies_a_service_http_or_a_prediction() {
+    let dir = spec_dir("lines-refused");
+    let store = Store::new("spec-lines-refused");
+    let script = write_script(&dir, "ok", COLD_LOAD, 0);
+    for (name, other) in [
+        ("copies", "copies = 2"),
+        (
+            "service",
+            "[service]\ncommand = ['server']\nready = \"http://127.0.0.1:1/\"\nready_timeout = \"1s\"",
+        ),
+        ("http", "http = { url = \"http://127.0.0.1:1/\" }"),
+        (
+            "prediction",
+            "[[prediction]]\nname = \"estimate\"\nof = \"wall_time\"\ncommand = ['predict']\nvalue = \"/total\"\nunit = \"ms\"",
+        ),
+    ] {
+        let spec = write_spec(&dir, name, &script, &format!("output = \"lines\"\n{other}"));
+        let refused = store.run(&["--json", "spec", "check", spec.to_str().unwrap()], "");
+        assert_eq!(code(&refused), Some(2), "{name}: {}", stderr(&refused));
+        let error: serde_json::Value = serde_json::from_str(&stderr(&refused)).unwrap();
+        assert_eq!(error["error"]["code"], "spec_invalid", "{name}: {error}");
+        let message = error["error"]["message"].as_str().unwrap();
+        assert!(message.contains("output = \"lines\""), "{name}: {message}");
+        assert!(message.contains(name), "{name}: {message}");
+    }
+}
+
+impl Store {
+    /// Records a run of measurement `m` in `group` with one observation, given as its JSON.
+    fn record_observation(&self, group: &str, observation: &str) {
+        let run =
+            format!(r#"{{"measurement":"m","group":"{group}","observations":[{observation}]}}"#);
+        let output = self.run(&["record"], &run);
+        assert!(output.status.success(), "{}", stderr(&output));
+    }
+
+    fn record_flag(&self, group: &str, value: bool) {
+        self.record_observation(
+            group,
+            &format!(r#"{{"name":"ok","kind":"flag","value":{value}}}"#),
+        );
+    }
+}
+
+/// Two groups of flags are compared by their counts, with Fisher's exact test (ADR 0030).
+#[test]
+fn compare_of_flags_gives_the_counts_the_rates_and_the_p_value() {
+    let store = Store::new("compare-flags");
+    for _ in 0..10 {
+        store.record_flag("a", true);
+    }
+    for i in 0..10 {
+        store.record_flag("b", i < 2);
+    }
+    for i in 0..3 {
+        store.record_flag("c", i < 2);
+    }
+    let document = schema_document();
+    let compare = |a: &str, b: &str, json: bool| {
+        let mut args = vec![];
+        if json {
+            args.push("--json");
+        }
+        args.extend([
+            "compare",
+            "--measurement",
+            "m",
+            "--observation",
+            "ok",
+            "--a",
+            a,
+            "--b",
+            b,
+        ]);
+        store.run(&args, "")
+    };
+    let text = compare("a", "b", false);
+    assert_eq!(code(&text), Some(0), "{}", stderr(&text));
+    let shown = stdout(&text);
+    assert!(
+        shown.contains("passed=10/10") && shown.contains("passed=2/10"),
+        "{shown}"
+    );
+    assert!(shown.contains("share of true: a 100%, b 20%"), "{shown}");
+    assert!(
+        shown.contains("difference of shares (b - a): -80 percentage points"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("p (Fisher's exact test, two-sided"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("verdict: a has the larger share of true"),
+        "{shown}"
+    );
+
+    let json = compare("a", "b", true);
+    assert_eq!(code(&json), Some(0), "{}", stderr(&json));
+    assert_matches(&document, "compare", &stdout(&json));
+    let value: serde_json::Value = serde_json::from_str(&stdout(&json)).unwrap();
+    assert_eq!(value["kind"], "flag");
+    assert_eq!(value["a"]["flags"]["passed"], 10);
+    assert_eq!(value["b"]["flags"]["total"], 10);
+    assert_eq!(value["rate_a"], 100.0);
+    assert_eq!(value["rate_b"], 20.0);
+    assert_eq!(value["difference"], -80.0);
+    let p = value["p_value"].as_f64().unwrap();
+    assert!(p > 0.0 && p < 0.001, "{p}");
+    assert_eq!(value["larger"], "a");
+    assert!(value["within_spread"].is_null() && value["better"].is_null());
+
+    let close = compare("a", "c", true);
+    assert_matches(&document, "compare", &stdout(&close));
+    let value: serde_json::Value = serde_json::from_str(&stdout(&close)).unwrap();
+    assert!(value["p_value"].as_f64().unwrap() > 0.05);
+    assert!(value["larger"].is_null(), "within the noise");
+    assert!(
+        stdout(&compare("a", "c", false)).contains("verdict: within the noise: p is above 0.05")
+    );
+}
+
+/// A flag is not compared with a number, and text is not compared at all (ADR 0030).
+#[test]
+fn compare_refuses_a_flag_against_a_number_and_any_text() {
+    let store = Store::new("compare-kinds");
+    store.record_flag("flags", true);
+    store.record_observation(
+        "numbers",
+        r#"{"name":"ok","kind":"number","value":1,"unit":"ms","better":"lower"}"#,
+    );
+    store.record_observation("notes", r#"{"name":"note","kind":"text","value":"hi"}"#);
+    store.record_observation("notes2", r#"{"name":"note","kind":"text","value":"ho"}"#);
+    let refused = |observation: &str, a: &str, b: &str| {
+        let output = store.run(
+            &[
+                "--json",
+                "compare",
+                "--measurement",
+                "m",
+                "--observation",
+                observation,
+                "--a",
+                a,
+                "--b",
+                b,
+            ],
+            "",
+        );
+        assert_eq!(code(&output), Some(2), "{}", stderr(&output));
+        json_of(&stderr(&output))["error"]["code"].clone()
+    };
+    assert_eq!(refused("ok", "flags", "numbers"), "mixed_kinds");
+    assert_eq!(refused("note", "notes", "notes2"), "not_numeric");
 }
 
 #[test]

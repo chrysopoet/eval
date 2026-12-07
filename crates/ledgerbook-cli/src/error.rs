@@ -59,7 +59,9 @@ pub enum CliError {
     /// No run of the measurement has this observation: the measurement, the name, and the
     /// observations there are.
     UnknownObservation(String, String, Vec<String>),
-    NotNumeric(String, usize),
+    /// A group to compare has no figures of the observation: its name, and how many of its runs
+    /// were left out because they did not pass.
+    NoFigures(String, usize),
     /// What a spec runs once before its first run failed (ADR 0026): the reason.
     SetupFailed(String),
     /// Removing runs was not confirmed: no terminal to ask and no `--yes`, or a wrong answer.
@@ -103,7 +105,7 @@ impl CliError {
             | Self::NotConfirmed
             | Self::NoBatch
             | Self::NoSuchJob(_)
-            | Self::NotNumeric(..) => 2,
+            | Self::NoFigures(..) => 2,
         }
     }
 }
@@ -129,11 +131,11 @@ error_codes! {
     CliError::Summary(SummaryError::MixedUnits(_)) => "mixed_units", CliError::Summary(SummaryError::MixedUnits("x".into()));
     CliError::Summary(SummaryError::OutOfRange(_)) => "out_of_range", CliError::Summary(SummaryError::OutOfRange("x".into()));
     CliError::Summary(SummaryError::ZeroPrediction(_)) => "zero_prediction", CliError::Summary(SummaryError::ZeroPrediction("x".into()));
-    CliError::Summary(SummaryError::NoFigures(_)) => "no_figures", CliError::Summary(SummaryError::NoFigures("x".into()));
+    CliError::NoFigures(..) | CliError::Summary(SummaryError::NoFigures(_)) => "no_figures", CliError::NoFigures("x".into(), 1);
     CliError::NoSuchGroup(..) => "no_such_group", CliError::NoSuchGroup("x".into(), vec![]);
     CliError::UnknownMeasurement(..) => "unknown_measurement", CliError::UnknownMeasurement("x".into(), vec![]);
     CliError::UnknownObservation(..) => "unknown_observation", CliError::UnknownObservation("m".into(), "x".into(), vec![]);
-    CliError::NotNumeric(..) | CliError::Summary(SummaryError::NotNumeric(_)) => "not_numeric", CliError::NotNumeric("x".into(), 1);
+    CliError::Summary(SummaryError::NotNumeric(_)) => "not_numeric", CliError::Summary(SummaryError::NotNumeric("x".into()));
     CliError::Spec(SpecError::Invalid(_)) => "spec_invalid", CliError::Spec(SpecError::Invalid("x".into()));
     CliError::Spec(SpecError::Placeholder(_)) => "spec_placeholder", CliError::Spec(SpecError::Placeholder("x".into()));
     CliError::Spec(SpecError::TooLarge(_)) => "spec_too_large", CliError::Spec(SpecError::TooLarge(1001));
@@ -207,16 +209,13 @@ impl fmt::Display for CliError {
                 "no run of that measurement has a batch; a batch is recorded by `spec run`"
             ),
             Self::NoSuchJob(id) => write!(f, "no job '{id}'; `ledgerbook status` lists them"),
-            Self::NotNumeric(name, 0) => {
-                write!(
-                    f,
-                    "group '{name}' has no numbers or predictions for that observation"
-                )
+            Self::NoFigures(name, 0) => {
+                write!(f, "group '{name}' has no figures of that observation")
             }
-            Self::NotNumeric(name, left_out) => {
+            Self::NoFigures(name, left_out) => {
                 write!(
                     f,
-                    "group '{name}' has no numbers or predictions for that observation: its {left_out} runs that did not pass were left out; pass --include-failed to read them"
+                    "group '{name}' has no figures of that observation: its {left_out} runs that did not pass were left out; pass --include-failed to read them"
                 )
             }
         }

@@ -12,3 +12,4 @@ ledgerbook-json = { path = "../ledgerbook-json" }
 
 [dev-dependencies]
 ampoule-process.workspace = true
+ledgerbook-testkit = { path = "../ledgerbook-testkit" }

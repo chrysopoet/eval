@@ -5,10 +5,13 @@ use std::fmt::Write;
 
 use ledgerbook::domain::{Direction, Observation, Run, RunId, Value};
 use ledgerbook::overview::MeasurementOverview;
-use ledgerbook::summary::{GroupComparison, GroupSummary, Side};
+use ledgerbook::summary::{
+    FlagComparison, GroupComparison, GroupSummary, Side, SpreadComparison, SIGNIFICANCE,
+};
 use ledgerbook::workflow::{utc, BATCH};
 use ledgerbook_json::{self as run_json, direction_name, kind_name};
 use ledgerbook_runner::RecordedRun;
+use ledgerbook_spec::Output;
 use serde_json::{json, Value as Json};
 
 /// A command's answer, in both forms. `main` prints one of them.
@@ -195,11 +198,32 @@ pub fn comparison(
     b: &GroupSummary,
     compared: &GroupComparison,
 ) -> Answer {
-    let comparison = &compared.comparison;
-    let winner = compared.better.map(|side| match side {
+    let key = |side: Side| match side {
         Side::A => a.key.as_str(),
         Side::B => b.key.as_str(),
-    });
+    };
+    let mut text = String::new();
+    let _ = write!(text, "{}{}", group_line(a), group_line(b));
+    let json = match compared {
+        GroupComparison::Spread(compared) => spread_comparison(&mut text, a, compared, key),
+        GroupComparison::Flags(compared) => flag_comparison(&mut text, compared, key),
+    };
+    let mut json = json;
+    json["observation"] = json!(observation);
+    json["a"] = group_json(a);
+    json["b"] = group_json(b);
+    Answer { text, json }
+}
+
+/// Two groups of numbers or predictions: the difference of medians, and whether the spreads overlap.
+fn spread_comparison<'a>(
+    text: &mut String,
+    a: &GroupSummary,
+    compared: &SpreadComparison,
+    key: impl Fn(Side) -> &'a str,
+) -> Json {
+    let comparison = &compared.comparison;
+    let winner = compared.better.map(key);
     let verdict = match (comparison.within_spread, winner) {
         (true, _) => "within the noise: the spreads overlap".to_string(),
         (false, Some(key)) => format!("{key} is better, and the spreads do not overlap"),
@@ -207,8 +231,6 @@ pub fn comparison(
             "the spreads do not overlap; no direction is set for this observation".to_string()
         }
     };
-    let mut text = String::new();
-    let _ = write!(text, "{}{}", group_line(a), group_line(b));
     let _ = writeln!(
         text,
         "difference of medians (b - a): {}",
@@ -222,22 +244,84 @@ pub fn comparison(
         );
     }
     let _ = writeln!(text, "verdict: {verdict}");
-    let json = json!({
-        "observation": observation,
-        "a": group_json(a),
-        "b": group_json(b),
+    json!({
+        "kind": if a.predicted.is_some() { "predicted" } else { "number" },
         "difference": comparison.difference,
         "within_spread": comparison.within_spread,
         "better": winner,
         "signed_difference": compared.signed_difference,
-    });
-    Answer { text, json }
+        "rate_a": null,
+        "rate_b": null,
+        "p_value": null,
+        "larger": null,
+    })
+}
+
+/// Two groups of flags (ADR 0030): the shares of true, their difference, and the p-value of
+/// Fisher's exact test.
+fn flag_comparison<'a>(
+    text: &mut String,
+    compared: &FlagComparison,
+    key: impl Fn(Side) -> &'a str,
+) -> Json {
+    let larger = compared.larger.map(key);
+    let verdict = match larger {
+        None => format!("within the noise: p is above {SIGNIFICANCE}"),
+        Some(key) => format!("{key} has the larger share of true, and p is at most {SIGNIFICANCE}"),
+    };
+    let _ = writeln!(
+        text,
+        "share of true: a {}%, b {}%",
+        number_text(compared.rate_a),
+        number_text(compared.rate_b)
+    );
+    let _ = writeln!(
+        text,
+        "difference of shares (b - a): {} percentage points",
+        number_text(compared.difference)
+    );
+    let _ = writeln!(
+        text,
+        "p (Fisher's exact test, two-sided, each run taken as independent): {}",
+        p_text(compared.p_value)
+    );
+    let _ = writeln!(text, "verdict: {verdict}");
+    json!({
+        "kind": "flag",
+        "difference": compared.difference,
+        "within_spread": null,
+        "better": null,
+        "signed_difference": null,
+        "rate_a": compared.rate_a,
+        "rate_b": compared.rate_b,
+        "p_value": compared.p_value,
+        "larger": larger,
+    })
+}
+
+/// A p-value for people: three decimals, or two significant digits below 0.001.
+fn p_text(p: f64) -> String {
+    if p != 0.0 && p < 0.001 {
+        format!("{p:.1e}")
+    } else {
+        format!("{p:.3}")
+    }
 }
 
 /// A spec, checked: its measurement, its runs per cell, and each cell as JSON.
-pub fn spec_checked(measurement: &str, warmup: u32, repeat: u32, cells: Vec<Json>) -> Answer {
+pub fn spec_checked(
+    measurement: &str,
+    warmup: u32,
+    repeat: u32,
+    output: Output,
+    cells: Vec<Json>,
+) -> Answer {
+    let what = match output {
+        Output::One => "recorded runs",
+        Output::Lines => "recorded executions, one run for each line they print,",
+    };
     let mut text = format!(
-        "{measurement}: {} cells, {warmup} warm-up and {repeat} recorded runs each\n",
+        "{measurement}: {} cells, {warmup} warm-up and {repeat} {what} each\n",
         cells.len()
     );
     for (index, cell) in cells.iter().enumerate() {
@@ -260,13 +344,14 @@ pub fn spec_checked(measurement: &str, warmup: u32, repeat: u32, cells: Vec<Json
             params.join(" ")
         );
     }
-    let recorded = u64::from(repeat) * cells.len() as u64;
+    let recorded = (output == Output::One).then(|| u64::from(repeat) * cells.len() as u64);
     Answer {
         text,
         json: json!({
             "measurement": measurement,
             "warmup": warmup,
             "repeat": repeat,
+            "output": output.name(),
             "recorded_runs": recorded,
             "cells": cells,
         }),

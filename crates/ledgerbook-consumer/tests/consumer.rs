@@ -13,7 +13,9 @@ use std::time::Duration;
 use ampoule_process::System;
 use ledgerbook::domain::{Observation, RunData, Value};
 use ledgerbook::store::{record, Filter, RunStore};
-use ledgerbook::summary::{compare_groups, compare_numbers, summarise, Runs, Side};
+use ledgerbook::summary::{
+    compare_groups, compare_numbers, summarise, GroupComparison, Runs, Side,
+};
 use ledgerbook_run::machine_conditions;
 use ledgerbook_runner::Runner;
 use ledgerbook_spec::{sha256_hex, Spec};
@@ -169,6 +171,9 @@ fn predictions_are_summarised_and_compared_through_the_library() {
     assert_eq!(new.error.max, 2.0, "the largest error is 2%");
     assert!(new.signed_error.min > 0.0, "the predictions ran low");
     let compared = compare_groups("memory", &groups[1], &groups[0]).expect("the groups compare");
+    let GroupComparison::Spread(compared) = compared else {
+        panic!("predictions compare by their spreads");
+    };
     assert_eq!(compared.better, Some(Side::B), "new is closer");
 }
 
@@ -363,6 +368,110 @@ fn copies_of_a_tool_that_prints_its_own_json_are_run_together_and_read_back_by_g
         wall[1].number.as_ref().unwrap(),
     )
     .expect("one copy and three copies compare");
+}
+
+/// A product that runs many cases in one process (ADR 0030): its tool loads once and prints one
+/// result on each line. The spec's `output = "lines"` records each line as a run while the tool
+/// runs, keeps the runs of a tool stopped at its limit, adds a run that did not pass for a tool
+/// that fails, and the pass rates of two groups are compared by their counts.
+#[test]
+fn a_tool_that_prints_a_run_on_each_line_is_recorded_one_run_per_line() {
+    let machine = Machine::new("lines");
+    let case = |ok: bool| format!("{{\"case\": \"c\", \"ok\": {ok}}}");
+    let script = |name: &str, body: String| {
+        let path = machine.project.join(name);
+        fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
+        path
+    };
+    let good = script(
+        "good.sh",
+        format!(
+            "echo '{}'\necho '{}'\necho '{}'\n",
+            case(true),
+            case(true),
+            case(true)
+        ),
+    );
+    let bad = script(
+        "bad.sh",
+        format!("echo '{}'\necho '{}'\nexit 3\n", case(true), case(false)),
+    );
+    let stuck = script(
+        "stuck.sh",
+        format!("echo '{}'\necho '{}'\nsleep 30\n", case(true), case(true)),
+    );
+    let text = format!(
+        "spec = 1\nmeasurement = \"cases\"\ngroup = \"{{cell}}\"\ntimeout = \"2s\"\nrepeat = 1\noutput = \"lines\"\n\n[[observe]]\nname = \"ok\"\npointer = \"/ok\"\nkind = \"flag\"\n\n[[cell]]\nname = \"good\"\ncommand = ['sh', '{}']\n\n[[cell]]\nname = \"bad\"\ncommand = ['sh', '{}']\n\n[[cell]]\nname = \"stuck\"\ncommand = ['sh', '{}']\n",
+        good.display(),
+        bad.display(),
+        stuck.display()
+    );
+    let spec = Spec::parse(&text).expect("a valid spec");
+    ledgerbook_runner::check(&spec).expect("the runner accepts the spec");
+    let mut store = SqliteStore::open(&machine.project.join("lines.db")).expect("open the store");
+    let program = System::default();
+    let http = ledgerbook_http::System;
+    let clock = || 1_700_000_000_000;
+    let never = || false;
+    let runner = Runner {
+        program: &program,
+        clock: &clock,
+        machine: machine_conditions(),
+        spec_sha256: sha256_hex(text.as_bytes()),
+        http: &http,
+        poll: Duration::from_millis(20),
+        interrupted: &never,
+        batch: "b1".to_string(),
+        seed: 1,
+        spec_dir: None,
+    };
+    let recorded = runner
+        .run(&spec, &mut store, &mut |_| {})
+        .expect("run the spec");
+    let passed: Vec<(usize, bool)> = recorded.iter().map(|run| (run.cell, run.passed)).collect();
+    assert_eq!(
+        passed,
+        [
+            (1, true),
+            (1, true),
+            (1, true),
+            (2, true),
+            (2, true),
+            (2, false),
+            (3, true),
+            (3, true),
+            (3, false)
+        ],
+        "one run per line, and one that did not pass for a bad exit and for the limit"
+    );
+    let runs = store.list(&Filter::default()).expect("list the runs");
+    assert!(
+        runs.iter().all(|run| run
+            .data
+            .observations
+            .iter()
+            .all(|o| o.name != "wall_time" && o.name != "peak_memory")),
+        "the process's time and memory are not a run's"
+    );
+
+    let groups = summarise(&runs, "passed", Runs::Passed).expect("summarise");
+    let keys: Vec<&str> = groups.iter().map(|g| g.key.as_str()).collect();
+    assert_eq!(keys, ["bad", "good", "stuck"]);
+    let compared = compare_groups("passed", &groups[1], &groups[0]).expect("flags compare");
+    let GroupComparison::Flags(compared) = compared else {
+        panic!("flags compare by their counts");
+    };
+    assert_eq!((compared.a.passed, compared.a.total), (3, 3));
+    assert_eq!((compared.b.passed, compared.b.total), (2, 3));
+    assert!(
+        (compared.p_value - 1.0).abs() < 1e-9,
+        "{}",
+        compared.p_value
+    );
+    assert_eq!(
+        compared.larger, None,
+        "three runs against three are within the noise"
+    );
 }
 
 /// A product that measures in sittings (ADR 0026): it runs a spec twice, interleaved, with an untimed

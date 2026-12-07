@@ -2,6 +2,9 @@
 //! run as JSON on standard output. [`measure`] runs the command through ampoule's
 //! [`Program`] port, reads the run and adds the program as the condition `command`. It records
 //! nothing itself. Starting, waiting for and stopping programs is ampoule's.
+//!
+//! A command may also print many runs, one JSON document on each line (ADR 0030). [`LineReader`]
+//! splits its output into lines as the output comes, within the limits it is given.
 
 // Every public item is documented: a product that depends on ledgerbook reads this API in rustdoc.
 #![warn(missing_docs)]
@@ -90,6 +93,129 @@ pub fn read_run(stdout: &[u8], recorded_at_ms: i64) -> Result<RunData, JsonError
     let text = std::str::from_utf8(stdout)
         .map_err(|error| JsonError::Malformed(format!("the output is not UTF-8 text ({error})")))?;
     run_data_from_json(text, recorded_at_ms)
+}
+
+/// Why the lines of a command's output stopped being read (ADR 0030).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineLimit {
+    /// The output had more non-empty lines than the limit; the ones up to it were read.
+    TooMany {
+        /// The most lines that are read.
+        limit: usize,
+    },
+    /// A line was longer than the limit, in bytes, its newline left out.
+    TooLong {
+        /// The line's number, from 1, counting empty lines.
+        line: usize,
+        /// The most bytes a line may hold.
+        limit: usize,
+    },
+}
+
+impl fmt::Display for LineLimit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooMany { limit } => write!(
+                f,
+                "the command printed more than {limit} lines; the output was read up to the limit"
+            ),
+            Self::TooLong { line, limit } => write!(
+                f,
+                "line {line} is longer than {limit} bytes; the output was read up to it"
+            ),
+        }
+    }
+}
+
+/// Splits a command's standard output into lines as it comes (ADR 0030). A line ends with `\n`,
+/// and a `\r` before it is left out; the last line needs no newline. Each non-empty line is handed
+/// with its number, from 1, counting empty lines, so the number is the line's place in the output.
+/// A line of only spaces and tabs is empty. Past either limit the reader stops: it hands nothing
+/// more, and [`LineReader::finish`] names the limit.
+#[derive(Debug)]
+pub struct LineReader {
+    partial: Vec<u8>,
+    number: usize,
+    handed: usize,
+    max_lines: usize,
+    max_line_bytes: usize,
+    stopped: Option<LineLimit>,
+}
+
+impl LineReader {
+    /// A reader that hands at most `max_lines` lines of at most `max_line_bytes` bytes each.
+    pub fn new(max_lines: usize, max_line_bytes: usize) -> LineReader {
+        LineReader {
+            partial: Vec::new(),
+            number: 0,
+            handed: 0,
+            max_lines,
+            max_line_bytes,
+            stopped: None,
+        }
+    }
+
+    /// Reads the next bytes of the output, in pieces of any size, and hands `line` each line they
+    /// complete.
+    pub fn feed(&mut self, mut bytes: &[u8], line: &mut dyn FnMut(usize, &[u8])) {
+        while self.stopped.is_none() && !bytes.is_empty() {
+            match bytes.iter().position(|byte| *byte == b'\n') {
+                Some(at) => {
+                    self.partial.extend_from_slice(&bytes[..at]);
+                    bytes = &bytes[at + 1..];
+                    self.end_line(line);
+                }
+                None => {
+                    // One byte more than the limit is held, for a `\r` that may come before `\n`.
+                    if self.partial.len() + bytes.len() > self.max_line_bytes + 1 {
+                        self.stopped = Some(LineLimit::TooLong {
+                            line: self.number + 1,
+                            limit: self.max_line_bytes,
+                        });
+                    } else {
+                        self.partial.extend_from_slice(bytes);
+                    }
+                    return;
+                }
+            }
+        }
+    }
+
+    /// The end of the output: hands the last line when it has no newline, and says which limit
+    /// stopped the reading, if one did.
+    pub fn finish(&mut self, line: &mut dyn FnMut(usize, &[u8])) -> Option<LineLimit> {
+        if self.stopped.is_none() && !self.partial.is_empty() {
+            self.end_line(line);
+        }
+        self.stopped
+    }
+
+    /// The limit that stopped the reading, if one did, without handing the last line.
+    pub fn stopped(&self) -> Option<LineLimit> {
+        self.stopped
+    }
+
+    /// The line held in `partial` has ended: hand it, unless it is empty or past a limit.
+    fn end_line(&mut self, line: &mut dyn FnMut(usize, &[u8])) {
+        self.number += 1;
+        let text = self.partial.strip_suffix(b"\r").unwrap_or(&self.partial);
+        if text.len() > self.max_line_bytes {
+            self.stopped = Some(LineLimit::TooLong {
+                line: self.number,
+                limit: self.max_line_bytes,
+            });
+        } else if text.iter().any(|byte| !matches!(byte, b' ' | b'\t')) {
+            if self.handed == self.max_lines {
+                self.stopped = Some(LineLimit::TooMany {
+                    limit: self.max_lines,
+                });
+            } else {
+                self.handed += 1;
+                line(self.number, text);
+            }
+        }
+        self.partial.clear();
+    }
 }
 
 #[derive(Debug)]
@@ -363,6 +489,95 @@ mod tests {
         };
         let error = measure(&fake, &argv(&["bench"]), 0).unwrap_err();
         assert!(matches!(error, MeasureError::Output(_)), "{error:?}");
+    }
+
+    /// Every line a reader hands, with its number, for the output given in pieces.
+    fn lines_of(
+        pieces: &[&[u8]],
+        max_lines: usize,
+        max_bytes: usize,
+    ) -> (Vec<(usize, String)>, Option<LineLimit>) {
+        let mut reader = LineReader::new(max_lines, max_bytes);
+        let mut lines = Vec::new();
+        let mut each = |number: usize, text: &[u8]| {
+            lines.push((number, String::from_utf8_lossy(text).into_owned()))
+        };
+        for piece in pieces {
+            reader.feed(piece, &mut each);
+        }
+        let limit = reader.finish(&mut each);
+        (lines, limit)
+    }
+
+    #[test]
+    fn lines_are_handed_with_their_number_and_empty_lines_are_counted_but_not_handed() {
+        let (lines, limit) = lines_of(
+            &[b"{\"a\":1}\n\n  \t\r\n{\"b\":2}\r\n{\"c\"", b":3}"],
+            10,
+            100,
+        );
+        assert_eq!(
+            lines,
+            [
+                (1, "{\"a\":1}".to_string()),
+                (4, "{\"b\":2}".to_string()),
+                (5, "{\"c\":3}".to_string())
+            ]
+        );
+        assert_eq!(limit, None);
+    }
+
+    #[test]
+    fn a_line_split_over_many_pieces_is_one_line() {
+        let text = b"first\nsecond line\n";
+        let pieces: Vec<&[u8]> = text.chunks(1).collect();
+        let (lines, _) = lines_of(&pieces, 10, 100);
+        assert_eq!(
+            lines,
+            [(1, "first".to_string()), (2, "second line".to_string())]
+        );
+    }
+
+    #[test]
+    fn the_limit_on_lines_stops_the_reading_after_the_last_line_it_allows() {
+        let (lines, limit) = lines_of(&[b"a\nb\n\nc\nd\n"], 2, 100);
+        assert_eq!(lines, [(1, "a".to_string()), (2, "b".to_string())]);
+        assert_eq!(limit, Some(LineLimit::TooMany { limit: 2 }));
+        let (lines, limit) = lines_of(&[b"a\nb\n\n"], 2, 100);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(limit, None, "exactly the limit, then empty lines");
+    }
+
+    #[test]
+    fn a_line_over_the_limit_stops_the_reading_and_is_named() {
+        let (lines, limit) = lines_of(&[b"ok\n12345\nnever\n"], 10, 4);
+        assert_eq!(lines, [(1, "ok".to_string())]);
+        assert_eq!(limit, Some(LineLimit::TooLong { line: 2, limit: 4 }));
+        let (_, limit) = lines_of(&[b"ok\n1234", b"5"], 10, 4);
+        assert_eq!(
+            limit,
+            Some(LineLimit::TooLong { line: 2, limit: 4 }),
+            "without a newline"
+        );
+        let (_, limit) = lines_of(&[b"ok\n12", b"34567"], 10, 4);
+        assert_eq!(
+            limit,
+            Some(LineLimit::TooLong { line: 2, limit: 4 }),
+            "while it comes"
+        );
+        let (lines, limit) = lines_of(&[b"1234\r\n1234"], 10, 4);
+        assert_eq!(
+            lines.len(),
+            2,
+            "exactly the limit, with and without a carriage return"
+        );
+        assert_eq!(limit, None);
+        assert!(LineLimit::TooLong { line: 2, limit: 4 }
+            .to_string()
+            .contains("line 2"));
+        assert!(LineLimit::TooMany { limit: 3 }
+            .to_string()
+            .contains("3 lines"));
     }
 
     /// `measure` with ampoule's real adapter: a command's run is read, and its failures are its own.

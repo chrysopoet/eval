@@ -147,9 +147,9 @@ pub fn compare_predicted(
     Ok((comparison, signed_difference))
 }
 
-/// How two groups compare, whichever kind their observation is.
+/// How two groups of numbers, or of predictions, compare.
 #[derive(Debug, Clone, PartialEq)]
-pub struct GroupComparison {
+pub struct SpreadComparison {
     /// The difference of the medians (of the errors, for predictions) and the overlap of spreads.
     pub comparison: Comparison,
     /// The better group, when the spreads do not overlap and the observation has a direction.
@@ -158,46 +158,178 @@ pub struct GroupComparison {
     pub signed_difference: Option<f64>,
 }
 
-/// Compares two groups of one observation: numbers with numbers, predictions with predictions.
-/// Any other pair, such as numbers with predictions or a group of flags, is an error.
+/// The p-value at or below which two shares of true are said to differ (ADR 0030). It is
+/// benchstat's default, and has no setting.
+pub const SIGNIFICANCE: f64 = 0.05;
+
+/// How two groups of flags compare (ADR 0030): their counts, their shares of true, and the chance
+/// of a split as uneven as theirs if they shared one rate.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FlagComparison {
+    /// The flags of `a`, the baseline: how many are true, of how many.
+    pub a: FlagSummary,
+    /// The flags of `b`.
+    pub b: FlagSummary,
+    /// The share of true in `a`, in percent.
+    pub rate_a: f64,
+    /// The share of true in `b`, in percent.
+    pub rate_b: f64,
+    /// `rate_b - rate_a`, in percentage points.
+    pub difference: f64,
+    /// The p-value of Fisher's exact test, two-sided ([`fisher_exact`]). It treats every run as
+    /// independent of the others.
+    pub p_value: f64,
+    /// The group with the larger share of true, when `p_value` is at most [`SIGNIFICANCE`];
+    /// `None` when the difference is within the noise.
+    pub larger: Option<Side>,
+}
+
+/// How two groups compare, by the kind of their observation.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GroupComparison {
+    /// Two groups of numbers, or two of predictions: by their spreads.
+    Spread(SpreadComparison),
+    /// Two groups of flags: by their counts (ADR 0030).
+    Flags(FlagComparison),
+}
+
+/// The p-value of Fisher's exact test, two-sided, for `true_a` of `runs_a` against `true_b` of
+/// `runs_b`: the chance, if both groups share one rate, of a split of the true ones at least as
+/// uneven as this one. It is the sum of the probabilities of every table with the same margins
+/// that is no more likely than the one observed. It is exact for any count, and lies in 0 to 1.
+///
+/// # Panics
+///
+/// When a count of true is larger than its count of runs.
+pub fn fisher_exact(true_a: usize, runs_a: usize, true_b: usize, runs_b: usize) -> f64 {
+    assert!(
+        true_a <= runs_a && true_b <= runs_b,
+        "a count of true is larger than its count of runs"
+    );
+    let total = runs_a + runs_b;
+    let trues = true_a + true_b;
+    // ln(k!) for k from 0 to the total.
+    let mut ln_factorial = Vec::with_capacity(total + 1);
+    ln_factorial.push(0.0_f64);
+    for k in 1..=total {
+        ln_factorial.push(ln_factorial[k - 1] + (k as f64).ln());
+    }
+    let ln_choose = |n: usize, k: usize| ln_factorial[n] - ln_factorial[k] - ln_factorial[n - k];
+    // The probability that `a` holds `x` of the true ones, with every margin fixed.
+    let ln_probability =
+        |x: usize| ln_choose(runs_a, x) + ln_choose(runs_b, trues - x) - ln_choose(total, trues);
+    let observed = ln_probability(true_a);
+    // A relative margin, so a table as likely as the observed one is not lost to rounding.
+    let limit = observed + 1e-7_f64.ln_1p();
+    let low = trues.saturating_sub(runs_b);
+    let high = trues.min(runs_a);
+    let p: f64 = (low..=high)
+        .map(ln_probability)
+        .filter(|ln_p| *ln_p <= limit)
+        .map(f64::exp)
+        .sum();
+    p.clamp(0.0, 1.0)
+}
+
+/// Compares two groups' flags (ADR 0030).
+pub fn compare_flags(a: &FlagSummary, b: &FlagSummary) -> FlagComparison {
+    let rate = |flags: &FlagSummary| flags.passed as f64 / flags.total as f64 * 100.0;
+    let (rate_a, rate_b) = (rate(a), rate(b));
+    let p_value = fisher_exact(a.passed, a.total, b.passed, b.total);
+    let larger = if p_value > SIGNIFICANCE || rate_a == rate_b {
+        None
+    } else if rate_b > rate_a {
+        Some(Side::B)
+    } else {
+        Some(Side::A)
+    };
+    FlagComparison {
+        a: a.clone(),
+        b: b.clone(),
+        rate_a,
+        rate_b,
+        difference: rate_b - rate_a,
+        p_value,
+        larger,
+    }
+}
+
+/// Compares two groups of one observation: numbers with numbers, predictions with predictions, and
+/// flags with flags (ADR 0030). A group with no figures is refused as `NoFigures`, and two groups
+/// of different kinds as `MixedKinds`.
 pub fn compare_groups(
     observation: &str,
     a: &GroupSummary,
     b: &GroupSummary,
 ) -> Result<GroupComparison, SummaryError> {
-    match (&a.number, &b.number, &a.predicted, &b.predicted) {
-        (Some(number_a), Some(number_b), None, None) => {
+    if !has_figures(a) || !has_figures(b) {
+        return Err(SummaryError::NoFigures(observation.to_string()));
+    }
+    match (a, b) {
+        (
+            GroupSummary {
+                number: Some(number_a),
+                ..
+            },
+            GroupSummary {
+                number: Some(number_b),
+                ..
+            },
+        ) => {
             let comparison = compare_numbers(observation, number_a, number_b)?;
             let better = better(&comparison, number_a.better);
-            Ok(GroupComparison {
+            Ok(GroupComparison::Spread(SpreadComparison {
                 comparison,
                 better,
                 signed_difference: None,
-            })
+            }))
         }
-        (None, None, Some(predicted_a), Some(predicted_b)) => {
+        (
+            GroupSummary {
+                predicted: Some(predicted_a),
+                ..
+            },
+            GroupSummary {
+                predicted: Some(predicted_b),
+                ..
+            },
+        ) => {
             let (comparison, signed_difference) =
                 compare_predicted(observation, predicted_a, predicted_b)?;
             let better = better(&comparison, Direction::LowerIsBetter);
-            Ok(GroupComparison {
+            Ok(GroupComparison::Spread(SpreadComparison {
                 comparison,
                 better,
                 signed_difference: Some(signed_difference),
-            })
+            }))
         }
-        _ if !has_figures(a) || !has_figures(b) => {
-            Err(SummaryError::NoFigures(observation.to_string()))
-        }
-        _ if !is_comparable(a) || !is_comparable(b) => {
-            Err(SummaryError::NotNumeric(observation.to_string()))
-        }
+        (
+            GroupSummary {
+                flags: Some(flags_a),
+                ..
+            },
+            GroupSummary {
+                flags: Some(flags_b),
+                ..
+            },
+        ) => Ok(GroupComparison::Flags(compare_flags(flags_a, flags_b))),
         _ => Err(SummaryError::MixedKinds(observation.to_string())),
     }
 }
 
-/// Whether a group can be compared with another: it has numbers, or predictions.
-fn is_comparable(group: &GroupSummary) -> bool {
-    group.number.is_some() || group.predicted.is_some()
+/// Refuses to compare an observation that the runs carry only as text, which cannot be compared at
+/// all (`NotNumeric`). An observation that no run carries, or that some run carries as a number,
+/// flag or prediction, is not refused here.
+pub fn check_comparable(runs: &[Run], observation: &str) -> Result<(), SummaryError> {
+    let mut kinds = runs
+        .iter()
+        .flat_map(|run| run.data.observations.iter())
+        .filter(|o| o.name == observation)
+        .peekable();
+    if kinds.peek().is_some() && kinds.all(|o| matches!(o.value, Value::Text(_))) {
+        return Err(SummaryError::NotNumeric(observation.to_string()));
+    }
+    Ok(())
 }
 
 /// Whether a group has any figures of the observation: numbers, a prediction, or flags.
@@ -806,6 +938,13 @@ mod tests {
         summarise(runs, "memory", Runs::Passed).unwrap().remove(0)
     }
 
+    fn by_spread(compared: GroupComparison) -> SpreadComparison {
+        match compared {
+            GroupComparison::Spread(spread) => spread,
+            other => panic!("not compared by spread: {other:?}"),
+        }
+    }
+
     #[test]
     fn separated_errors_name_the_group_with_the_lower_error_and_the_signed_difference() {
         let a = predicted_group(&[
@@ -816,7 +955,7 @@ mod tests {
             predicted_run(3, "new", 100.0, 101.0, "GB"),
             predicted_run(4, "new", 100.0, 102.0, "GB"),
         ]);
-        let compared = compare_groups("memory", &a, &b).unwrap();
+        let compared = by_spread(compare_groups("memory", &a, &b).unwrap());
         assert!(!compared.comparison.within_spread);
         assert_eq!(compared.better, Some(Side::B));
         assert_eq!(compared.comparison.difference, 1.5 - 19.0);
@@ -833,7 +972,7 @@ mod tests {
             predicted_run(3, "b", 100.0, 103.0, "GB"),
             predicted_run(4, "b", 100.0, 106.0, "GB"),
         ]);
-        let compared = compare_groups("memory", &a, &b).unwrap();
+        let compared = by_spread(compare_groups("memory", &a, &b).unwrap());
         assert!(compared.comparison.within_spread);
         assert_eq!(compared.better, None);
     }
@@ -884,24 +1023,129 @@ mod tests {
     }
 
     #[test]
-    fn a_group_of_flags_is_not_comparable_with_numbers_or_with_flags() {
+    fn a_group_of_flags_is_not_comparable_with_numbers() {
         let numbers = summarise(&[timed(1, "a", 1.0)], "prompt_ms", Runs::All)
             .unwrap()
             .remove(0);
         let flags = summarise(&[flag(2, "b", true)], "ok", Runs::All)
             .unwrap()
             .remove(0);
-        let flags_again = summarise(&[flag(3, "c", true)], "ok", Runs::All)
-            .unwrap()
-            .remove(0);
         assert_eq!(
             compare_groups("prompt_ms", &numbers, &flags),
-            Err(SummaryError::NotNumeric("prompt_ms".into()))
+            Err(SummaryError::MixedKinds("prompt_ms".into()))
         );
         assert_eq!(
-            compare_groups("ok", &flags, &flags_again),
-            Err(SummaryError::NotNumeric("ok".into()))
+            compare_groups("prompt_ms", &flags, &numbers),
+            Err(SummaryError::MixedKinds("prompt_ms".into()))
         );
+    }
+
+    fn flags_of(group: &str, trues: usize, total: usize) -> GroupSummary {
+        let runs: Vec<Run> = (0..total)
+            .map(|i| flag(i as i64, group, i < trues))
+            .collect();
+        summarise(&runs, "ok", Runs::All).unwrap().remove(0)
+    }
+
+    fn by_flags(compared: GroupComparison) -> FlagComparison {
+        match compared {
+            GroupComparison::Flags(flags) => flags,
+            other => panic!("not compared by flags: {other:?}"),
+        }
+    }
+
+    /// Fisher's tea-tasting table: 3 of 4 against 1 of 4. The tables with these margins have the
+    /// chances 1, 16, 36, 16 and 1 in 70; those no more likely than 16 sum to 34.
+    #[test]
+    fn the_exact_test_gives_the_tea_tasting_p_value() {
+        let p = fisher_exact(3, 4, 1, 4);
+        assert!((p - 34.0 / 70.0).abs() < 1e-12, "{p}");
+    }
+
+    /// 56 of 60 against 60 of 60. The tables with 116 true have `a` holding 56 to 60 of them; from
+    /// the definition, C(60,x)·C(60,116−x)/C(120,116) is 0.0594 for 56 and for 60 (by symmetry), and
+    /// the tables no more likely than those are the ones at either end: p = 0.1188.
+    #[test]
+    fn the_exact_test_gives_the_p_value_of_56_of_60_against_60_of_60() {
+        let p = fisher_exact(56, 60, 60, 60);
+        assert!((p - 0.1188).abs() < 0.0005, "{p}");
+        assert_eq!(format!("{p:.3}"), "0.119");
+    }
+
+    #[test]
+    fn the_exact_test_is_symmetric_one_for_equal_counts_and_between_zero_and_one() {
+        for (ta, na, tb, nb) in [
+            (0, 1, 0, 1),
+            (1, 1, 0, 1),
+            (3, 4, 1, 4),
+            (0, 30, 30, 30),
+            (7, 20, 13, 25),
+            (500, 1000, 520, 1000),
+            (0, 0, 2, 5),
+        ] {
+            let p = fisher_exact(ta, na, tb, nb);
+            assert!((0.0..=1.0).contains(&p), "{ta}/{na} {tb}/{nb}: {p}");
+            let swapped = fisher_exact(tb, nb, ta, na);
+            assert!((p - swapped).abs() < 1e-12, "{p} against {swapped}");
+            let flipped = fisher_exact(na - ta, na, nb - tb, nb);
+            assert!((p - flipped).abs() < 1e-12, "{p} against {flipped}");
+        }
+        for (t, n) in [(0, 3), (2, 3), (3, 3), (14, 15), (56, 60)] {
+            let p = fisher_exact(t, n, t, n);
+            assert!((p - 1.0).abs() < 1e-9, "{t}/{n}: {p}");
+        }
+        assert!(fisher_exact(0, 500, 500, 500) < 1e-100);
+    }
+
+    #[test]
+    fn two_groups_of_flags_are_compared_by_their_counts() {
+        let compared =
+            by_flags(compare_groups("ok", &flags_of("a", 60, 60), &flags_of("b", 56, 60)).unwrap());
+        assert_eq!((compared.a.passed, compared.a.total), (60, 60));
+        assert_eq!((compared.b.passed, compared.b.total), (56, 60));
+        assert_eq!(compared.rate_a, 100.0);
+        assert!((compared.rate_b - 56.0 / 60.0 * 100.0).abs() < 1e-9);
+        assert!((compared.difference - -(4.0 / 60.0 * 100.0)).abs() < 1e-9);
+        assert_eq!(format!("{:.3}", compared.p_value), "0.119");
+        assert_eq!(compared.larger, None, "within the noise");
+    }
+
+    #[test]
+    fn a_clear_difference_of_flags_names_the_group_with_the_larger_share() {
+        let compared =
+            by_flags(compare_groups("ok", &flags_of("a", 30, 30), &flags_of("b", 15, 30)).unwrap());
+        assert!(compared.p_value <= SIGNIFICANCE, "{}", compared.p_value);
+        assert_eq!(compared.larger, Some(Side::A));
+        let compared =
+            by_flags(compare_groups("ok", &flags_of("a", 15, 30), &flags_of("b", 30, 30)).unwrap());
+        assert_eq!(compared.larger, Some(Side::B));
+    }
+
+    #[test]
+    fn three_runs_against_three_never_reach_the_line() {
+        let compared =
+            by_flags(compare_groups("ok", &flags_of("a", 3, 3), &flags_of("b", 0, 3)).unwrap());
+        assert!(
+            (compared.p_value - 0.1).abs() < 1e-12,
+            "{}",
+            compared.p_value
+        );
+        assert_eq!(compared.larger, None);
+    }
+
+    #[test]
+    fn an_observation_carried_only_as_text_cannot_be_compared() {
+        let mut texted = flag(1, "a", true);
+        texted.data.observations = vec![Observation {
+            name: "note".into(),
+            value: Value::Text("hi".into()),
+        }];
+        assert_eq!(
+            check_comparable(std::slice::from_ref(&texted), "note"),
+            Err(SummaryError::NotNumeric("note".into()))
+        );
+        assert_eq!(check_comparable(&[flag(2, "a", true)], "ok"), Ok(()));
+        assert_eq!(check_comparable(&[texted], "missing"), Ok(()));
     }
 
     #[test]
@@ -920,7 +1164,7 @@ mod tests {
         )
         .unwrap()
         .remove(0);
-        let compared = compare_groups("prompt_ms", &a, &b).unwrap();
+        let compared = by_spread(compare_groups("prompt_ms", &a, &b).unwrap());
         assert_eq!(compared.better, Some(Side::A));
         assert_eq!(compared.signed_difference, None);
     }

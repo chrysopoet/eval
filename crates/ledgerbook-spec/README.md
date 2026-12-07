@@ -1,6 +1,6 @@
 # ledgerbook-spec
 
-Measurement specs: parses and checks a spec file, expands its grid, and reads the values a spec's `[[observe]]` entries name from a command's JSON output. It starts nothing and stores nothing. It depends on [`ledgerbook`](../ledgerbook/README.md), for the rules of names and the types of observations, and on `serde_json` to read JSON ([ADR 0006](../../docs/adr/0006-spec-and-runner.md), [ADR 0015](../../docs/adr/0015-service-memory-requests-and-predictions.md), [ADR 0017](../../docs/adr/0017-service-footprint-and-request-body-file.md), [ADR 0024](../../docs/adr/0024-concurrent-copies.md), [ADR 0025](../../docs/adr/0025-observations-read-from-a-commands-json.md)).
+Measurement specs: parses and checks a spec file, expands its grid, and reads the values a spec's `[[observe]]` entries name from a command's JSON output. It starts nothing and stores nothing. It depends on [`ledgerbook`](../ledgerbook/README.md), for the rules of names and the types of observations, and on `serde_json` to read JSON ([ADR 0006](../../docs/adr/0006-spec-and-runner.md), [ADR 0015](../../docs/adr/0015-service-memory-requests-and-predictions.md), [ADR 0017](../../docs/adr/0017-service-footprint-and-request-body-file.md), [ADR 0024](../../docs/adr/0024-concurrent-copies.md), [ADR 0025](../../docs/adr/0025-observations-read-from-a-commands-json.md), [ADR 0030](../../docs/adr/0030-many-runs-from-one-command-and-a-comparison-of-pass-rates.md)).
 
 ## The format
 
@@ -76,6 +76,7 @@ copies = [1, 4, 8]
 | `[service]` | no | A service started before the command and stopped after it ([ADR 0008](../../docs/adr/0008-services.md)) |
 | `[[prediction]]` | no | A predictor, run before each run, whose number is recorded against an observation of the run |
 | `copies` | no | How many copies of the command each run starts at once: a whole number from 1 to 64. Or a grid parameter named `copies` with such values, not both. Not with `[service]`, `[http]` or `[[prediction]]` ([ADR 0024](../../docs/adr/0024-concurrent-copies.md)) |
+| `output` | no | `one` (default): the command prints one run, or one JSON document for `[[observe]]`. `lines`: it prints one such document on each non-empty line, each recorded as a run of its own; `MAX_LINES` (10,000) lines per execution, `MAX_LINE_BYTES` (1 MiB) per line. `repeat` and `warmup` count executions. Not with `copies`, `[service]`, `[http]` or `[[prediction]]` ([ADR 0030](../../docs/adr/0030-many-runs-from-one-command-and-a-comparison-of-pass-rates.md)) |
 | `[[observe]]` | no | A value read from the command's output, a JSON document of any shape, and recorded as one observation. With entries, the output is not read as a run. Not without a command ([ADR 0025](../../docs/adr/0025-observations-read-from-a-commands-json.md)) |
 | `[grid]` | no | The parameters, each a list of strings, integers, floats or booleans |
 | `setup` | no | A command run once, before the first run, not timed. No placeholders. One that fails stops the spec (`setup_failed`) ([ADR 0026](../../docs/adr/0026-a-measurement-workflow-without-wrappers.md)) |

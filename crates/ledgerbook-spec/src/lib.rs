@@ -4,6 +4,8 @@
 //! 0008, ADR 0015, ADR 0024, ADR 0025). This crate parses and checks a spec, expands its grid, and
 //! reads the values a spec names from a command's JSON output. It starts nothing and stores nothing.
 //!
+//! ADR 0030 lets a command print many runs, one JSON document on each line (`output = "lines"`).
+//!
 //! ADR 0026 adds untimed steps (`setup`, `prepare`, `cleanup`), variables (`env`), named variants
 //! (`[[cell]]`), the order of runs (`order`, `seed`), and conditions read at the start
 //! (`[conditions_from]`, `[digests]`).
@@ -34,6 +36,36 @@ pub const MAX_COPIES: u32 = 64;
 /// The name of the spec field, and of the grid parameter, that sets how many copies of the command
 /// a run starts at once. It is also the condition that records it (ADR 0024).
 pub const COPIES: &str = "copies";
+
+/// The most lines one execution of a command with `output = "lines"` may print (ADR 0030). Past it,
+/// the output stops being read.
+pub const MAX_LINES: usize = 10_000;
+
+/// The most bytes one line of a command with `output = "lines"` may hold, its newline left out
+/// (ADR 0030): 1 MiB. Past it, the output stops being read.
+pub const MAX_LINE_BYTES: usize = 1 << 20;
+
+/// What a command's standard output holds (ADR 0030).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Output {
+    /// One run, or one JSON document read by the `[[observe]]` entries (ADR 0006, ADR 0025).
+    #[default]
+    One,
+    /// JSON Lines: one JSON document on each non-empty line, each read as `One` is and recorded as
+    /// a run of its own.
+    Lines,
+}
+
+impl Output {
+    /// Its name, as a spec writes it: `one` or `lines`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::One => "one",
+            Self::Lines => "lines",
+        }
+    }
+}
 
 /// The name of the parameter whose values are the names of a spec's `[[cell]]` entries (ADR 0026).
 pub const CELL: &str = "cell";
@@ -446,6 +478,8 @@ pub struct Spec {
     /// The predictors, in the order the spec gives them.
     pub predictions: Vec<PredictionSpec>,
     copies: Option<Copies>,
+    /// What the command's standard output holds: one run, or one on each line (ADR 0030).
+    pub output: Output,
     /// The values read from the command's JSON output, in the order the spec gives them (ADR 0025).
     /// When there are any, the output is read as any JSON document and not as a run.
     pub observe: Vec<ObserveSpec>,
@@ -519,6 +553,8 @@ struct Raw {
     #[serde(default)]
     prediction: Vec<RawPrediction>,
     copies: Option<i64>,
+    #[serde(default)]
+    output: Output,
     #[serde(default)]
     observe: Vec<RawObserve>,
     #[serde(default)]
@@ -711,6 +747,20 @@ impl Spec {
                 }
             }
         }
+        if raw.output == Output::Lines {
+            for (present, what) in [
+                (copies.is_some(), "copies"),
+                (raw.service.is_some(), "a [service]"),
+                (raw.http.is_some(), "an http request"),
+                (!raw.prediction.is_empty(), "a [[prediction]]"),
+            ] {
+                if present {
+                    return Err(invalid(format!(
+                        "output = \"lines\" and {what}: {what} gives meaning to one execution, one run; use output = \"one\""
+                    )));
+                }
+            }
+        }
         if matches!(copies, Some(Copies::Fixed(_))) && raw.conditions.contains_key(COPIES) {
             return Err(invalid(
                 "copies is recorded as a condition of every run; leave it out of conditions"
@@ -867,6 +917,7 @@ impl Spec {
             service,
             predictions,
             copies,
+            output: raw.output,
             observe,
             conditions: raw.conditions.into_iter().collect(),
             grid,
@@ -1077,6 +1128,11 @@ impl Spec {
             conditions.extend(own.conditions.clone());
         }
         conditions
+    }
+
+    /// Whether the command prints one run on each line (ADR 0030).
+    pub fn has_lines(&self) -> bool {
+        self.output == Output::Lines
     }
 
     /// Whether each run of the spec starts copies of its command at once (ADR 0024).
@@ -1515,6 +1571,12 @@ pub fn schema() -> Json {
         "allOf": [
             { "not": { "required": ["copies", "grid"], "properties": { "grid": { "required": [COPIES] } } } },
             {
+                "if": { "required": ["output"], "properties": { "output": { "const": "lines" } } },
+                "then": {
+                    "not": { "anyOf": [{ "required": ["copies"] }, { "required": ["service"] }, { "required": ["http"] }, { "required": ["prediction"] }, { "required": ["grid"], "properties": { "grid": { "required": [COPIES] } } }] },
+                },
+            },
+            {
                 "if": { "required": ["grid"], "properties": { "grid": { "required": [COPIES] } } },
                 "then": { "not": { "anyOf": [{ "required": ["service"] }, { "required": ["http"] }, { "required": ["prediction"] }] } },
             },
@@ -1600,6 +1662,10 @@ pub fn schema() -> Json {
             "copies": {
                 "type": "integer", "minimum": 1, "maximum": MAX_COPIES,
                 "description": "How many copies of the command each run starts at once, released together (ADR 0024). One run is recorded for them, and copies is a condition of it. Not with a grid parameter named copies, a service, http or a prediction; copies is not also a condition.",
+            },
+            "output": {
+                "enum": ["one", "lines"],
+                "description": format!("What the command prints on standard output (ADR 0030). one (default): one run, or one JSON document for the [[observe]] entries. lines: JSON Lines, one such document on each non-empty line, each recorded as a run of its own as soon as it is read, with the cell's group and conditions and the batch; recorded_at_ms is when the line was read unless the line gives its own. A line that is not valid JSON, or in which a pointer finds no value of its kind, is a run that did not pass, and the lines after it are still read. A command that exits other than 0, or runs past its time limit, adds one run that did not pass; the runs before it stay, also when it is interrupted. A prepare or cleanup that fails, and a command that prints no line, add one such run too. repeat and warmup count executions; warm-up lines are not recorded; prepare and cleanup run once per execution. No wall_time or peak_memory is recorded: they belong to the process, not to one run. At most {MAX_LINES} lines per execution and {MAX_LINE_BYTES} bytes per line; past either, the output stops being read and one run that did not pass names the limit. Not with copies, a service, http or a prediction."),
             },
             "observe": {
                 "type": "array",
@@ -2775,6 +2841,86 @@ image = ["small"]
             ),
         ] {
             let value = serde_json::to_value(toml::from_str::<toml::Table>(&text).unwrap()).unwrap();
+            assert!(Spec::parse(&text).is_err(), "{text}");
+            assert!(!validator.is_valid(&value), "the schema accepts {text}");
+        }
+    }
+
+    // ---- many runs from one command (ADR 0030) ----
+
+    #[test]
+    fn output_is_one_by_default_and_lines_when_the_spec_says_so() {
+        let one = Spec::parse(BASE).expect("a valid spec");
+        assert_eq!(one.output, Output::One);
+        assert!(!one.has_lines());
+        let lines = Spec::parse(&format!("{BASE}output = \"lines\"\n")).expect("a valid spec");
+        assert_eq!(lines.output, Output::Lines);
+        assert!(lines.has_lines());
+        assert_eq!(Output::Lines.name(), "lines");
+        assert_eq!(Output::One.name(), "one");
+        let bad = Spec::parse(&format!("{BASE}output = \"many\"\n")).unwrap_err();
+        assert!(matches!(bad, SpecError::Invalid(_)), "{bad}");
+    }
+
+    #[test]
+    fn lines_are_refused_with_copies_a_service_http_or_a_prediction_naming_both() {
+        for (other, named) in [
+            ("copies = 2\n".to_string(), "copies"),
+            ("[grid]\ncopies = [1, 2]\n".to_string(), "copies"),
+            (SERVICE.replace("{model}", "x"), "[service]"),
+            ("http = { url = \"http://h.test\" }\n".to_string(), "http"),
+            (PREDICTION.replace("{model}", "x"), "[[prediction]]"),
+        ] {
+            let text = format!("{BASE}output = \"lines\"\n{other}");
+            let error = Spec::parse(&text).unwrap_err();
+            assert!(
+                matches!(&error, SpecError::Invalid(detail) if detail.contains("output = \"lines\"") && detail.contains(named)),
+                "{text}: {error}"
+            );
+            let one = format!("{BASE}output = \"one\"\n{other}");
+            assert!(Spec::parse(&one).is_ok(), "{one}");
+        }
+    }
+
+    const WITH_LINES: &str = r#"
+spec = 1
+measurement = "cases"
+command = ["./run-cases"]
+timeout = "1h"
+repeat = 3
+warmup = 1
+output = "lines"
+
+[[observe]]
+name = "ok"
+pointer = "/ok"
+kind = "flag"
+
+[grid]
+model = ["small", "large"]
+"#;
+
+    /// The schema and the parser agree on `output`, alone and with what it may not go with.
+    #[test]
+    fn the_schema_and_the_parser_agree_on_output() {
+        let checked = agree_on_every_one_field_change(WITH_LINES);
+        assert!(checked > 50, "only {checked} changes checked");
+        let validator = jsonschema::validator_for(&schema()).expect("a valid schema");
+        for text in [
+            format!("{BASE}output = \"lines\"\ncopies = 2\n"),
+            format!("{BASE}output = \"lines\"\n[grid]\ncopies = [1]\n"),
+            format!("{BASE}output = \"lines\"\nhttp = {{ url = \"http://h.test\" }}\n"),
+            format!(
+                "{BASE}output = \"lines\"\n{}",
+                SERVICE.replace("{model}", "x")
+            ),
+            format!(
+                "{BASE}output = \"lines\"\n{}",
+                PREDICTION.replace("{model}", "x")
+            ),
+        ] {
+            let value =
+                serde_json::to_value(toml::from_str::<toml::Table>(&text).unwrap()).unwrap();
             assert!(Spec::parse(&text).is_err(), "{text}");
             assert!(!validator.is_valid(&value), "the schema accepts {text}");
         }
