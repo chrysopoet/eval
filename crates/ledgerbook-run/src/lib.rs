@@ -1,7 +1,7 @@
 //! The command adapter of ledgerbook (ADR 0005, ADR 0022). A measurement is a command that prints one
-//! run as JSON on standard output. [`measure`] runs the command through ampoule's
+//! run as JSON on standard output. [`measure`] runs the command through sequester's
 //! [`Program`] port, reads the run and adds the program as the condition `command`. It records
-//! nothing itself. Starting, waiting for and stopping programs is ampoule's.
+//! nothing itself. Starting, waiting for and stopping programs is sequester's.
 //!
 //! A command may also print many runs, one JSON document on each line (ADR 0030). [`LineReader`]
 //! splits its output into lines as the output comes, within the limits it is given.
@@ -12,9 +12,9 @@
 use std::ffi::OsString;
 use std::fmt;
 
-use ampoule::{Program, Start};
 use ledgerbook::domain::{Conditions, RunData};
 use ledgerbook_json::{run_data_from_json, JsonError};
+use sequester::{Program, Start};
 
 /// The conditions of the machine, which every run has whoever records it: the operating system, the
 /// architecture, and the version of ledgerbook.
@@ -224,7 +224,7 @@ pub enum MeasureError {
     /// No command was given.
     NoCommand,
     /// The program could not be started, for example because it is not installed.
-    NotStarted(ampoule::Error),
+    NotStarted(sequester::Error),
     /// The command ran and did not succeed. Nothing is read from its output.
     Failed {
         /// The exit code, or `None` when a signal ended the command.
@@ -282,7 +282,7 @@ pub fn measure(
     let execution = Start::from_argv(argv)
         .and_then(|start| program.execute(&start, None))
         .map_err(|error| match error {
-            ampoule::Error::Interrupted => MeasureError::Interrupted,
+            sequester::Error::Interrupted => MeasureError::Interrupted,
             other => MeasureError::NotStarted(other),
         })?;
     if execution.code != Some(0) {
@@ -319,7 +319,7 @@ mod tests {
     use std::io;
     use std::time::Duration;
 
-    use ampoule::{Error, Execution, Service};
+    use sequester::{Error, Execution, Service};
 
     use super::*;
 
@@ -438,7 +438,7 @@ mod tests {
             matches!(
                 &error,
                 MeasureError::NotStarted(Error::NotStarted {
-                    reason: ampoule::NotStarted::NotFound,
+                    reason: sequester::NotStarted::NotFound,
                     ..
                 })
             ),
@@ -580,9 +580,9 @@ mod tests {
             .contains("3 lines"));
     }
 
-    /// `measure` with ampoule's real adapter: a command's run is read, and its failures are its own.
+    /// `measure` with sequester's real adapter: a command's run is read, and its failures are its own.
     mod with_the_system {
-        use ampoule_process::System;
+        use sequester_process::System;
 
         use super::*;
 

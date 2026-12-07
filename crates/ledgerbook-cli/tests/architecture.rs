@@ -13,14 +13,14 @@ fn allowed(crate_name: &str) -> &'static [&'static str] {
         "ledgerbook-json" => &["ledgerbook"],
         // The store of a project is in its workspace, which the core of workroom gives (ADR 0012).
         "ledgerbook-sqlite" => &["ledgerbook", "ledgerbook-json", "workroom"],
-        // Programs are started through the core of ampoule, another product (ADR 0022).
-        "ledgerbook-run" => &["ampoule", "ledgerbook", "ledgerbook-json"],
+        // Programs are started through the core of sequester, another product (ADR 0022, ADR 0031).
+        "ledgerbook-run" => &["sequester", "ledgerbook", "ledgerbook-json"],
         "ledgerbook-spec" => &["ledgerbook"],
         // A stand-in for a product that depends on ledgerbook: its tests do the using.
         "ledgerbook-consumer" => &[],
         "ledgerbook-http" => &["ledgerbook-runner"],
         "ledgerbook-runner" => &[
-            "ampoule",
+            "sequester",
             "ledgerbook",
             "ledgerbook-json",
             "ledgerbook-run",
@@ -28,8 +28,8 @@ fn allowed(crate_name: &str) -> &'static [&'static str] {
         ],
         "ledgerbook-testkit" => &["ledgerbook"],
         "ledgerbook-cli" => &[
-            "ampoule",
-            "ampoule-process",
+            "sequester",
+            "sequester-process",
             "ledgerbook",
             "ledgerbook-json",
             "ledgerbook-http",
@@ -44,7 +44,7 @@ fn allowed(crate_name: &str) -> &'static [&'static str] {
     }
 }
 
-/// The ledgerbook, workroom and ampoule crates named in a manifest's normal dependencies (not
+/// The ledgerbook, workroom and sequester crates named in a manifest's normal dependencies (not
 /// dev-dependencies).
 fn normal_dependencies(manifest: &str) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
@@ -59,7 +59,7 @@ fn normal_dependencies(manifest: &str) -> BTreeSet<String> {
             let name = line.split(['=', '.', ' ']).next().unwrap_or("").trim();
             if name.starts_with("ledgerbook")
                 || name.starts_with("workroom")
-                || name.starts_with("ampoule")
+                || name.starts_with("sequester")
             {
                 found.insert(name.to_string());
             }

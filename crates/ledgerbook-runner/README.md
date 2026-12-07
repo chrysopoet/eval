@@ -1,6 +1,6 @@
 # ledgerbook-runner
 
-The runner: it runs every cell of a [spec](../ledgerbook-spec/README.md), reads the run each command prints, and records it. It depends on [`ledgerbook`](../ledgerbook/README.md), [`ledgerbook-json`](../ledgerbook-json/README.md), [`ledgerbook-run`](../ledgerbook-run/README.md), [`ledgerbook-spec`](../ledgerbook-spec/README.md) and the core of [ampoule](https://github.com/chrysopoet/ampoule), and on `serde_json` to read a predictor's output. It depends on no process, network or storage technology ([ADR 0006](../../docs/adr/0006-spec-and-runner.md)).
+The runner: it runs every cell of a [spec](../ledgerbook-spec/README.md), reads the run each command prints, and records it. It depends on [`ledgerbook`](../ledgerbook/README.md), [`ledgerbook-json`](../ledgerbook-json/README.md), [`ledgerbook-run`](../ledgerbook-run/README.md), [`ledgerbook-spec`](../ledgerbook-spec/README.md) and the core of [sequester](https://github.com/chrysopoet/sequester), and on `serde_json` to read a predictor's output. It depends on no process, network or storage technology ([ADR 0006](../../docs/adr/0006-spec-and-runner.md)).
 
 ## What a run does
 
@@ -8,7 +8,7 @@ For each cell, in grid order: the warm-up runs (nothing is recorded), then the r
 
 A run is, in order: its predictors, its service (with `lifetime = "run"`), its command, its request, the stop of its service, and its record ([ADR 0015](../../docs/adr/0015-service-memory-requests-and-predictions.md)). A request with `body_file` reads the file when it is sent, relative to the current folder, up to `MAX_BODY_FILE` (64 MiB), and sends its bytes as they are ([ADR 0017](../../docs/adr/0017-service-footprint-and-request-body-file.md)). A spec without a command skips the command: the request is sent once the service is ready. With `[[observe]]` entries, the command's output is read by `read_observations` of the spec, as any JSON document, and each entry's value is recorded where a printed run's observations would be; the output gives no conditions ([ADR 0025](../../docs/adr/0025-observations-read-from-a-commands-json.md)).
 
-With `output = "lines"` ([ADR 0030](../../docs/adr/0030-many-runs-from-one-command-and-a-comparison-of-pass-rates.md)), the command runs through `Program::execute_streaming`, and each line ampoule hands over is split by `LineReader` of [`ledgerbook-run`](../ledgerbook-run/README.md), read as a command's output is read, and recorded as a run at once, stamped with the time it was read unless it gives its own; a line that is not a run is recorded as one that did not pass, naming its number. An execution that exits other than 0 or is stopped at its limit, a limit of `ledgerbook-spec` passed, an output with no line, and a `prepare` or `cleanup` that fails each add one run that did not pass. An interruption keeps the runs recorded. A last line with no newline is read only from a command that ended by itself. Such runs have no `wall_time` or `peak_memory`. Warm-up lines are not recorded.
+With `output = "lines"` ([ADR 0030](../../docs/adr/0030-many-runs-from-one-command-and-a-comparison-of-pass-rates.md)), the command runs through `Program::execute_streaming`, and each line sequester hands over is split by `LineReader` of [`ledgerbook-run`](../ledgerbook-run/README.md), read as a command's output is read, and recorded as a run at once, stamped with the time it was read unless it gives its own; a line that is not a run is recorded as one that did not pass, naming its number. An execution that exits other than 0 or is stopped at its limit, a limit of `ledgerbook-spec` passed, an output with no line, and a `prepare` or `cleanup` that fails each add one run that did not pass. An interruption keeps the runs recorded. A last line with no newline is read only from a command that ended by itself. Such runs have no `wall_time` or `peak_memory`. Warm-up lines are not recorded.
 
 A run fails when the command exits with a code other than 0, is stopped at its time limit, prints something that is not a run (with `[[observe]]`: output that is not JSON, or a pointer that finds nothing or a value of another kind; the reason names each such pointer), or uses an observation name the runner records or a prediction's name; when the service is not ready; when the body file cannot be read or is over the limit; when the request answers outside 2xx; or when a predictor fails. A run that fails is recorded too, with `passed` false. `summary` and `compare` leave a failed run out of every observation but `passed` unless `--include-failed` is given ([ADR 0018](../../docs/adr/0018-summary-reads-the-runs-that-passed.md)).
 
@@ -36,7 +36,7 @@ Each `[[prediction]]` runs its predictor through the `Program` port before each 
 
 ## Copies
 
-With `copies` ([ADR 0024](../../docs/adr/0024-concurrent-copies.md)), each run, warm-up runs included, starts that many copies of the command, the same argv, through `Program::execute`, each on a thread of its own, held at a gate and released together. Each copy has the spec's time limit, at which ampoule stops it with everything it started. A copy is read as a command is read, with or without `[[observe]]`. One run is recorded for them:
+With `copies` ([ADR 0024](../../docs/adr/0024-concurrent-copies.md)), each run, warm-up runs included, starts that many copies of the command, the same argv, through `Program::execute`, each on a thread of its own, held at a gate and released together. Each copy has the spec's time limit, at which sequester stops it with everything it started. A copy is read as a command is read, with or without `[[observe]]`. One run is recorded for them:
 
 | Observation | Is |
 |---|---|
@@ -72,7 +72,7 @@ The runner is composed by the program that uses it: it takes the ports, the cloc
 
 | Port | Is | Implemented by |
 |---|---|---|
-| `Program` | Starting programs and services, and waiting until a service is ready (`wait_ready`, with the `ready` URL as the probe). ampoule's. The runner takes it as `Sync`, because the threads of a run's copies share it | ampoule's `ampoule-process` ([ADR 0022](../../docs/adr/0022-processes-through-ampoule.md)) |
+| `Program` | Starting programs and services, and waiting until a service is ready (`wait_ready`, with the `ready` URL as the probe). sequester's. The runner takes it as `Sync`, because the threads of a run's copies share it | sequester's `sequester-process` ([ADR 0022](../../docs/adr/0022-processes-through-ampoule.md), [ADR 0031](../../docs/adr/0031-processes-through-sequester.md)) |
 | `HttpClient` | One timed request (`Request`: a method, a URL and a body of bytes with its content type). Defined here | [`ledgerbook-http`](../ledgerbook-http/README.md) |
 | `RunStore` | Storing runs | [`ledgerbook-sqlite`](../ledgerbook-sqlite/README.md) |
 

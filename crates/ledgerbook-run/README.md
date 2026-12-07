@@ -1,6 +1,6 @@
 # ledgerbook-run
 
-The command adapter. It runs a measurement command and reads the run the command prints. It depends on [`ledgerbook`](../ledgerbook/README.md), [`ledgerbook-json`](../ledgerbook-json/README.md) and the core of [ampoule](https://github.com/chrysopoet/ampoule), another product, whose `Program` port starts, waits for and stops programs ([ADR 0005](../../docs/adr/0005-command-adapter.md), [ADR 0022](../../docs/adr/0022-processes-through-ampoule.md)). It starts no process itself.
+The command adapter. It runs a measurement command and reads the run the command prints. It depends on [`ledgerbook`](../ledgerbook/README.md), [`ledgerbook-json`](../ledgerbook-json/README.md) and the core of [sequester](https://github.com/chrysopoet/sequester), another product, whose `Program` port starts, waits for and stops programs ([ADR 0005](../../docs/adr/0005-command-adapter.md), [ADR 0022](../../docs/adr/0022-processes-through-ampoule.md), [ADR 0031](../../docs/adr/0031-processes-through-sequester.md)). It starts no process itself.
 
 ## Interface
 
@@ -11,12 +11,12 @@ The command adapter. It runs a measurement command and reads the run the command
 | `machine_conditions()` | The conditions every run has: `os`, `arch` and `ledgerbook_version` |
 | `machine_details(program)` | More of the machine, where the system offers it ([ADR 0026](../../docs/adr/0026-a-measurement-workflow-without-wrappers.md)): `cpu`, `cpus`, `memory_bytes`, `os_version`; from `sysctl` and `sw_vers` through `program` on macOS, from `/proc` and `/etc/os-release` on Linux. A failure leaves a condition out |
 | `command_line(argv)` | A command as it would be typed, for the condition a spec records |
-| `MeasureError` | No command, not started (with ampoule's reason), failed, output that is not a run, interrupted |
+| `MeasureError` | No command, not started (with sequester's reason), failed, output that is not a run, interrupted |
 | `LineReader` | Splits a command's output into lines as it comes, in pieces of any size, within a limit on lines and on the bytes of one; hands each non-empty line with its number ([ADR 0030](../../docs/adr/0030-many-runs-from-one-command-and-a-comparison-of-pass-rates.md)) |
 | `LineLimit` | Which limit stopped the reading: too many lines, or a line too long (with its number) |
 
-The adapter of the port that starts real processes is ampoule's `ampoule-process`, which the command and [`ledgerbook-consumer`](../ledgerbook-consumer/README.md) compose.
+The adapter of the port that starts real processes is sequester's `sequester-process`, which the command and [`ledgerbook-consumer`](../ledgerbook-consumer/README.md) compose.
 
 ## Test
 
-Unit tests use a fake `Program`. Property and fuzz tests (`tests/properties.rs`) check the line reader: any bytes, cut anywhere, never panic it; each line is handed once and whole; and its limits hold. A few tests run real commands through `ampoule-process`: a run is read, a failure, a missing program, and an interruption (Unix). The tests of processes themselves are ampoule's.
+Unit tests use a fake `Program`. Property and fuzz tests (`tests/properties.rs`) check the line reader: any bytes, cut anywhere, never panic it; each line is handed once and whole; and its limits hold. A few tests run real commands through `sequester-process`: a run is read, a failure, a missing program, and an interruption (Unix). The tests of processes themselves are sequester's.

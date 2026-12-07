@@ -1,15 +1,15 @@
 [package]
 name = "ledgerbook-run"
-description = "Command adapter of ledgerbook: runs a measurement command through ampoule and reads its run from standard output."
+description = "Command adapter of ledgerbook: runs a measurement command through sequester and reads its run from standard output."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-ampoule.workspace = true
+sequester.workspace = true
 ledgerbook = { path = "../ledgerbook" }
 ledgerbook-json = { path = "../ledgerbook-json" }
 
 [dev-dependencies]
-ampoule-process.workspace = true
+sequester-process.workspace = true
 ledgerbook-testkit = { path = "../ledgerbook-testkit" }

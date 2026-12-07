@@ -6,7 +6,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-ampoule.workspace = true
+sequester.workspace = true
 ledgerbook = { path = "../ledgerbook" }
 ledgerbook-json = { path = "../ledgerbook-json" }
 ledgerbook-run = { path = "../ledgerbook-run" }
