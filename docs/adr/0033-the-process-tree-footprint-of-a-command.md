@@ -2,14 +2,14 @@
 number: 0033
 title: "The process-tree footprint of a command, recorded on macOS"
 type: piece
-status: Proposed
+status: Approved
 date: 2026-12-09
 amends: []
 needs: [0031, 0032]
 ---
 # ADR 0033: The process-tree footprint of a command, recorded on macOS
 
-Proposed on 2026-12-09.
+Proposed on 2026-12-09 and approved by the owner on 2026-12-09.
 
 ## Context
 
