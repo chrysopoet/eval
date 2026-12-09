@@ -1270,7 +1270,7 @@ impl Runner<'_> {
             (Some(argv), None) => {
                 let env = spec.env_for(cell)?;
                 let execution = Start::from_argv(argv)
-                    .map(|start| with_env(start, &env))
+                    .map(|start| for_output(spec, with_env(start, &env)))
                     .and_then(|start| self.program.execute(&start, Some(spec.timeout)))
                     .map_err(started)?;
                 attempt.elapsed = Some(execution.elapsed);
@@ -1314,7 +1314,8 @@ impl Runner<'_> {
             let mut copies_running = Vec::new();
             for _ in 0..copies {
                 let spawned = thread::Builder::new().spawn_scoped(scope, || {
-                    let start = Start::from_argv(argv).map(|start| with_env(start, env));
+                    let start =
+                        Start::from_argv(argv).map(|start| for_output(spec, with_env(start, env)));
                     if !gate.wait() {
                         return None;
                     }
@@ -1587,6 +1588,13 @@ fn read_execution(spec: &Spec, execution: &Execution) -> Result<Printed, String>
 /// Reads one output: a run, or, with `[[observe]]`, a JSON document in which every pointer finds a
 /// value of its kind. `now_ms` is its time unless it is a run that gives its own.
 fn read_output(spec: &Spec, stdout: &[u8], now_ms: i64) -> Result<Printed, String> {
+    if !spec.reads_output() {
+        return Ok(Printed {
+            conditions: Conditions::new(),
+            observations: Vec::new(),
+            recorded_at_ms: now_ms,
+        });
+    }
     if !spec.observe.is_empty() {
         return spec
             .read_observations(stdout)
@@ -1614,6 +1622,16 @@ fn read_output(spec: &Spec, stdout: &[u8], now_ms: i64) -> Result<Printed, Strin
 }
 
 /// The error of a command that could not be run to its end.
+/// A start of the spec's command, whose standard output is discarded when the spec does not read
+/// it (ADR 0032).
+fn for_output(spec: &Spec, start: Start) -> Start {
+    if spec.reads_output() {
+        start
+    } else {
+        start.stdout(sequester::Stdout::Discard)
+    }
+}
+
 /// A start with the spec's variables (ADR 0026).
 fn with_env(start: Start, env: &[(String, String)]) -> Start {
     env.iter()
@@ -1915,6 +1933,8 @@ mod tests {
         events: Arc<Mutex<Vec<String>>>,
         /// The variables each executed program was given, in order.
         envs: Mutex<Vec<Vec<(String, String)>>>,
+        /// Where each executed program's standard output was sent, in order.
+        stdouts: Mutex<Vec<sequester::Stdout>>,
     }
 
     impl Scripted {
@@ -1996,6 +2016,7 @@ mod tests {
                 return Self::reply(replies.pop_front().unwrap_or(ok(r#"{"total": 2}"#)));
             }
             self.calls.lock().unwrap().push((words, limit));
+            self.stdouts.lock().unwrap().push(start.stdout_to());
             self.envs.lock().unwrap().push(
                 start
                     .env_changes()
@@ -3808,6 +3829,74 @@ mod tests {
             ["wall_time", "passed", "peak_memory"],
             "what the pointers did find is not kept"
         );
+    }
+
+    // ---- a command whose output is not read (ADR 0032) ----
+
+    #[test]
+    fn with_output_none_a_command_that_prints_nothing_or_text_passes_with_what_the_runner_records()
+    {
+        let program = Scripted::with(vec![ok(""), ok("took 8 ms, not JSON")]);
+        let mut store = InMemoryStore::default();
+        let recorded = run_all(
+            &spec_without_grid("output = \"none\""),
+            &program,
+            &mut store,
+        )
+        .unwrap();
+        assert_eq!(recorded.len(), 2);
+        assert!(recorded.iter().all(|run| run.passed));
+        for run in &recorded {
+            assert_eq!(
+                names(&store, run.id),
+                ["wall_time", "passed", "peak_memory"]
+            );
+        }
+        assert!(program
+            .stdouts
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|to| *to == sequester::Stdout::Discard));
+    }
+
+    #[test]
+    fn with_output_none_a_command_that_exits_1_does_not_pass_and_names_its_exit_code() {
+        let failing = Reply::Finished {
+            stdout: "",
+            code: Some(1),
+            timed_out: false,
+        };
+        let program = Scripted::with(vec![failing, ok("")]);
+        let mut messages = Vec::new();
+        let mut store = InMemoryStore::default();
+        let recorded = runner(&program)
+            .run(
+                &spec_without_grid("output = \"none\""),
+                &mut store,
+                &mut |line| messages.push(line.to_string()),
+            )
+            .unwrap();
+        assert!(!recorded[0].passed);
+        assert!(recorded[1].passed);
+        assert!(messages[0].contains("exit code 1"), "{messages:?}");
+    }
+
+    #[test]
+    fn a_spec_that_reads_its_output_keeps_it() {
+        let program = Scripted::with(vec![ok(OUTPUT), ok(OUTPUT)]);
+        run_all(
+            &spec_without_grid(""),
+            &program,
+            &mut InMemoryStore::default(),
+        )
+        .unwrap();
+        assert!(program
+            .stdouts
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|to| *to == sequester::Stdout::Keep));
     }
 
     #[test]

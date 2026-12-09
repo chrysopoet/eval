@@ -923,6 +923,30 @@
         {
           "if": {
             "properties": {
+              "output": {
+                "const": "none"
+              }
+            },
+            "required": [
+              "output"
+            ]
+          },
+          "then": {
+            "not": {
+              "properties": {
+                "observe": {
+                  "minItems": 1
+                }
+              },
+              "required": [
+                "observe"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
               "grid": {
                 "required": [
                   "copies"
@@ -1375,10 +1399,11 @@
           ]
         },
         "output": {
-          "description": "What the command prints on standard output (ADR 0030). one (default): one run, or one JSON document for the [[observe]] entries. lines: JSON Lines, one such document on each non-empty line, each recorded as a run of its own as soon as it is read, with the cell's group and conditions and the batch; recorded_at_ms is when the line was read unless the line gives its own. A line that is not valid JSON, or in which a pointer finds no value of its kind, is a run that did not pass, and the lines after it are still read. A command that exits other than 0, or runs past its time limit, adds one run that did not pass; the runs before it stay, also when it is interrupted. A prepare or cleanup that fails, and a command that prints no line, add one such run too. repeat and warmup count executions; warm-up lines are not recorded; prepare and cleanup run once per execution. No wall_time or peak_memory is recorded: they belong to the process, not to one run. At most 10000 lines per execution and 1048576 bytes per line; past either, the output stops being read and one run that did not pass names the limit. Not with copies, a service, http or a prediction.",
+          "description": "What the command prints on standard output (ADR 0030, ADR 0032). none: it is not read but discarded; a run passes when the command exits 0 in time, and holds only what the runner records (wall_time, peak_memory, passed, and an http request's timings); not with [[observe]]. one (default): one run, or one JSON document for the [[observe]] entries. lines: JSON Lines, one such document on each non-empty line, each recorded as a run of its own as soon as it is read, with the cell's group and conditions and the batch; recorded_at_ms is when the line was read unless the line gives its own. A line that is not valid JSON, or in which a pointer finds no value of its kind, is a run that did not pass, and the lines after it are still read. A command that exits other than 0, or runs past its time limit, adds one run that did not pass; the runs before it stay, also when it is interrupted. A prepare or cleanup that fails, and a command that prints no line, add one such run too. repeat and warmup count executions; warm-up lines are not recorded; prepare and cleanup run once per execution. No wall_time or peak_memory is recorded: they belong to the process, not to one run. At most 10000 lines per execution and 1048576 bytes per line; past either, the output stops being read and one run that did not pass names the limit. Not with copies, a service, http or a prediction.",
           "enum": [
             "one",
-            "lines"
+            "lines",
+            "none"
           ]
         },
         "prediction": {

@@ -319,6 +319,7 @@ pub fn spec_checked(
     let what = match output {
         Output::One => "recorded runs",
         Output::Lines => "recorded executions, one run for each line they print,",
+        Output::None => "recorded runs, with only what the runner measures,",
     };
     let mut text = format!(
         "{measurement}: {} cells, {warmup} warm-up and {repeat} {what} each\n",
@@ -344,7 +345,7 @@ pub fn spec_checked(
             params.join(" ")
         );
     }
-    let recorded = (output == Output::One).then(|| u64::from(repeat) * cells.len() as u64);
+    let recorded = (output != Output::Lines).then(|| u64::from(repeat) * cells.len() as u64);
     Answer {
         text,
         json: json!({

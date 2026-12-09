@@ -370,6 +370,48 @@ fn copies_of_a_tool_that_prints_its_own_json_are_run_together_and_read_back_by_g
     .expect("one copy and three copies compare");
 }
 
+/// A product that times a command whose output is not a run (ADR 0032): with `output = "none"`
+/// the libraries discard what it prints and keep what the runner measures, and the run passes.
+#[test]
+fn a_command_whose_output_is_not_read_is_timed_and_passes() {
+    let machine = Machine::new("output-none");
+    let text = "spec = 1\nmeasurement = \"start\"\ngroup = \"start\"\ncommand = ['sh', '-c', 'echo starting; echo not json']\ntimeout = \"1m\"\nrepeat = 2\noutput = \"none\"\n";
+    let spec = Spec::parse(text).expect("a valid spec");
+    ledgerbook_runner::check(&spec).expect("the runner accepts the spec");
+    let mut store = SqliteStore::open(&machine.project.join("none.db")).expect("open the store");
+    let program = System::default();
+    let http = ledgerbook_http::System;
+    let clock = || 1_700_000_000_000;
+    let never = || false;
+    let runner = Runner {
+        program: &program,
+        clock: &clock,
+        machine: machine_conditions(),
+        spec_sha256: sha256_hex(text.as_bytes()),
+        http: &http,
+        poll: Duration::from_millis(20),
+        interrupted: &never,
+        batch: "b1".to_string(),
+        seed: 1,
+        spec_dir: None,
+    };
+    let recorded = runner
+        .run(&spec, &mut store, &mut |_| {})
+        .expect("run the spec");
+    assert_eq!(recorded.len(), 2);
+    assert!(recorded.iter().all(|run| run.passed));
+    let runs = store.list(&Filter::default()).expect("list the runs");
+    let names: Vec<&str> = runs[0]
+        .data
+        .observations
+        .iter()
+        .map(|o| o.name.as_str())
+        .collect();
+    assert_eq!(names, ["wall_time", "passed", "peak_memory"]);
+    let wall = summarise(&runs, "wall_time", Runs::Passed).expect("summarise");
+    assert_eq!(wall[0].runs, 2);
+}
+
 /// A product that runs many cases in one process (ADR 0030): its tool loads once and prints one
 /// result on each line. The spec's `output = "lines"` records each line as a run while the tool
 /// runs, keeps the runs of a tool stopped at its limit, adds a run that did not pass for a tool
