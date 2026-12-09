@@ -355,6 +355,7 @@ mod tests {
                     elapsed: Duration::ZERO,
                     timed_out: false,
                     peak_memory: 0,
+                    tree_peak_footprint: None,
                 }),
             }
         }
