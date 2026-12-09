@@ -407,7 +407,13 @@ fn a_command_whose_output_is_not_read_is_timed_and_passes() {
         .iter()
         .map(|o| o.name.as_str())
         .collect();
-    assert_eq!(names, ["wall_time", "passed", "peak_memory"]);
+    // On macOS the real system also gives the command's process-tree footprint (ADR 0033).
+    let expected: &[&str] = if cfg!(target_os = "macos") {
+        &["wall_time", "passed", "peak_memory", "tree_peak_footprint"]
+    } else {
+        &["wall_time", "passed", "peak_memory"]
+    };
+    assert_eq!(names, expected);
     let wall = summarise(&runs, "wall_time", Runs::Passed).expect("summarise");
     assert_eq!(wall[0].runs, 2);
 }

@@ -106,6 +106,7 @@ const HTTP_TOTAL: &str = "http_total";
 const SERVICE_READY: &str = "service_ready";
 const SERVICE_PEAK_MEMORY: &str = "service_peak_memory";
 const SERVICE_PEAK_FOOTPRINT: &str = "service_peak_footprint";
+const TREE_PEAK_FOOTPRINT: &str = "tree_peak_footprint";
 const COPY_TIME_MEDIAN: &str = "copy_time_median";
 const COPY_TIME_MAX: &str = "copy_time_max";
 const COPIES_PASSED: &str = "copies_passed";
@@ -214,8 +215,18 @@ pub const RECORDED: &[Recorded] = &[
         unit: Some(MIB),
         better: "lower",
         copies: CopiesRule::Without,
-        when: "Whenever the command ran, without copies: the largest resident memory it used. Not with copies, since one process's memory does not stand for the copies, nor with output lines, since it does not stand for one run.",
+        when: "Whenever the command ran, without copies: the largest resident memory it used. On macOS the kernel's figure also covers the processes the command waited for (sequester ADR 0008). Not with copies, since one process's memory does not stand for the copies, nor with output lines, since it does not stand for one run.",
         os: None,
+        in_spec: has_command_without_copies,
+    },
+    Recorded {
+        name: TREE_PEAK_FOOTPRINT,
+        kind: "number",
+        unit: Some(MIB),
+        better: "lower",
+        copies: CopiesRule::Without,
+        when: "On macOS only, whenever the command ran, without copies, when sequester gives the figure: the largest, over samples taken every 5 ms while the command ran, of the physical footprint of the command's process and of every process below it by parent id. A lower bound of the tree's peak (sequester ADR 0008; ledgerbook ADR 0033).",
+        os: Some("macos"),
         in_spec: has_command_without_copies,
     },
     Recorded {
@@ -565,6 +576,8 @@ struct Attempt {
     elapsed: Option<Duration>,
     /// The largest resident memory of the command, in bytes.
     peak_memory: Option<u64>,
+    /// The command's sampled process-tree footprint, in bytes, on macOS (ledgerbook ADR 0033).
+    tree_peak_footprint: Option<u64>,
     /// The time the service took to answer, when it was started for this run.
     service_ready: Option<Duration>,
     /// What the service used, when it was started for this run.
@@ -589,6 +602,7 @@ impl Attempt {
         Attempt {
             elapsed: None,
             peak_memory: None,
+            tree_peak_footprint: None,
             service_ready: None,
             service: None,
             http: None,
@@ -947,6 +961,7 @@ impl Runner<'_> {
         let attempt = Attempt {
             elapsed: None,
             peak_memory: None,
+            tree_peak_footprint: None,
             service_ready: None,
             service: None,
             http: None,
@@ -1251,6 +1266,7 @@ impl Runner<'_> {
         let mut attempt = Attempt {
             elapsed: None,
             peak_memory: None,
+            tree_peak_footprint: None,
             service_ready,
             service: None,
             http: None,
@@ -1275,6 +1291,7 @@ impl Runner<'_> {
                     .map_err(started)?;
                 attempt.elapsed = Some(execution.elapsed);
                 attempt.peak_memory = Some(execution.peak_memory);
+                attempt.tree_peak_footprint = execution.tree_peak_footprint;
                 attempt.outcome = read_execution(spec, &execution).map(Some);
             }
             (None, _) => {}
@@ -1412,6 +1429,9 @@ impl Runner<'_> {
         observations.extend(copied.own);
         if let Some(bytes) = attempt.peak_memory {
             observations.push(number(PEAK_MEMORY, mib(bytes), MIB));
+        }
+        if let Some(bytes) = attempt.tree_peak_footprint {
+            observations.push(number(TREE_PEAK_FOOTPRINT, mib(bytes), MIB));
         }
         if let Some(ready) = attempt.service_ready {
             observations.push(number(SERVICE_READY, ready.as_secs_f64() * 1000.0, MS));
@@ -1923,6 +1943,8 @@ mod tests {
 
     #[derive(Default)]
     struct Scripted {
+        /// The tree footprint every command reports, when a test gives one (ADR 0033).
+        tree_footprint: Option<u64>,
         replies: Mutex<VecDeque<Reply>>,
         calls: Mutex<Vec<(Vec<String>, Option<Duration>)>>,
         services: Mutex<VecDeque<Svc>>,
@@ -1945,6 +1967,11 @@ mod tests {
             }
         }
 
+        fn with_tree_footprint(mut self, bytes: u64) -> Self {
+            self.tree_footprint = Some(bytes);
+            self
+        }
+
         fn with_services(self, services: Vec<Svc>) -> Self {
             *self.services.lock().unwrap() = services.into();
             self
@@ -1952,6 +1979,11 @@ mod tests {
 
         fn events(&self) -> Vec<String> {
             self.events.lock().unwrap().clone()
+        }
+
+        fn with_tree(&self, mut execution: Execution) -> Execution {
+            execution.tree_peak_footprint = self.tree_footprint;
+            execution
         }
 
         fn with_predictor(self, program: &str, replies: Vec<Reply>) -> Self {
@@ -1974,6 +2006,7 @@ mod tests {
                     code,
                     elapsed: Duration::from_millis(250),
                     peak_memory: 2 * 1_048_576,
+                    tree_peak_footprint: None,
                     timed_out,
                 }),
                 Reply::Took { stdout, millis } => Ok(Execution {
@@ -1982,6 +2015,7 @@ mod tests {
                     code: Some(0),
                     elapsed: Duration::from_millis(millis),
                     peak_memory: 2 * 1_048_576,
+                    tree_peak_footprint: None,
                     timed_out: false,
                 }),
                 Reply::NotStarted => Err(sequester::Error::not_started(io::Error::from(
@@ -2013,7 +2047,8 @@ mod tests {
                     .lock()
                     .unwrap()
                     .push(format!("predict {program}"));
-                return Self::reply(replies.pop_front().unwrap_or(ok(r#"{"total": 2}"#)));
+                return Self::reply(replies.pop_front().unwrap_or(ok(r#"{"total": 2}"#)))
+                    .map(|execution| self.with_tree(execution));
             }
             self.calls.lock().unwrap().push((words, limit));
             self.stdouts.lock().unwrap().push(start.stdout_to());
@@ -2031,7 +2066,7 @@ mod tests {
             );
             self.events.lock().unwrap().push("run".to_string());
             match self.replies.lock().unwrap().pop_front() {
-                Some(reply) => Self::reply(reply),
+                Some(reply) => Self::reply(reply).map(|execution| self.with_tree(execution)),
                 None => panic!("the program was started more often than scripted"),
             }
         }
@@ -2755,13 +2790,55 @@ mod tests {
     }
 
     #[test]
+    fn the_tree_footprint_of_a_command_is_recorded_when_sequester_gives_it() {
+        let program = Scripted::with(six_ok()).with_tree_footprint(5 << 20);
+        let mut store = InMemoryStore::default();
+        let recorded = run_all(&spec(""), &program, &mut store).unwrap();
+        assert_eq!(
+            observation(&store, recorded[0].id, "tree_peak_footprint"),
+            Some(Value::Number {
+                value: 5.0,
+                unit: "MiB".into(),
+                better: Direction::LowerIsBetter,
+            })
+        );
+    }
+
+    #[test]
+    fn the_tree_footprint_is_not_recorded_when_sequester_gives_none() {
+        let program = Scripted::with(six_ok());
+        let mut store = InMemoryStore::default();
+        let recorded = run_all(&spec(""), &program, &mut store).unwrap();
+        assert!(!names(&store, recorded[0].id).contains(&"tree_peak_footprint".to_string()));
+    }
+
+    #[test]
+    fn the_tree_footprint_is_recorded_on_macos_only_in_the_table() {
+        let full = spec("");
+        let here: Vec<&str> = RECORDED
+            .iter()
+            .filter(|r| r.name == "tree_peak_footprint")
+            .map(|r| r.name)
+            .collect();
+        assert_eq!(here, ["tree_peak_footprint"]);
+        let recorded_here = RECORDED
+            .iter()
+            .find(|r| r.name == "tree_peak_footprint")
+            .unwrap()
+            .recorded_by(&full);
+        assert_eq!(recorded_here, cfg!(target_os = "macos"));
+    }
+
+    #[test]
     fn the_table_of_recorded_observations_equals_what_a_full_run_records() {
         // A run with a service of run lifetime and an http request records every observation that
         // a spec without copies records.
         let text = format!(
             "http = {{ url = \"http://example.test/ready\" }}\n{SERVICE}lifetime = \"run\"\n{PREDICTOR}"
         );
-        let program = Scripted::with(six_ok()).with_predictor("predict", vec![]);
+        let program = Scripted::with(six_ok())
+            .with_predictor("predict", vec![])
+            .with_tree_footprint(5 << 20);
         let mut store = InMemoryStore::default();
         let recorded = run_with_http(&spec(&text), &program, &FixedHttp(200), &mut store).unwrap();
         let run = store.get(recorded[0].id).unwrap();
@@ -3284,7 +3361,7 @@ mod tests {
         let expected: &[&str] = if cfg!(target_os = "macos") {
             &[]
         } else {
-            &["service_peak_footprint"]
+            &["tree_peak_footprint", "service_peak_footprint"]
         };
         assert_eq!(here, expected, "only the footprint depends on the system");
         let plain = spec("");
@@ -3293,7 +3370,12 @@ mod tests {
             .filter(|r| r.recorded_by(&plain))
             .map(|r| r.name)
             .collect();
-        assert_eq!(in_plain, ["wall_time", "peak_memory", "passed"]);
+        let expected_plain: &[&str] = if cfg!(target_os = "macos") {
+            &["wall_time", "peak_memory", "tree_peak_footprint", "passed"]
+        } else {
+            &["wall_time", "peak_memory", "passed"]
+        };
+        assert_eq!(in_plain, expected_plain);
     }
 
     // ---- a service's footprint and a body read from a file (ADR 0017) ----
@@ -4313,6 +4395,7 @@ mod tests {
             code,
             elapsed: Duration::from_millis(250),
             peak_memory: 2 * 1_048_576,
+            tree_peak_footprint: None,
             timed_out,
         }
     }

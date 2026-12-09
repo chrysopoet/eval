@@ -1572,7 +1572,16 @@
         "kind": "number",
         "name": "peak_memory",
         "os": null,
-        "recorded": "Whenever the command ran, without copies: the largest resident memory it used. Not with copies, since one process's memory does not stand for the copies, nor with output lines, since it does not stand for one run.",
+        "recorded": "Whenever the command ran, without copies: the largest resident memory it used. On macOS the kernel's figure also covers the processes the command waited for (sequester ADR 0008). Not with copies, since one process's memory does not stand for the copies, nor with output lines, since it does not stand for one run.",
+        "unit": "MiB"
+      },
+      {
+        "better": "lower",
+        "copies": "without",
+        "kind": "number",
+        "name": "tree_peak_footprint",
+        "os": "macos",
+        "recorded": "On macOS only, whenever the command ran, without copies, when sequester gives the figure: the largest, over samples taken every 5 ms while the command ran, of the physical footprint of the command's process and of every process below it by parent id. A lower bound of the tree's peak (sequester ADR 0008; ledgerbook ADR 0033).",
         "unit": "MiB"
       },
       {
