@@ -55,14 +55,18 @@ pub enum Output {
     /// JSON Lines: one JSON document on each non-empty line, each read as `One` is and recorded as
     /// a run of its own.
     Lines,
+    /// Not read: the command's standard output is discarded, and a run holds only what the runner
+    /// records (ADR 0032).
+    None,
 }
 
 impl Output {
-    /// Its name, as a spec writes it: `one` or `lines`.
+    /// Its name, as a spec writes it: `one`, `lines` or `none`.
     pub fn name(self) -> &'static str {
         match self {
             Self::One => "one",
             Self::Lines => "lines",
+            Self::None => "none",
         }
     }
 }
@@ -770,6 +774,12 @@ impl Spec {
         let http = raw.http.map(http_spec).transpose()?;
         let predictions = predictions(raw.prediction)?;
         let observe = observe_entries(raw.observe, &predictions)?;
+        if raw.output == Output::None && !observe.is_empty() {
+            return Err(invalid(
+                "output = \"none\" and [[observe]]: the entries would read an output that is not read; use output = \"one\""
+                    .to_string(),
+            ));
+        }
         if !observe.is_empty() && command.is_none() && !every_cell_has_a_command {
             return Err(invalid(
                 "[[observe]] reads the command's output, and the spec has no command".to_string(),
@@ -1133,6 +1143,11 @@ impl Spec {
     /// Whether the command prints one run on each line (ADR 0030).
     pub fn has_lines(&self) -> bool {
         self.output == Output::Lines
+    }
+
+    /// Whether the command's standard output is read: not with `output = "none"` (ADR 0032).
+    pub fn reads_output(&self) -> bool {
+        self.output != Output::None
     }
 
     /// Whether each run of the spec starts copies of its command at once (ADR 0024).
@@ -1577,6 +1592,10 @@ pub fn schema() -> Json {
                 },
             },
             {
+                "if": { "required": ["output"], "properties": { "output": { "const": "none" } } },
+                "then": { "not": { "required": ["observe"], "properties": { "observe": { "minItems": 1 } } } },
+            },
+            {
                 "if": { "required": ["grid"], "properties": { "grid": { "required": [COPIES] } } },
                 "then": { "not": { "anyOf": [{ "required": ["service"] }, { "required": ["http"] }, { "required": ["prediction"] }] } },
             },
@@ -1664,8 +1683,8 @@ pub fn schema() -> Json {
                 "description": "How many copies of the command each run starts at once, released together (ADR 0024). One run is recorded for them, and copies is a condition of it. Not with a grid parameter named copies, a service, http or a prediction; copies is not also a condition.",
             },
             "output": {
-                "enum": ["one", "lines"],
-                "description": format!("What the command prints on standard output (ADR 0030). one (default): one run, or one JSON document for the [[observe]] entries. lines: JSON Lines, one such document on each non-empty line, each recorded as a run of its own as soon as it is read, with the cell's group and conditions and the batch; recorded_at_ms is when the line was read unless the line gives its own. A line that is not valid JSON, or in which a pointer finds no value of its kind, is a run that did not pass, and the lines after it are still read. A command that exits other than 0, or runs past its time limit, adds one run that did not pass; the runs before it stay, also when it is interrupted. A prepare or cleanup that fails, and a command that prints no line, add one such run too. repeat and warmup count executions; warm-up lines are not recorded; prepare and cleanup run once per execution. No wall_time or peak_memory is recorded: they belong to the process, not to one run. At most {MAX_LINES} lines per execution and {MAX_LINE_BYTES} bytes per line; past either, the output stops being read and one run that did not pass names the limit. Not with copies, a service, http or a prediction."),
+                "enum": ["one", "lines", "none"],
+                "description": format!("What the command prints on standard output (ADR 0030, ADR 0032). none: it is not read but discarded; a run passes when the command exits 0 in time, and holds only what the runner records (wall_time, peak_memory, passed, and an http request's timings); not with [[observe]]. one (default): one run, or one JSON document for the [[observe]] entries. lines: JSON Lines, one such document on each non-empty line, each recorded as a run of its own as soon as it is read, with the cell's group and conditions and the batch; recorded_at_ms is when the line was read unless the line gives its own. A line that is not valid JSON, or in which a pointer finds no value of its kind, is a run that did not pass, and the lines after it are still read. A command that exits other than 0, or runs past its time limit, adds one run that did not pass; the runs before it stay, also when it is interrupted. A prepare or cleanup that fails, and a command that prints no line, add one such run too. repeat and warmup count executions; warm-up lines are not recorded; prepare and cleanup run once per execution. No wall_time or peak_memory is recorded: they belong to the process, not to one run. At most {MAX_LINES} lines per execution and {MAX_LINE_BYTES} bytes per line; past either, the output stops being read and one run that did not pass names the limit. Not with copies, a service, http or a prediction."),
             },
             "observe": {
                 "type": "array",
@@ -2844,6 +2863,35 @@ image = ["small"]
             assert!(Spec::parse(&text).is_err(), "{text}");
             assert!(!validator.is_valid(&value), "the schema accepts {text}");
         }
+    }
+
+    // ---- a command whose output is not read (ADR 0032) ----
+
+    #[test]
+    fn output_none_is_read_and_reads_no_output() {
+        let spec = Spec::parse(&format!("{BASE}output = \"none\"\n")).expect("a valid spec");
+        assert_eq!(spec.output, Output::None);
+        assert!(!spec.reads_output());
+        assert!(!spec.has_lines());
+        assert_eq!(Output::None.name(), "none");
+        assert!(Spec::parse(BASE).unwrap().reads_output());
+    }
+
+    #[test]
+    fn output_none_is_refused_with_observe_by_the_parser_and_the_schema() {
+        let validator = jsonschema::validator_for(&schema()).expect("a valid schema");
+        let text = format!(
+            "{BASE}output = \"none\"\n[[observe]]\nname = \"x\"\npointer = \"/x\"\nunit = \"ms\"\n"
+        );
+        assert!(
+            matches!(Spec::parse(&text), Err(SpecError::Invalid(_))),
+            "{text}"
+        );
+        let value = serde_json::to_value(toml::from_str::<toml::Table>(&text).unwrap()).unwrap();
+        assert!(!validator.is_valid(&value), "the schema accepts {text}");
+        let alone = format!("{BASE}output = \"none\"\n");
+        let value = serde_json::to_value(toml::from_str::<toml::Table>(&alone).unwrap()).unwrap();
+        assert!(validator.is_valid(&value), "the schema refuses {alone}");
     }
 
     // ---- many runs from one command (ADR 0030) ----
