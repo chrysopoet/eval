@@ -665,3 +665,54 @@ fn a_product_learns_what_a_store_holds_and_is_told_the_names_that_exist() {
     );
     assert!(summaries.iter().all(|(_, groups)| groups.len() == 2));
 }
+
+/// A product that records how each run ended, as text, reads back how many runs of each group
+/// ended each way (ADR 0034).
+#[test]
+fn texts_are_counted_per_group_through_the_library() {
+    let machine = Machine::new("texts");
+    let mut store = SqliteStore::open(&machine.project.join("probe.db")).expect("open the store");
+    for (group, outcome) in [
+        ("on", "exited"),
+        ("on", "exited"),
+        ("off", "fault"),
+        ("off", "exited"),
+        ("off", "fault"),
+    ] {
+        let run = RunData {
+            measurement: "probe".into(),
+            group: Some(group.into()),
+            recorded_at_ms: 1_700_000_000_000,
+            conditions: Default::default(),
+            observations: vec![Observation {
+                name: "outcome".into(),
+                value: Value::Text(outcome.into()),
+            }],
+            raw: None,
+        };
+        record(&mut store, run).expect("record the run");
+    }
+    let runs = store.list(&Filter::default()).expect("list the runs");
+    let groups = summarise(&runs, "outcome", Runs::Passed).expect("summarise");
+    let counted: Vec<(&str, Vec<(&str, usize)>)> = groups
+        .iter()
+        .map(|g| {
+            let texts = g.texts.as_ref().expect("texts");
+            (
+                g.key.as_str(),
+                texts
+                    .values
+                    .iter()
+                    .map(|v| (v.value.as_str(), v.count))
+                    .collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        counted,
+        [
+            ("off", vec![("fault", 2), ("exited", 1)]),
+            ("on", vec![("exited", 2)])
+        ]
+    );
+}

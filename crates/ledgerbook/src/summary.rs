@@ -332,9 +332,12 @@ pub fn check_comparable(runs: &[Run], observation: &str) -> Result<(), SummaryEr
     Ok(())
 }
 
-/// Whether a group has any figures of the observation: numbers, a prediction, or flags.
+/// Whether a group has any figures of the observation: numbers, a prediction, flags or texts.
 fn has_figures(group: &GroupSummary) -> bool {
-    group.number.is_some() || group.predicted.is_some() || group.flags.is_some()
+    group.number.is_some()
+        || group.predicted.is_some()
+        || group.flags.is_some()
+        || group.texts.is_some()
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -357,6 +360,24 @@ pub struct FlagSummary {
     pub total: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+/// How many runs of a group gave one text (ADR 0034).
+pub struct TextCount {
+    /// The text.
+    pub value: String,
+    /// How many runs gave it.
+    pub count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+/// The texts of one observation in a group (ADR 0034).
+pub struct TextSummary {
+    /// How many runs gave a text.
+    pub total: usize,
+    /// Every distinct text with its count: the largest count first, then by text.
+    pub values: Vec<TextCount>,
+}
+
 /// One group's summary of one observation.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GroupSummary {
@@ -371,6 +392,8 @@ pub struct GroupSummary {
     pub number: Option<NumberSummary>,
     /// The flags, when the observation is a flag.
     pub flags: Option<FlagSummary>,
+    /// The counted texts, when the observation is text (ADR 0034).
+    pub texts: Option<TextSummary>,
     /// The errors of the predictions, when the observation is a predicted value.
     pub predicted: Option<PredictedSummary>,
 }
@@ -398,7 +421,8 @@ fn failed(run: &Run) -> bool {
 const PASSED: &str = "passed";
 
 /// Summarises one observation of the given runs, one line per group. `which` says whether runs
-/// that failed are read ([`Runs`]). Runs that do not carry the observation, and text, are skipped.
+/// that failed are read ([`Runs`]). Runs that do not carry the observation are skipped. A text
+/// observation is counted: each distinct text with the runs that gave it (ADR 0034).
 /// A group whose every run was left out is listed with no figures and its `not_passed` count.
 /// Mixed units or kinds in one group are an error, not a guess.
 pub fn summarise(
@@ -424,18 +448,16 @@ pub fn summarise(
         let mut errors = Vec::new();
         let mut signed_errors = Vec::new();
         let mut predicted_unit: Option<String> = None;
+        let mut texts: BTreeMap<&str, usize> = BTreeMap::new();
         let mut present = false;
         let leave_out = which == Runs::Passed && observation != PASSED;
         let left_out: Vec<&&Run> = members
             .iter()
             .filter(|run| leave_out && failed(run))
             .collect();
-        let carried_by_left_out = left_out.iter().any(|run| {
-            run.data
-                .observations
-                .iter()
-                .any(|o| o.name == observation && !matches!(o.value, Value::Text(_)))
-        });
+        let carried_by_left_out = left_out
+            .iter()
+            .any(|run| run.data.observations.iter().any(|o| o.name == observation));
 
         for run in members.iter().filter(|run| !(leave_out && failed(run))) {
             for observed in run
@@ -483,12 +505,17 @@ pub fn summarise(
                         errors.push(error);
                         signed_errors.push(signed);
                     }
-                    Value::Text(_) => {}
+                    Value::Text(text) => *texts.entry(text.as_str()).or_default() += 1,
                 }
             }
         }
 
-        let kinds = [!values.is_empty(), total > 0, !errors.is_empty()];
+        let kinds = [
+            !values.is_empty(),
+            total > 0,
+            !errors.is_empty(),
+            !texts.is_empty(),
+        ];
         if kinds.iter().filter(|present| **present).count() > 1 {
             return Err(SummaryError::MixedKinds(observation.to_string()));
         }
@@ -504,6 +531,7 @@ pub fn summarise(
             None => None,
         };
         let flags = (total > 0).then_some(FlagSummary { passed, total });
+        let texts = (!texts.is_empty()).then(|| text_summary(texts));
         let predicted = match (predicted_unit, spread(&errors), spread(&signed_errors)) {
             (Some(unit), Some(error), Some(signed_error)) => Some(PredictedSummary {
                 unit,
@@ -512,7 +540,12 @@ pub fn summarise(
             }),
             _ => None,
         };
-        if number.is_none() && flags.is_none() && predicted.is_none() && !carried_by_left_out {
+        if number.is_none()
+            && flags.is_none()
+            && texts.is_none()
+            && predicted.is_none()
+            && !carried_by_left_out
+        {
             continue;
         }
         summaries.push(GroupSummary {
@@ -521,24 +554,40 @@ pub fn summarise(
             not_passed: left_out.len(),
             number,
             flags,
+            texts,
             predicted,
         });
     }
     Ok(summaries)
 }
 
+/// The counted texts in their order: the largest count first, then by text.
+fn text_summary(counts: BTreeMap<&str, usize>) -> TextSummary {
+    let mut values: Vec<TextCount> = counts
+        .into_iter()
+        .map(|(value, count)| TextCount {
+            value: value.to_string(),
+            count,
+        })
+        .collect();
+    // The map is sorted by text, and the sort is stable, so equal counts keep that order.
+    values.sort_by_key(|v| std::cmp::Reverse(v.count));
+    TextSummary {
+        total: values.iter().map(|v| v.count).sum(),
+        values,
+    }
+}
+
 /// Summarises every observation of the given runs (ADR 0027): one entry per name, in the order the
-/// names first appear, each as [`summarise`] gives it. A name that only text carries is left out,
-/// since text is not summarised. The first observation that cannot be summarised is the error.
+/// names first appear, each as [`summarise`] gives it, text included (ADR 0034). The first
+/// observation that cannot be summarised is the error.
 pub fn summarise_all(
     runs: &[Run],
     which: Runs,
 ) -> Result<Vec<(String, Vec<GroupSummary>)>, SummaryError> {
     let mut names: Vec<&str> = Vec::new();
     for observation in runs.iter().flat_map(|run| run.data.observations.iter()) {
-        if !matches!(observation.value, Value::Text(_))
-            && !names.contains(&observation.name.as_str())
-        {
+        if !names.contains(&observation.name.as_str()) {
             names.push(&observation.name);
         }
     }
@@ -684,7 +733,7 @@ mod tests {
     }
 
     #[test]
-    fn summarise_all_gives_every_observation_but_text_in_the_order_it_first_appears() {
+    fn summarise_all_gives_every_observation_in_the_order_it_first_appears() {
         let mut with_text = flag(3, "g1", true);
         with_text.data.observations.push(Observation {
             name: "note".into(),
@@ -693,9 +742,10 @@ mod tests {
         let runs = vec![timed(1, "g1", 1.0), flag(2, "g1", false), with_text];
         let all = summarise_all(&runs, Runs::All).unwrap();
         let names: Vec<&str> = all.iter().map(|(name, _)| name.as_str()).collect();
-        assert_eq!(names, ["prompt_ms", "ok"]);
+        assert_eq!(names, ["prompt_ms", "ok", "note"]);
         assert_eq!(all[0].1, summarise(&runs, "prompt_ms", Runs::All).unwrap());
         assert_eq!(all[1].1, summarise(&runs, "ok", Runs::All).unwrap());
+        assert_eq!(all[2].1, summarise(&runs, "note", Runs::All).unwrap());
         assert!(summarise_all(&[], Runs::Passed).unwrap().is_empty());
     }
 
@@ -924,14 +974,70 @@ mod tests {
         );
     }
 
-    #[test]
-    fn text_observations_stay_skipped() {
-        let mut run = timed(1, "g", 1.0);
-        run.data.observations = vec![Observation {
+    fn note(text: &str) -> Observation {
+        Observation {
             name: "note".into(),
-            value: Value::Text("hello".into()),
+            value: Value::Text(text.into()),
+        }
+    }
+
+    fn counts(group: &GroupSummary) -> Vec<(&str, usize)> {
+        let texts = group.texts.as_ref().expect("texts");
+        texts
+            .values
+            .iter()
+            .map(|v| (v.value.as_str(), v.count))
+            .collect()
+    }
+
+    #[test]
+    fn text_is_counted_largest_first_then_by_text() {
+        let runs: Vec<Run> = ["fault", "exited", "fault", "b", "a", "fault"]
+            .iter()
+            .enumerate()
+            .map(|(i, t)| run_with(i as i64, "g", None, vec![note(t)]))
+            .collect();
+        let groups = summarise(&runs, "note", Runs::Passed).unwrap();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(
+            counts(&groups[0]),
+            [("fault", 3), ("a", 1), ("b", 1), ("exited", 1)]
+        );
+        assert_eq!(groups[0].texts.as_ref().unwrap().total, 6);
+        assert!(groups[0].number.is_none() && groups[0].flags.is_none());
+    }
+
+    #[test]
+    fn text_counts_only_the_runs_that_passed_unless_all_are_asked() {
+        let runs = vec![
+            run_with(1, "g", Some(true), vec![note("exited")]),
+            run_with(2, "g", Some(false), vec![note("fault")]),
+        ];
+        let read = summarise(&runs, "note", Runs::Passed).unwrap().remove(0);
+        assert_eq!(counts(&read), [("exited", 1)]);
+        assert_eq!(read.not_passed, 1);
+        let every = summarise(&runs, "note", Runs::All).unwrap().remove(0);
+        assert_eq!(counts(&every), [("exited", 1), ("fault", 1)]);
+    }
+
+    #[test]
+    fn a_group_whose_texts_were_all_left_out_is_listed_with_no_figures() {
+        let runs = vec![run_with(1, "g", Some(false), vec![note("fault")])];
+        let group = summarise(&runs, "note", Runs::Passed).unwrap().remove(0);
+        assert_eq!((group.not_passed, group.texts), (1, None));
+    }
+
+    #[test]
+    fn text_and_a_number_in_one_group_are_mixed_kinds() {
+        let mut texted = timed(2, "g", 1.0);
+        texted.data.observations = vec![Observation {
+            name: "prompt_ms".into(),
+            value: Value::Text("slow".into()),
         }];
-        assert!(summarise(&[run], "note", Runs::Passed).unwrap().is_empty());
+        assert_eq!(
+            summarise(&[timed(1, "g", 1.0), texted], "prompt_ms", Runs::All),
+            Err(SummaryError::MixedKinds("prompt_ms".into()))
+        );
     }
 
     fn predicted_group(runs: &[Run]) -> GroupSummary {
@@ -1010,6 +1116,7 @@ mod tests {
             not_passed: 1,
             number: None,
             flags: None,
+            texts: None,
             predicted: None,
         };
         assert_eq!(
