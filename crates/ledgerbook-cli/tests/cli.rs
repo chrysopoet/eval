@@ -670,9 +670,9 @@ fn every_data_command_prints_json_with_a_fixed_shape() {
             "summaries": [{
                 "observation": "prompt_ms",
                 "groups": [
-                    { "group": "fast", "runs": 3, "not_passed": 0, "flags": null, "predicted": null,
+                    { "group": "fast", "runs": 3, "not_passed": 0, "flags": null, "texts": null, "predicted": null,
                       "number": { "unit": "ms", "better": "lower", "count": 3, "min": 1.0, "median": 2.0, "max": 3.0 } },
-                    { "group": "slow", "runs": 2, "not_passed": 0, "flags": null, "predicted": null,
+                    { "group": "slow", "runs": 2, "not_passed": 0, "flags": null, "texts": null, "predicted": null,
                       "number": { "unit": "ms", "better": "lower", "count": 2, "min": 10.0, "median": 11.0, "max": 12.0 } },
                 ],
             }],
@@ -2513,7 +2513,7 @@ fn summary_gives_the_error_and_the_signed_error_of_predictions() {
     assert_eq!(
         json_of(&stdout(&json))["summaries"][0]["groups"][0],
         serde_json::json!({
-            "group": "formula", "runs": 3, "not_passed": 0, "number": null, "flags": null,
+            "group": "formula", "runs": 3, "not_passed": 0, "number": null, "flags": null, "texts": null,
             "predicted": {
                 "unit": "GB", "count": 3,
                 "error": { "min": 0.0, "median": 1.0, "max": 4.0 },
@@ -3351,4 +3351,105 @@ fn a_report_flags_drift_from_eight_numbers_with_its_size() {
         stderr(&text)
     );
     assert!(!stderr(&text).contains("'five'"), "{}", stderr(&text));
+}
+
+/// Records one run of the measurement `probe` in `group`, with the text observation `outcome`.
+fn record_outcome(store: &Store, group: &str, outcome: &str) {
+    let run = format!(
+        r#"{{"measurement":"probe","group":"{group}","observations":[{{"name":"outcome","kind":"text","value":"{outcome}"}}]}}"#
+    );
+    let output = store.run(&["record"], &run);
+    assert_eq!(code(&output), Some(0), "{}", stderr(&output));
+}
+
+#[test]
+fn summary_counts_the_values_of_a_text_observation_in_each_group() {
+    let store = Store::new("text-summary");
+    for outcome in ["fault", "exited", "fault"] {
+        record_outcome(&store, "off", outcome);
+    }
+    for i in 0..12 {
+        record_outcome(&store, "many", &format!("v{i:02}"));
+    }
+
+    let text = store.run(
+        &[
+            "summary",
+            "--measurement",
+            "probe",
+            "--observation",
+            "outcome",
+        ],
+        "",
+    );
+    assert_eq!(code(&text), Some(0), "{}", stderr(&text));
+    let out = stdout(&text);
+    assert!(
+        out.contains("  off\truns=3\tvalues=\"fault\":2,\"exited\":1\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("\"v09\":1 +2 more\n"),
+        "at most ten values: {out}"
+    );
+
+    let all = store.run(&["summary", "--measurement", "probe"], "");
+    assert!(stdout(&all).starts_with("outcome\n"), "{}", stdout(&all));
+
+    let json = store.run(
+        &[
+            "--json",
+            "summary",
+            "--measurement",
+            "probe",
+            "--observation",
+            "outcome",
+        ],
+        "",
+    );
+    assert_eq!(code(&json), Some(0), "{}", stderr(&json));
+    let document = json_of(&stdout(&store.run(&["schema"], "")));
+    assert_matches(&document, "summary", &stdout(&json));
+    let groups = &json_of(&stdout(&json))["summaries"][0]["groups"];
+    let off = groups
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["group"] == "off")
+        .unwrap();
+    assert_eq!(
+        off["texts"],
+        serde_json::json!({ "total": 3, "values": [
+            { "value": "fault", "count": 2 }, { "value": "exited", "count": 1 }
+        ] })
+    );
+    let many = groups
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["group"] == "many")
+        .unwrap();
+    assert_eq!(
+        many["texts"]["values"].as_array().unwrap().len(),
+        12,
+        "--json has every value"
+    );
+
+    let compared = store.run(
+        &[
+            "--json",
+            "compare",
+            "--measurement",
+            "probe",
+            "--observation",
+            "outcome",
+            "--a",
+            "off",
+            "--b",
+            "many",
+        ],
+        "",
+    );
+    assert_eq!(code(&compared), Some(2));
+    assert_eq!(json_of(&stderr(&compared))["error"]["code"], "not_numeric");
 }

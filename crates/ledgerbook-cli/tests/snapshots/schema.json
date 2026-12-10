@@ -213,6 +213,47 @@
         "runs": {
           "description": "How many runs the group has, the ones left out included.",
           "type": "integer"
+        },
+        "texts": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "additionalProperties": false,
+              "description": "For a text observation (ADR 0034): how many runs gave a text, and every distinct text with the runs that gave it, the largest count first, then by text.",
+              "properties": {
+                "total": {
+                  "type": "integer"
+                },
+                "values": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "count": {
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "value": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "value",
+                      "count"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "total",
+                "values"
+              ],
+              "type": "object"
+            }
+          ]
         }
       },
       "required": [
@@ -221,6 +262,7 @@
         "not_passed",
         "number",
         "flags",
+        "texts",
         "predicted"
       ],
       "type": "object"

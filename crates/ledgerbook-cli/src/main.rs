@@ -136,7 +136,8 @@ enum Command {
     /// A name the store does not hold is refused with the names it does (`ledgerbook measurement
     /// list` shows them all).
     Summary {
-        /// Only this observation. Without it, every observation but text.
+        /// Only this observation. Without it, every observation. A text observation is counted:
+        /// each value, with the runs that gave it.
         #[arg(long)]
         observation: Option<String>,
         #[command(flatten)]
@@ -685,8 +686,8 @@ fn explain_empty(
     let measurement = filter.measurement.as_deref().unwrap_or_default();
     ledgerbook::overview::check_names(store, measurement, observation)?;
     let what = match observation {
-        Some(name) => format!("a number, flag or prediction of '{name}'"),
-        None => "a number, flag or prediction".to_string(),
+        Some(name) => format!("a number, flag, text or prediction of '{name}'"),
+        None => "a number, flag, text or prediction".to_string(),
     };
     eprintln!("ledgerbook: no run of '{measurement}' that matches the filters has {what}");
     Ok(())
@@ -704,7 +705,10 @@ fn not_comparable(error: SummaryError, a: &GroupSummary, b: &GroupSummary) -> Cl
 
 /// Whether a group has any figures of its observation.
 fn has_figures(group: &GroupSummary) -> bool {
-    group.number.is_some() || group.predicted.is_some() || group.flags.is_some()
+    group.number.is_some()
+        || group.predicted.is_some()
+        || group.flags.is_some()
+        || group.texts.is_some()
 }
 
 /// The runs of one measurement. Summaries always need one measurement, which clap requires:

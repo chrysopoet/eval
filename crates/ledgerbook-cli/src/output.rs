@@ -550,6 +550,10 @@ fn group_json(group: &GroupSummary) -> Json {
             "max": n.spread.max,
         })),
         "flags": group.flags.as_ref().map(|f| json!({ "passed": f.passed, "total": f.total })),
+        "texts": group.texts.as_ref().map(|t| json!({
+            "total": t.total,
+            "values": t.values.iter().map(|v| json!({ "value": v.value, "count": v.count })).collect::<Vec<_>>(),
+        })),
         "predicted": group.predicted.as_ref().map(|p| json!({
             "unit": p.unit,
             "count": p.error.count,
@@ -591,7 +595,31 @@ fn group_line(group: &GroupSummary) -> String {
     if let Some(flags) = &group.flags {
         parts.push(format!("passed={}/{}", flags.passed, flags.total));
     }
+    if let Some(texts) = &group.texts {
+        parts.push(texts_text(texts));
+    }
     format!("{}\n", parts.join("\t"))
+}
+
+/// The most texts the text output shows in a group (ADR 0034); `--json` has all of them.
+const TEXTS_SHOWN: usize = 10;
+
+/// A group's counted texts for people: `values="fault":3,"exited":1`, each text quoted as in JSON,
+/// at most [`TEXTS_SHOWN`] of them, then `+N more`.
+fn texts_text(texts: &ledgerbook::summary::TextSummary) -> String {
+    let shown: Vec<String> = texts
+        .values
+        .iter()
+        .take(TEXTS_SHOWN)
+        .map(|v| format!("{}:{}", Json::String(v.value.clone()), v.count))
+        .collect();
+    let more = texts.values.len().saturating_sub(TEXTS_SHOWN);
+    let tail = if more > 0 {
+        format!(" +{more} more")
+    } else {
+        String::new()
+    };
+    format!("values={}{tail}", shown.join(","))
 }
 
 fn better_text(direction: Direction) -> &'static str {

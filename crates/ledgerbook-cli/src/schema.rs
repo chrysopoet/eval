@@ -231,7 +231,7 @@ fn definitions() -> Json {
             } },
         "error_spread": { "type": "object", "required": ["min", "median", "max"], "additionalProperties": false,
             "properties": { "min": { "type": "number" }, "median": { "type": "number" }, "max": { "type": "number" } } },
-        "group": { "type": "object", "required": ["group", "runs", "not_passed", "number", "flags", "predicted"], "additionalProperties": false,
+        "group": { "type": "object", "required": ["group", "runs", "not_passed", "number", "flags", "texts", "predicted"], "additionalProperties": false,
             "properties": {
                 "group": { "type": "string" },
                 "runs": { "type": "integer", "description": "How many runs the group has, the ones left out included." },
@@ -242,6 +242,13 @@ fn definitions() -> Json {
                                     "min": { "type": "number" }, "median": { "type": "number" }, "max": { "type": "number" } } })),
                 "flags": nullable(json!({ "type": "object", "required": ["passed", "total"], "additionalProperties": false,
                     "properties": { "passed": { "type": "integer" }, "total": { "type": "integer" } } })),
+                "texts": nullable(json!({ "type": "object", "required": ["total", "values"], "additionalProperties": false,
+                    "description": "For a text observation (ADR 0034): how many runs gave a text, and every distinct text with the runs that gave it, the largest count first, then by text.",
+                    "properties": {
+                        "total": { "type": "integer" },
+                        "values": { "type": "array", "items": { "type": "object", "required": ["value", "count"], "additionalProperties": false,
+                            "properties": { "value": { "type": "string" }, "count": { "type": "integer", "minimum": 1 } } } },
+                    } })),
                 "predicted": nullable(json!({ "type": "object", "required": ["unit", "count", "error", "signed_error"],
                     "additionalProperties": false,
                     "description": "For a predicted observation. Both errors are in percent of the predicted number.",
