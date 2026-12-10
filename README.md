@@ -1,55 +1,66 @@
 # ledgerbook
 
-Measurements. Records what was measured, under which conditions, and how much the result varies, so results can be compared and charted later.
+Measure a command, keep every run with its conditions, and compare the results with their spread, so you know when a difference is real and when it is noise.
 
-Part of the [chrysopoet](https://github.com/chrysopoet) family. Stage: incubating ([ADR 0001](docs/adr/0001-ledgerbook-product.md)).
+Part of the [chrysopoet](https://github.com/chrysopoet) family. Stage: incubating (the interface may still change).
 
-## Golden path
+## Why ledgerbook
 
-A measurement is a spec: a command, a grid of parameters, and how often to run each cell. The command prints one run as JSON, or any JSON whose fields the spec names, or one of these on each line; `ledgerbook schema` shows the formats. Each project's runs are kept in its workspace, which [workroom](https://github.com/chrysopoet/workroom) makes.
+- **Says when a difference is noise.** `compare` shows each group's spread and says whether the difference lies outside it.
+- **Keeps every run with its conditions,** so a result can be read again and reproduced later.
+- **Reads numbers, flags and text from a command's JSON output.** A spec names each value by a JSON pointer, and a run passes only when every named value is there.
+- **Counts the text results of each group.** `summary` lists every distinct text value with the number of runs that gave it.
+- **Usable as a library** by other programs, with no command involved.
+
+### How it works
+
+A measurement is a spec: a TOML file with a command, a grid of parameters, the runs per cell and a timeout ([spec](crates/ledgerbook-spec/README.md)). The runner expands the grid into cells and runs each cell's command in turn. Programs are started and watched by [sequester](https://github.com/chrysopoet/sequester). Each run is recorded with its conditions and the figures the spec asks for.
+
+Runs are stored in the project's workspace, which [workroom](https://github.com/chrysopoet/workroom) finds. `compare` reads them back and works only on recorded runs. The core crate has no dependencies, and the store and the command are adapters around it ([core](crates/ledgerbook/README.md)).
+
+## Quick start
+
+### Install
+
+You need the Rust toolchain. [workroom](https://github.com/chrysopoet/workroom) gives each project a workspace, and ledgerbook needs it. Works on macOS, Linux and Windows; macOS is the one verified in behaviour.
 
 ```sh
-workroom init --name anvil            # one workspace for each project
+git clone https://github.com/chrysopoet/workroom && (cd workroom && cargo install --path crates/workroom-cli)
+git clone https://github.com/chrysopoet/ledgerbook && (cd ledgerbook && cargo install --path crates/ledgerbook-cli)
+```
+
+### Use
+
+Measure a command under two conditions, five runs each, and compare. `bench.sh` is your own program; ledgerbook times each run and does not read its output.
+
+```sh
+workroom init --name anvil                    # one workspace for the project
 cat > bench.toml <<'EOF'
 spec = 1
 measurement = "cold-load"
 command = ["./bench.sh", "{model}"]
-timeout = "10m"
 repeat = 5
-
+timeout = "10m"
+output = "none"
 [grid]
 model = ["devstral", "qwen"]
 EOF
-ledgerbook spec run bench.toml        # runs every cell and records every run
+
+ledgerbook spec run bench.toml                # runs every cell, records every run
 ledgerbook compare --measurement cold-load --observation wall_time --a devstral --b qwen
 ```
 
-Every run is kept with its conditions. `compare` shows the spread of each group, and says when the difference is within the noise.
-
-## Parts
-
-| Component | Is |
-|---|---|
-| [`ledgerbook`](crates/ledgerbook/README.md) | The core: runs, observations, and the rules for recording and comparing |
-| [`ledgerbook-cli`](crates/ledgerbook-cli/README.md) | The `ledgerbook` command |
-| [`ledgerbook-spec`](crates/ledgerbook-spec/README.md) | The spec format |
-| [`ledgerbook-runner`](crates/ledgerbook-runner/README.md) | Runs a spec and records each run |
-| [`ledgerbook-run`](crates/ledgerbook-run/README.md) | Runs a measurement command and reads its run; programs are started by [sequester](https://github.com/chrysopoet/sequester) |
-| [`ledgerbook-http`](crates/ledgerbook-http/README.md) | Times an HTTP request |
-| [`ledgerbook-json`](crates/ledgerbook-json/README.md) | The JSON form of a run |
-| [`ledgerbook-sqlite`](crates/ledgerbook-sqlite/README.md) | The SQLite store, and where a project's store is |
-| [`ledgerbook-testkit`](crates/ledgerbook-testkit/README.md) | Test support |
-| [`ledgerbook-consumer`](crates/ledgerbook-consumer/README.md) | A test of using ledgerbook as another product would |
-
-## Decisions
-
-The design is recorded in [`docs/adr/`](docs/adr/). Start with [ADR 0001](docs/adr/0001-ledgerbook-product.md).
-
-## Build and test
-
-```sh
-cargo install --path crates/ledgerbook-cli    # puts `ledgerbook` on your PATH
-cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+```text
+devstral  runs=5 n=5 min=218.807 median=225.863 max=394.414 ms (lower is better)
+qwen      runs=5 n=5 min=172.690 median=174.849 max=177.905 ms (lower is better)
+difference of medians (b - a): -51.013
+verdict: qwen is better, and the spreads do not overlap
 ```
 
-Every test runs in CI (Linux and Windows) and in the local 5-minute group on macOS. None needs a model or the internet.
+## Explore further
+
+- **Commands and formats:** `ledgerbook --help` lists the commands, and `ledgerbook schema` prints every format and error code.
+- **Decisions and parts:** the design is in [`docs/adr/`](docs/adr/), starting with [ADR 0001](docs/adr/0001-ledgerbook-product.md). Each crate in [`crates/`](crates/) has its own README.
+
+## License
+
