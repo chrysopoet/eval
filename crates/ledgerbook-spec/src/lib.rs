@@ -367,6 +367,9 @@ pub struct ObserveSpec {
     pub pointer: String,
     /// What the pointer must find, and how it is recorded.
     pub kind: ObserveKind,
+    /// The value the pointer must find for the run to pass (ADR 0036). Of the entry's kind. Absent
+    /// when any value of the kind passes.
+    pub equals: Option<Json>,
 }
 
 /// The type of a JSON value, as an [`ObserveError`] names what a pointer found.
@@ -425,12 +428,28 @@ pub struct Unread {
 
 /// Why a command's output did not give every value its spec's `[[observe]]` entries name. A run
 /// whose output gives this does not pass (ADR 0025).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ObserveError {
     /// The output is not a JSON document. The detail is the JSON reader's, for people.
     NotJson(String),
     /// Each entry whose pointer found nothing or a value of another kind, in the spec's order.
     Unread(Vec<Unread>),
+    /// Each entry whose pointer found a value of its kind that is not the `equals` value it names
+    /// (ADR 0036), in the spec's order.
+    Mismatch(Vec<Mismatch>),
+}
+
+/// An `[[observe]]` entry whose pointer found a value other than its `equals` value (ADR 0036).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mismatch {
+    /// The entry's name.
+    pub name: String,
+    /// The entry's pointer.
+    pub pointer: String,
+    /// The value the entry names.
+    pub expected: Json,
+    /// The value the pointer found.
+    pub found: Json,
 }
 
 impl fmt::Display for ObserveError {
@@ -452,6 +471,18 @@ impl fmt::Display for ObserveError {
                             u.name,
                             u.wanted
                         ),
+                    })
+                    .collect();
+                write!(f, "its output: {}", each.join("; "))
+            }
+            Self::Mismatch(mismatches) => {
+                let each: Vec<String> = mismatches
+                    .iter()
+                    .map(|m| {
+                        format!(
+                            "'{}' is {} where observe '{}' must be {}",
+                            m.pointer, m.found, m.name, m.expected
+                        )
                     })
                     .collect();
                 write!(f, "its output: {}", each.join("; "))
@@ -640,6 +671,7 @@ struct RawObserve {
     kind: RawKind,
     unit: Option<String>,
     better: Option<RawBetter>,
+    equals: Option<Json>,
 }
 
 #[derive(Deserialize, Default, Clone, Copy, PartialEq, Eq)]
@@ -1173,8 +1205,20 @@ impl Spec {
             .map_err(|error| ObserveError::NotJson(error.to_string()))?;
         let mut observations = Vec::new();
         let mut unread = Vec::new();
+        let mut mismatches = Vec::new();
         for entry in &self.observe {
             let found = output.pointer(&entry.pointer);
+            if let (Some(expected), Some(found)) = (&entry.equals, found) {
+                if !same_value(found, expected) && kind_matches(&entry.kind, found) {
+                    mismatches.push(Mismatch {
+                        name: entry.name.clone(),
+                        pointer: entry.pointer.clone(),
+                        expected: expected.clone(),
+                        found: found.clone(),
+                    });
+                    continue;
+                }
+            }
             let value = match (&entry.kind, found) {
                 (ObserveKind::Number { unit, better }, Some(Json::Number(number))) => {
                     number.as_f64().map(|value| Observed::Number {
@@ -1200,11 +1244,13 @@ impl Spec {
                 }),
             }
         }
-        if unread.is_empty() {
-            Ok(observations)
-        } else {
-            Err(ObserveError::Unread(unread))
+        if !unread.is_empty() {
+            return Err(ObserveError::Unread(unread));
         }
+        if !mismatches.is_empty() {
+            return Err(ObserveError::Mismatch(mismatches));
+        }
+        Ok(observations)
     }
 
     /// The JSON form of the spec's grid cells, for `spec check`.
@@ -1436,13 +1482,49 @@ fn observe_entries(
             (RawKind::Flag, None, None) => ObserveKind::Flag,
             (RawKind::Text, None, None) => ObserveKind::Text,
         };
+        let equals = match (&entry.equals, &kind) {
+            (None, _) => None,
+            (Some(Json::Number(_)), ObserveKind::Number { .. })
+            | (Some(Json::Bool(_)), ObserveKind::Flag)
+            | (Some(Json::String(_)), ObserveKind::Text) => entry.equals.clone(),
+            (Some(_), _) => {
+                return Err(invalid(format!(
+                    "observe '{name}': equals must be a {}, as the kind says",
+                    match kind {
+                        ObserveKind::Number { .. } => "number",
+                        ObserveKind::Flag => "true or false",
+                        ObserveKind::Text => "string",
+                    }
+                )))
+            }
+        };
         checked.push(ObserveSpec {
             name: entry.name,
             pointer: entry.pointer,
             kind,
+            equals,
         });
     }
     Ok(checked)
+}
+
+/// Whether a JSON value is of an observe entry's kind. A number is compared as a number, so `0`
+/// and `0.0` are the same value (ADR 0036).
+fn kind_matches(kind: &ObserveKind, value: &Json) -> bool {
+    matches!(
+        (kind, value),
+        (ObserveKind::Number { .. }, Json::Number(_))
+            | (ObserveKind::Flag, Json::Bool(_))
+            | (ObserveKind::Text, Json::String(_))
+    )
+}
+
+/// Whether two JSON values are the same, with numbers compared as numbers (ADR 0036).
+fn same_value(a: &Json, b: &Json) -> bool {
+    match (a, b) {
+        (Json::Number(x), Json::Number(y)) => x.as_f64() == y.as_f64(),
+        _ => a == b,
+    }
 }
 
 /// A JSON Pointer (RFC 6901): empty, for the whole document, or `/` and a path, in which `~` is
@@ -1688,7 +1770,7 @@ pub fn schema() -> Json {
             },
             "observe": {
                 "type": "array",
-                "description": "Values read from the command's standard output, a JSON document of any shape (ADR 0025). With them, the output is not read as a run. A run passes only when the command exits 0 in time, its output is JSON, and every pointer finds a value of its entry's kind. Not without a command.",
+                "description": "Values read from the command's standard output, a JSON document of any shape (ADR 0025). With them, the output is not read as a run. A run passes only when the command exits 0 in time, its output is JSON, every pointer finds a value of its entry's kind, and each entry with equals finds that value (ADR 0036). Not without a command.",
                 "items": {
                     "type": "object",
                     "required": ["name", "pointer"],
@@ -1702,10 +1784,20 @@ pub fn schema() -> Json {
                             "description": "number (default): a JSON number. flag: true or false. text: a string." },
                         "unit": { "type": "string", "pattern": "\\S", "description": "The unit of a number. Required for a number; not for a flag or text." },
                         "better": { "enum": ["lower", "higher", "none"], "description": "Which way a number is better. Default none. Not for a flag or text." },
+                        "equals": { "anyOf": [{ "type": "number" }, { "type": "boolean" }, { "type": "string" }],
+                            "description": "The value the pointer must find for the run to pass: a number for a number, true or false for a flag, a string for text. Default: any value of the kind." },
                     },
                     "if": { "required": ["kind"], "properties": { "kind": { "enum": ["flag", "text"] } } },
                     "then": { "not": { "anyOf": [{ "required": ["unit"] }, { "required": ["better"] }] } },
                     "else": { "required": ["unit"] },
+                    "allOf": [
+                        { "if": { "required": ["kind"], "properties": { "kind": { "const": "flag" } } },
+                          "then": { "properties": { "equals": { "type": "boolean" } } } },
+                        { "if": { "required": ["kind"], "properties": { "kind": { "const": "text" } } },
+                          "then": { "properties": { "equals": { "type": "string" } } } },
+                        { "if": { "not": { "required": ["kind"], "properties": { "kind": { "enum": ["flag", "text"] } } } },
+                          "then": { "properties": { "equals": { "type": "number" } } } },
+                    ],
                 },
             },
             "group": { "type": "string", "pattern": "^([A-Za-z0-9_.-]|\\{[A-Za-z0-9_.-]+\\})+$", "description": "The group of the runs; placeholders allowed. Default: the grid values joined by `_`." },
@@ -2707,6 +2799,48 @@ name = "guest"
                 },
             ]
         );
+    }
+
+    #[test]
+    fn an_equals_value_must_be_of_the_entrys_kind_and_is_checked_against_the_output() {
+        let entry = |extra: &str| {
+            observed(&format!(
+                "[[observe]]\nname = \"status\"\npointer = \"/status\"\n{extra}\n"
+            ))
+        };
+        let status = entry("unit = \"code\"\nequals = 0").expect("a number equals");
+        assert_eq!(status.observe[0].equals, Some(json!(0)));
+        assert!(entry("kind = \"flag\"\nequals = true").is_ok());
+        assert!(entry("kind = \"text\"\nequals = \"ok\"").is_ok());
+        for extra in [
+            "unit = \"code\"\nequals = \"0\"",
+            "unit = \"code\"\nequals = true",
+            "kind = \"flag\"\nequals = 1",
+            "kind = \"text\"\nequals = 1",
+        ] {
+            let error = entry(extra).unwrap_err();
+            assert!(error.to_string().contains("equals must be"), "{error}");
+        }
+
+        // A run passes when the pointer finds the value its entry names, 0 and 0.0 alike.
+        assert!(status.read_observations(br#"{"status": 0.0}"#).is_ok());
+        let error = status.read_observations(br#"{"status": 1}"#).unwrap_err();
+        assert_eq!(
+            error,
+            ObserveError::Mismatch(vec![Mismatch {
+                name: "status".into(),
+                pointer: "/status".into(),
+                expected: json!(0),
+                found: json!(1),
+            }])
+        );
+        assert!(error
+            .to_string()
+            .contains("'/status' is 1 where observe 'status' must be 0"));
+
+        // A value of another kind is still a pointer that found the wrong kind, not a mismatch.
+        let error = status.read_observations(br#"{"status": "0"}"#).unwrap_err();
+        assert!(matches!(error, ObserveError::Unread(_)), "{error:?}");
     }
 
     #[test]
