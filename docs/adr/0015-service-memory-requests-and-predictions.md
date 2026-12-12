@@ -1,13 +1,13 @@
 ---
 number: 0015
-title: "A service's peak memory, a request with a body, and predictions checked against a run"
+title: "A service's peak memory, request bodies, predictions"
 type: piece
 status: Approved
 date: 2026-12-03
 amends: [0006, 0007, 0008]
 needs: [0005, 0006, 0007, 0008, 0014]
 ---
-# ADR 0015: A service's peak memory, a request with a body, and predictions checked against a run
+# ADR 0015: A service's peak memory, request bodies, predictions
 
 ## Context
 

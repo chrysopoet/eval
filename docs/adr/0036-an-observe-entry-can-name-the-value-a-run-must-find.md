@@ -1,13 +1,13 @@
 ---
 number: 0036
-title: "An observe entry can name the value its pointer must find, and a run that finds another value does not pass"
+title: "Observe entries name the value to find"
 type: piece
 status: Approved
 date: 2026-12-12
 amends: [0025]
 needs: [0006, 0025]
 ---
-# ADR 0036: An observe entry can name the value its pointer must find, and a run that finds another value does not pass
+# ADR 0036: Observe entries name the value to find
 
 Approved by the owner on 2026-12-12, who asked for this extension when the belljar loop needed a run to fail when the program inside it exits with a status other than 0.
 
@@ -39,7 +39,3 @@ A run passes when its command exits 0, prints JSON, and every `[[observe]]` poin
 - **A separate `[[expect]]` table.** Rejected: it would repeat the pointer and the kind of an `[[observe]]` entry, so one fact would sit in two places.
 - **A pass condition as an expression (`/status == 0`).** Rejected for now: it is a small language to keep, test and document. `equals` covers the case the loop needed. An expression can come later, by a new ADR, if a value must be compared to something other than a constant.
 - **Checking the value in the measured program's wrapper.** Rejected: it is the wrapper that ADR 0025 removed, and it is not seen by `spec check`.
-
-## Open questions
-
-None.

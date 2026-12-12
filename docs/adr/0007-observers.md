@@ -1,13 +1,13 @@
 ---
 number: 0007
-title: "Observers: peak memory of the command and HTTP timings of a URL"
+title: "Observers: peak memory and HTTP timings"
 type: piece
 status: Approved
 date: 2026-12-03
 amends: [0006]
 needs: [0001, 0005, 0006]
 ---
-# ADR 0007: Observers: peak memory of the command and HTTP timings of a URL
+# ADR 0007: Observers: peak memory and HTTP timings
 
 ## Context
 
@@ -70,8 +70,3 @@ The URL is requested after the command exits. A command cannot leave a service r
 - **Sampling memory with `sysinfo`.** Safe and portable, but a short spike between samples is missed, so it under-reports. Rejected by the user.
 - **HTTP timings from the command's own output.** Needs no new code, but each command must time its own requests, and the times are not measured the same way. Rejected by the user.
 - **HTTP over `std::net` only.** No dependency, but no HTTPS. Rejected: many services use HTTPS.
-
-## Open questions
-
-- **Windows CI.** The Windows memory code is compiled and tested only by the Windows CI job. The developer's Mac has no Windows target installed, so it cannot be compiled there.
-- **Memory unit.** MiB is the first choice; it can change with evidence.

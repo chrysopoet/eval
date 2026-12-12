@@ -1,17 +1,17 @@
 ---
 number: 0006
-title: "Spec and runner: a measurement is a TOML file that ledgerbook runs over a grid"
+title: "Spec and runner: a TOML grid of measurements"
 type: piece
 status: Approved
 date: 2026-12-03
 amends: []
 needs: [0001, 0002, 0005]
 ---
-# ADR 0006: Spec and runner: a measurement is a TOML file that ledgerbook runs over a grid
+# ADR 0006: Spec and runner: a TOML grid of measurements
 
 ## Context
 
-[ADR 0001](0001-ledgerbook-product.md) layer 3: a declarative spec names the command, a grid of parameters, the repetitions and warm-up runs, and the observers. The runner executes every grid cell, repeats it, records each run with its conditions, and reports the spread. Layer 2 ([ADR 0005](0005-command-adapter.md)) starts one command and reads its run. Without layer 3 each measurement still needs its own loop.
+[ADR 0001](0001-ledgerbook-product.md) layer 3: a declarative spec names the command, a grid of parameters, the repetitions and warm-up runs, and the observers. The runner does what [ADR 0001](0001-ledgerbook-product.md) sets out for a spec. Layer 2 ([ADR 0005](0005-command-adapter.md)) starts one command and reads its run. Without layer 3 each measurement still needs its own loop.
 
 Decided with the user on 2026-12-03:
 - **Format: TOML.** ADR 0001 proposed it; a spec is a file people edit.
@@ -113,8 +113,3 @@ The spec is input, so `ledgerbook schema` describes it too, under the key `spec`
 - **Observers named in the spec.** Flexible, but the first version has only two, and both always apply. Deferred until a third exists.
 - **Failed runs not recorded.** Cleaner store, but a pass rate could not be measured. Rejected.
 - **A shell string as the command.** Easier to write, but quoting differs between systems. Rejected, as in ADR 0005.
-
-## Open questions
-
-- **Memory and HTTP observers.** Their own piece, with platform tests on all three systems.
-- **Cell limit.** 1000 is a first guess; it can change with evidence.

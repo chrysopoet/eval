@@ -1,13 +1,13 @@
 ---
 number: 0024
-title: "Concurrent copies: a spec runs N copies of its command at once and records one run for them"
+title: "Concurrent copies, recorded as one run"
 type: piece
 status: Approved
 date: 2026-12-06
 amends: []
 needs: [0006, 0013, 0022]
 ---
-# ADR 0024: Concurrent copies: a spec runs N copies of its command at once and records one run for them
+# ADR 0024: Concurrent copies, recorded as one run
 
 ## Context
 
@@ -48,7 +48,3 @@ Where a copy's memory is held decides who can read it. ampoule reads the process
 - **Sampling the copies' memory while they run.** Rejected, as ADR 0017 rejects it: it misses a peak between samples.
 - **One run per copy.** Rejected: the repetition that copies shared would be lost, and `compare` would read N runs of one moment as N independent runs.
 - **Starting the copies as a service.** Rejected: a service is one process, ended with the command ([ADR 0008](0008-services.md)).
-
-## Open questions
-
-- None for this piece.

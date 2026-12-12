@@ -1,13 +1,13 @@
 ---
 number: 0017
-title: "A service's peak physical footprint on macOS, and a request body read from a file"
+title: "A service's macOS footprint, and bodies from files"
 type: piece
 status: Approved
 date: 2026-12-04
 amends: [0015]
 needs: [0008, 0015]
 ---
-# ADR 0017: A service's peak physical footprint on macOS, and a request body read from a file
+# ADR 0017: A service's macOS footprint, and bodies from files
 
 ## Context
 

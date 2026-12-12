@@ -1,13 +1,13 @@
 ---
 number: 0022
-title: "Programs are started through ampoule: ledgerbook keeps no process code"
+title: "Programs start through ampoule, not ledgerbook"
 type: piece
 status: Approved
 date: 2026-12-04
 amends: [0005, 0006, 0008]
 needs: [0005, 0006, 0008, 0021]
 ---
-# ADR 0022: Programs are started through ampoule: ledgerbook keeps no process code
+# ADR 0022: Programs start through ampoule, not ledgerbook
 
 ## Context
 

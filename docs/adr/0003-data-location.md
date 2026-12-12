@@ -1,13 +1,13 @@
 ---
 number: 0003
-title: "Workspaces: a named directory for each project's data, created by init"
+title: "Workspaces: a named data directory per project"
 type: decision
 status: Approved
 date: 2026-12-03
 amends: []
 needs: [0002]
 ---
-# ADR 0003: Workspaces: a named directory for each project's data, created by init
+# ADR 0003: Workspaces: a named data directory per project
 
 ## Context
 
@@ -56,9 +56,3 @@ Deriving the place from the directory a command runs in did not work. A command 
 - **A hash of the full path in every name.** No clashes, but no name is readable. Rejected.
 - **The platform's data directory** (`~/Library/Application Support`, `~/.local/share`, `%APPDATA%`). Standard, but different on each system. The chosen path is the same on every system. Rejected by the user's choice.
 - **A file in the current directory.** Mixed with source and easy to commit. Rejected.
-
-## Open questions
-
-- **An index of workspaces by directory,** if finding a workspace becomes slow. The measurement above says it is not needed.
-- **More than one directory in a workspace.** A workspace has one for now.
-- **Other markers** for the main directory than `.git`, such as other version control. Not needed yet.

@@ -1,13 +1,13 @@
 ---
 number: 0027
-title: "What a store holds can be asked, a wrong name is refused with the names that exist, and the command reads plainly"
+title: "Store queries, clear name errors, plain output"
 type: piece
 status: Approved
 date: 2026-12-06
 amends: []
 needs: [0002, 0010, 0011, 0018, 0026]
 ---
-# ADR 0027: What a store holds can be asked, a wrong name is refused with the names that exist, and the command reads plainly
+# ADR 0027: Store queries, clear name errors, plain output
 
 Approved by the owner's instruction of 2026-12-06 to make every change of a review of ledgerbook against the principles in one ADR and one change.
 

@@ -1,13 +1,13 @@
 ---
 number: 0014
-title: "Summary and compare read a predicted observation as its error"
+title: "Summary and compare read predictions as errors"
 type: decision
 status: Approved
 date: 2026-12-03
 amends: []
 needs: [0001, 0002, 0013]
 ---
-# ADR 0014: Summary and compare read a predicted observation as its error
+# ADR 0014: Summary and compare read predictions as errors
 
 ## Context
 

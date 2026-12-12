@@ -43,8 +43,3 @@ Four commands under `ledgerbook workspace`. None uses `--db`, and none needs a w
 - **Find a moved project by its git remote or its first commit.** Automatic, but it needs git, guesses wrong for copies and forks, and can attach data to the wrong project. Rejected.
 - **`delete` moves the data to a trash directory.** Safer, but it leaves data behind that the user asked to remove, and needs a way to empty it. Rejected for now.
 - **`init` takes over a missing workspace when run in a new directory.** Fewer commands, but it hides a decision about someone's data. Rejected.
-
-## Open questions
-
-- **Counting a workspace's runs** in `list` or in the delete confirmation, so the user sees what is lost. Not needed yet.
-- **Several directories in a workspace.** A workspace has one for now ([ADR 0003](0003-data-location.md)).

@@ -1,13 +1,13 @@
 ---
 number: 0010
-title: "Scale: list is bounded by default, and summaries read the runs that match"
+title: "Scale: bounded lists, summaries of matching runs"
 type: decision
 status: Approved
 date: 2026-12-03
 amends: []
 needs: [0001, 0002]
 ---
-# ADR 0010: Scale: list is bounded by default, and summaries read the runs that match
+# ADR 0010: Scale: bounded lists, summaries of matching runs
 
 ## Context
 
@@ -49,8 +49,3 @@ After the change the default `list` took 38 ms and 18 MiB at 10,000, 100,000 and
 - **Stream the output.** No limit and flat memory, but it changes the store port and the output code, and a failure in the middle of the output leaves a half-written result, which needs its own rule. Rejected for now.
 - **Leave it, and document the cost.** Nothing changes in behavior, but the unbounded query stays. Rejected.
 - **A limit made by the caller after the store has read every run.** Bounds the output but not the memory, which was the problem. Rejected.
-
-## Open questions
-
-- **A smaller run in memory.** 8.5 KB for a run of three observations is large. It is not worth reducing while the default is bounded.
-- **Streaming `summary`.** Its memory is linear in the runs that match. It is not changed until a measurement shows it matters.

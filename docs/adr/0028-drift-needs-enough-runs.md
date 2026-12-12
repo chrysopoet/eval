@@ -1,13 +1,13 @@
 ---
 number: 0028
-title: "Drift is judged from eight numbers or more, and its size is given"
+title: "Drift is judged from eight numbers or more"
 type: decision
 status: Approved
 date: 2026-12-06
 amends: [0026]
 needs: [0026, 0027]
 ---
-# ADR 0028: Drift is judged from eight numbers or more, and its size is given
+# ADR 0028: Drift is judged from eight numbers or more
 
 Approved by the owner's instruction of 2026-12-06 to fix the drift flag of `report` if it needed fixing.
 

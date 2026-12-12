@@ -1,13 +1,13 @@
 ---
 number: 0025
-title: "Observations read from a command's JSON: a spec names the fields of any JSON output to record"
+title: "Observations read from a command's JSON"
 type: piece
 status: Approved
 date: 2026-12-06
 amends: [0006, 0024]
 needs: [0006, 0024]
 ---
-# ADR 0025: Observations read from a command's JSON: a spec names the fields of any JSON output to record
+# ADR 0025: Observations read from a command's JSON
 
 ## Context
 
@@ -42,7 +42,3 @@ A spec's command must print a run in ledgerbook's format ([ADR 0006](0006-spec-a
 - **A wrapper script per tool.** Rejected: one script per tool to keep and test, and the tool's names copied into it.
 - **A query language** (jq, JSONPath). Rejected for now: a pointer names one field exactly, which is all a measurement needs, and a query language would add a dependency and a second way to fail. A computed value is the measured program's to print.
 - **Both a run and `[[observe]]` from the same output.** Rejected: two ways to read one output, and a run's own observations could clash with the entries.
-
-## Open questions
-
-- None for this piece.
