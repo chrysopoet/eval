@@ -1,13 +1,13 @@
 ---
 number: 0013
-title: "A run may give the time it was measured"
+title: "A run may give its measured time"
 type: decision
 status: Approved
 date: 2026-12-03
 amends: []
 needs: [0002, 0005]
 ---
-# ADR 0013: A run may give the time it was measured
+# ADR 0013: A run may give its measured time
 
 ## Context
 

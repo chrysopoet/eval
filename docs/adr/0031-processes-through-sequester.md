@@ -1,13 +1,13 @@
 ---
 number: 0031
-title: "Programs are started through sequester, the supervisor, not through ampoule"
+title: "Programs start through sequester, not ampoule"
 type: decision
 status: Approved
 date: 2026-12-07
 amends: [0021, 0022, 0023]
 needs: [0021, 0022]
 ---
-# ADR 0031: Programs are started through sequester, the supervisor, not through ampoule
+# ADR 0031: Programs start through sequester, not ampoule
 
 ## Context
 

@@ -1,13 +1,13 @@
 ---
 number: 0011
-title: "Reusable logic lives in libraries, and a test uses ledgerbook as another product would"
+title: "Reusable logic lives in libraries"
 type: decision
 status: Approved
 date: 2026-12-03
 amends: [0002]
 needs: [0002, 0003, 0004, 0009]
 ---
-# ADR 0011: Reusable logic lives in libraries, and a test uses ledgerbook as another product would
+# ADR 0011: Reusable logic lives in libraries
 
 ## Context
 
@@ -50,8 +50,3 @@ Decided with the user on 2026-12-03.
 - **Leave the logic in the command, and let products shell out to it.** Nothing to build, but it needs the command installed, parses text or JSON for what a call would return, and costs a process for each use. Rejected.
 - **A facade crate that composes the runner with the real adapters.** One call to run a spec, but the composition is the application's choice (which adapters, which clock), and a facade would fix it. The consumer test shows the composition in about twenty lines instead. Rejected for now.
 - **Put the workspace logic in the core.** One crate fewer, but the core would hold file-system rules, and the architecture principles keep the core free of adapters. Rejected.
-
-## Open questions
-
-- **A product that is not Rust.** Such a product would still use the command. This ADR does not help it.
-- **The workspace crate's name and place.** It holds the logic that decides where data is kept. If a second kind of location is ever needed, the crate may split.

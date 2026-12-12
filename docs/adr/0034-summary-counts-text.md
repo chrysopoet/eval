@@ -1,13 +1,13 @@
 ---
 number: 0034
-title: "Summary counts the values of a text observation in each group"
+title: "Summary counts text values per group"
 type: piece
 status: Approved
 date: 2026-12-10
 amends: [0027]
 needs: [0010, 0018, 0025, 0027, 0030]
 ---
-# ADR 0034: Summary counts the values of a text observation in each group
+# ADR 0034: Summary counts text values per group
 
 Approved by the owner on 2026-12-10.
 
@@ -41,7 +41,3 @@ Counting the values of a field per group is what a table tool does for a column 
 - **A separate command, such as `ledgerbook count`.** Rejected: summarising an observation by group is `summary`'s job, and two commands for one job break the rule against duplicate ways to do it.
 - **Show only the most frequent value.** Rejected: a measurement asks whether every run ended the same way, and that needs every value.
 - **Let `compare` judge two groups of texts,** for example with a chi-squared test. Not now: no measurement has asked for it, and it can be added by its own ADR.
-
-## Open questions
-
-None.

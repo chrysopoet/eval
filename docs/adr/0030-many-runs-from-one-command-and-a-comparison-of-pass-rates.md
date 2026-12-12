@@ -1,13 +1,13 @@
 ---
 number: 0030
-title: "A command may print many runs, and compare judges groups of flags"
+title: "Many runs per command, and pass-rate comparison"
 type: piece
 status: Approved
 date: 2026-12-07
 amends: [0006, 0020, 0025]
 needs: [0006, 0018, 0020, 0025, 0028]
 ---
-# ADR 0030: A command may print many runs, and compare judges groups of flags
+# ADR 0030: Many runs per command, and pass-rate comparison
 
 ## Context
 
@@ -83,9 +83,3 @@ This ADR claims no advantage over the tools above. It removes a gap that sent a 
 - **A chi-squared test.** Rejected: it is an approximation that fails when a count is small, and a failure count of 0 to 5 is the usual case here.
 - **An interval for the difference** (Wilson, Newcombe). It gives the size of the difference, which the test does not. Left for later: the counts and the rates are already shown, and the verdict must be one answer.
 - **A flag for the threshold.** Rejected for now, as ADR 0028 rejects a threshold on size: any number is arbitrary, and the p-value is printed for the reader to judge.
-
-## Open questions
-
-- **The process's time and memory for a many-run command.** Recording them once for the execution, as observations of the batch, would not change the count of runs, but needs a place in the store for something that belongs to no run.
-- **Runs that are not independent.** A comparison that pairs the runs of the two groups by a condition, such as the case, would remove the limit above. It needs the condition to be named and a different test.
-- **Copies and predictions with `"lines"`.** Refused for now; whether a copy prints lines, and what a prediction pairs with, are not decided.

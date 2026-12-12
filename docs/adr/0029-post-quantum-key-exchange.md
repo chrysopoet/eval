@@ -1,13 +1,13 @@
 ---
 number: 0029
-title: "Post-quantum key exchange for HTTP observers: ureq 3.6 on rustls's aws-lc-rs provider, pinned by a test"
+title: "Post-quantum key exchange for HTTP observers"
 type: piece
 status: Approved
 date: 2026-12-06
 amends: []
 needs: [0007]
 ---
-# ADR 0029: Post-quantum key exchange for HTTP observers: ureq 3.6 on rustls's aws-lc-rs provider, pinned by a test
+# ADR 0029: Post-quantum key exchange for HTTP observers
 
 Approved by the owner's instruction of 2026-12-06 to implement post-quantum cryptography in every product, as the chrysopoet organisation's ADR 0002 decides.
 

@@ -1,13 +1,13 @@
 ---
 number: 0008
-title: "Services: a spec may run a service while its command is measured, and every process ends with its run"
+title: "Services: run alongside a measured command"
 type: piece
 status: Approved
 date: 2026-12-03
 amends: [0005, 0006, 0007]
 needs: [0005, 0006, 0007]
 ---
-# ADR 0008: Services: a spec may run a service while its command is measured, and every process ends with its run
+# ADR 0008: Services: run alongside a measured command
 
 ## Context
 
@@ -94,10 +94,3 @@ No new crate. The process groups, the service and the interruption are in `ledge
 - **A service per spec.** Cheaper, but a cell cannot be measured cold, and the grid cannot change the service. Rejected; `lifetime` covers cell and run.
 - **Record a failed service as a spec error.** Simpler, but a grid where one model does not load would stop before the other cells. Rejected: it is a result.
 - **A shell string for the service.** Rejected as for the command.
-
-## Open questions
-
-- **A `ready` that is not HTTP,** such as a log line or a port. Not needed yet.
-- **Several services in one spec.** One for now.
-- **A graceful stop on Windows.** The job is terminated at once.
-- **A parent that is killed outright.** Linux can ask for its children to be signalled when it dies; not used yet.

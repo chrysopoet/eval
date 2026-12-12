@@ -54,7 +54,3 @@ This is the layout this ADR decides. Later ADRs add crates, each listed in the A
 - **JSON Lines files.** Simple and diffable, but comparing and filtering grow harder over time, and appends from two processes need locking. Rejected.
 - **DuckDB or Parquet.** Strong for analysis, but a heavier dependency for a store this size. Rejected for now; the port allows adding it later.
 - **A server database.** Needs a process to run and manage, which a single-user measurement log does not need. Rejected.
-
-## Open questions
-
-- **When to index conditions**, once the number of runs makes in-memory filtering slow. Decided when measured, as principle 0001 requires.

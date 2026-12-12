@@ -1,13 +1,13 @@
 ---
 number: 0026
-title: "A measurement workflow without wrappers: untimed steps, batches, reports, cells, order, automatic conditions, tags and removal, background runs"
+title: "A measurement workflow without wrappers"
 type: piece
 status: Approved
 date: 2026-12-06
 amends: [0002, 0006]
 needs: [0002, 0006, 0018, 0024, 0025]
 ---
-# ADR 0026: A measurement workflow without wrappers: untimed steps, batches, reports, cells, order, automatic conditions, tags and removal, background runs
+# ADR 0026: A measurement workflow without wrappers
 
 Approved by the owner's instruction of 2026-12-06 to build every item of the list below but one (reading values from text output), in one ADR and one change.
 
@@ -97,8 +97,3 @@ The core (`ledgerbook`) has the report's rows, the drift rule, the batch rule (`
 - **Deleting nothing, only tags** (a run tagged `excluded`). Kept as tags, and removal added: a mistake should be removable, and a tag cannot shrink a store.
 - **Batches as a column of the store.** Rejected: a condition is filtered already, and needs no new schema.
 - **Reading values from text output** (item 8). Not decided: a command that prints text gets `--json` instead, which is a better interface for every caller.
-
-## Open questions
-
-- Whether `report` should offer CSV as hyperfine does; Markdown and JSON cover what was needed.
-- A `conclude` step (after the cleanup of the last run). Not needed yet.

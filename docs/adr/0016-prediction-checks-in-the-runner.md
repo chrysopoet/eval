@@ -1,13 +1,13 @@
 ---
 number: 0016
-title: "The checks of a prediction that need the runner's observations are the runner's"
+title: "Prediction checks that need observations: the runner"
 type: decision
 status: Approved
 date: 2026-12-04
 amends: [0015]
 needs: [0006, 0015]
 ---
-# ADR 0016: The checks of a prediction that need the runner's observations are the runner's
+# ADR 0016: Prediction checks that need observations: the runner
 
 ## Context
 

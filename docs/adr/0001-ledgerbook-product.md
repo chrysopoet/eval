@@ -101,8 +101,3 @@ Set before the work, as organisation 0007-product-development.md requires. The c
 - **A Python and SQLite helper kept with the scripts.** Fast, but it stays in this repository and cannot be used by another product through a port. It would be thrown away when the product starts. Rejected.
 - **Build the runner in `weighhouse`.** Keeps ledgerbook to storage, and fits "weighs models against a standard". Rejected for now, because the runner needs the store from the start and the scope is not yet settled; see open questions.
 - **MLflow, Weights & Biases, Bencher, Datasette.** They fit training runs or benchmarks of code, not mixed kinds and noise recorded the same way for every kind. Not adopted. They may still read exported data.
-
-## Open questions
-
-- **Relation to `weighhouse`.** Its planned role ("weighs models against a standard") is close to layers 2 and 3. Deferred: ledgerbook is designed on its own now, and the split is decided when `weighhouse` is started. The user decides then.
-- **One-off scripts.** Which repeated kinds of measurement work become a spec or an observer, and which stay scripts. Decided case by case, as they come up.

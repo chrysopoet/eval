@@ -1,13 +1,13 @@
 ---
 number: 0035
-title: "Batches are listed in full and shown on each run, and a missing batch names the workspace that has it"
+title: "Batches listed in full, missing ones named"
 type: decision
 status: Proposed
 date: 2026-12-10
 amends: []
 needs: [0026, 0027]
 ---
-# ADR 0035: Batches are listed in full and shown on each run, and a missing batch names the workspace that has it
+# ADR 0035: Batches listed in full, missing ones named
 
 ## Context
 
@@ -34,8 +34,3 @@ A measurement's runs come in batches, one for each `spec run` ([ADR 0026](0026-a
 - **Keep the summary line and tell readers to use `list --batch`.** Rejected: a reader who does not know the ID cannot find it, and the batch cannot be found from the summary.
 - **Put the batch in the run's observations.** Rejected: observations are measured values; a batch is part of the run's identity, as the conditions are.
 - **Search every workspace for every lookup.** Rejected for the first version: it reads every store on the machine on each miss. Only the miss case reads other workspaces, and only to report where a batch is.
-
-## Open questions
-
-- **Which other workspaces are searched.** Owner decides: all workspaces under `~/.chrysopoet/workspaces/`, or only those the workroom lists for the same user. The default proposed here is the workroom list.
-- **Whether `measurement list` shows every batch by default or only with a flag.** Owner decides. The proposal is every batch, since the summary line already hides them.

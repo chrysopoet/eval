@@ -1,13 +1,13 @@
 ---
 number: 0020
-title: "Whether groups can be compared is the library's answer, and the command adds the hint"
+title: "Comparability is the library's answer"
 type: decision
 status: Approved
 date: 2026-12-04
 amends: [0019]
 needs: [0018, 0019]
 ---
-# ADR 0020: Whether groups can be compared is the library's answer, and the command adds the hint
+# ADR 0020: Comparability is the library's answer
 
 ## Context
 

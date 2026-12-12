@@ -1,13 +1,13 @@
 ---
 number: 0032
-title: "A command whose output is not read: output = \"none\""
+title: "A command whose output is not read"
 type: piece
 status: Approved
 date: 2026-12-09
 amends: [0030]
 needs: [0006, 0025, 0030]
 ---
-# ADR 0032: A command whose output is not read: output = "none"
+# ADR 0032: A command whose output is not read
 
 Approved by the owner on 2026-12-09.
 
@@ -50,7 +50,3 @@ hyperfine, the common tool for timing a command, never reads the command's outpu
 - **Treat an empty output as a run with no observations,** under `"one"`. No new value, but a command that should print a run and prints nothing would pass silently. Rejected: it hides a failure.
 - **A shell wrapper that prints a run,** in the spec. No change to ledgerbook, but every run pays a shell's start, and the workaround is repeated in every spec. Rejected.
 - **The name `"ignored"`.** It says the same, but the other values (`"one"`, `"lines"`) name what the output holds. Rejected for `"none"`.
-
-## Open questions
-
-None.

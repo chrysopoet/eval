@@ -49,8 +49,3 @@ Two ways to read the output were considered: patterns per observation (a regex w
 - **Patterns per observation.** Existing scripts work unchanged, but it needs a regex language, a second parser, and a rule for each unit. Rejected: two ways to say one thing.
 - **Both formats.** Serves both, at the cost of two code paths to keep consistent. Rejected for the same reason.
 - **Piping only, with no `run`.** Each script starts its own process and records through `record`. Smaller, but starting, failure handling and the command condition are then written in every script. Rejected.
-
-## Open questions
-
-- **Time limit for a command.** Not set. A limit belongs with the runner (layer 3), where it can be tested with a fault-injection test double.
-- **Shell commands.** `run` starts a program directly. A pipeline needs `sh -c` written out by the caller, and the caller is then responsible for it.

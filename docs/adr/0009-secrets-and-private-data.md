@@ -1,13 +1,13 @@
 ---
 number: 0009
-title: "Secrets: no argument is recorded for run, and the data is private to its owner"
+title: "Secrets: no arguments recorded; private data"
 type: decision
 status: Approved
 date: 2026-12-03
 amends: [0003, 0005]
 needs: [0003, 0005, 0006]
 ---
-# ADR 0009: Secrets: no argument is recorded for run, and the data is private to its owner
+# ADR 0009: Secrets: no arguments recorded; private data
 
 ## Context
 
@@ -45,7 +45,3 @@ Decided with the user on 2026-12-03.
 - **Redact secret-looking arguments.** Keeps full command lines, but it is a heuristic, so it misses some, and a miss is silent. Rejected.
 - **Record no command at all.** The safest, but a run could no longer say what ran, except through the spec's hash and the grid values. Rejected.
 - **Record the full command line, and warn.** A warning after the fact does not remove the secret from the database. Rejected.
-
-## Open questions
-
-- **Access on Windows** is the default of the user's profile. A stricter access list is not set.

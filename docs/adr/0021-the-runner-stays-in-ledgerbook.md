@@ -1,13 +1,13 @@
 ---
 number: 0021
-title: "The spec runner stays in ledgerbook; a product that measures a workload owns the workload, not the runner"
+title: "The spec runner stays in ledgerbook"
 type: decision
 status: Approved
 date: 2026-12-04
 amends: []
 needs: [0001, 0006, 0008, 0016]
 ---
-# ADR 0021: The spec runner stays in ledgerbook; a product that measures a workload owns the workload, not the runner
+# ADR 0021: The spec runner stays in ledgerbook
 
 ## Context
 
@@ -55,8 +55,3 @@ A third option, a separate runner product, was also considered.
 - **Move the runner into `weighhouse`.** Rejected. It makes `proportion`'s measurements, and any timing of a plain command, depend on an agent benchmark. The store would also have to be split from the runner that writes to it.
 - **A separate runner product.** Rejected for now (decision 4). It adds a repository and a second tool, and a runner with no store offers little beyond existing tools such as `hyperfine`.
 - **Put workload code in ledgerbook behind a plugin.** Rejected. A plugin for each workload makes ledgerbook know about models and agents, which its own domain excludes ([ADR 0001](0001-ledgerbook-product.md)).
-
-## Open questions
-
-- **Windows.** The supervisor's Windows mechanism (job objects) is needed by ampoule before ampoule meets the compatibility principle. Ampoule's sandbox mechanism on Windows is not yet chosen.
-- **Plan update.** The organisation plan, decision 4 and step 16, should link here once this ADR is approved. Not changed in this draft.
