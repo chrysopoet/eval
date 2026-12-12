@@ -1354,9 +1354,73 @@
           "type": "string"
         },
         "observe": {
-          "description": "Values read from the command's standard output, a JSON document of any shape (ADR 0025). With them, the output is not read as a run. A run passes only when the command exits 0 in time, its output is JSON, and every pointer finds a value of its entry's kind. Not without a command.",
+          "description": "Values read from the command's standard output, a JSON document of any shape (ADR 0025). With them, the output is not read as a run. A run passes only when the command exits 0 in time, its output is JSON, every pointer finds a value of its entry's kind, and each entry with equals finds that value (ADR 0036). Not without a command.",
           "items": {
             "additionalProperties": false,
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "kind": {
+                      "const": "flag"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "equals": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "kind": {
+                      "const": "text"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "equals": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "not": {
+                    "properties": {
+                      "kind": {
+                        "enum": [
+                          "flag",
+                          "text"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ]
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "equals": {
+                      "type": "number"
+                    }
+                  }
+                }
+              }
+            ],
             "else": {
               "required": [
                 "unit"
@@ -1383,6 +1447,20 @@
                   "higher",
                   "none"
                 ]
+              },
+              "equals": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "description": "The value the pointer must find for the run to pass: a number for a number, true or false for a flag, a string for text. Default: any value of the kind."
               },
               "kind": {
                 "description": "number (default): a JSON number. flag: true or false. text: a string.",

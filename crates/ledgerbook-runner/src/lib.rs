@@ -3890,6 +3890,39 @@ mod tests {
     }
 
     #[test]
+    fn a_run_whose_equals_value_differs_is_not_passed_and_says_what_it_must_be() {
+        let spec = spec_without_grid(
+            "[[observe]]\nname = \"status\"\npointer = \"/status\"\nunit = \"code\"\nequals = 0\n",
+        );
+        let program = Scripted::with(vec![
+            took(r#"{"status": 0}"#.to_string(), 1),
+            took(r#"{"status": 1}"#.to_string(), 1),
+        ]);
+        let mut messages = Vec::new();
+        let mut store = InMemoryStore::default();
+        let recorded = runner(&program)
+            .run(&spec, &mut store, &mut |line| {
+                messages.push(line.to_string())
+            })
+            .unwrap();
+        let passed: Vec<bool> = recorded.iter().map(|run| run.passed).collect();
+        assert_eq!(passed, [true, false]);
+        assert!(
+            messages[1].contains("'/status' is 1 where observe 'status' must be 0"),
+            "{messages:?}"
+        );
+        assert_eq!(
+            observation(&store, recorded[0].id, "status"),
+            Some(Value::Number {
+                value: 0.0,
+                unit: "code".into(),
+                better: Direction::NoPreference,
+            }),
+            "a passing run keeps its value"
+        );
+    }
+
+    #[test]
     fn a_pointer_that_finds_nothing_or_output_that_is_not_json_fails_the_run_and_names_why() {
         let renamed = r#"{"memory": {"peak_mib": 812}, "ok": true, "engine": "llama"}"#.to_string();
         let program = Scripted::with(vec![took(renamed, 1), ok("took 8 ms")]);

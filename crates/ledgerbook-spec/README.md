@@ -1,6 +1,6 @@
 # ledgerbook-spec
 
-Measurement specs: parses and checks a spec file, expands its grid, and reads the values a spec's `[[observe]]` entries name from a command's JSON output. It starts nothing and stores nothing. It depends on [`ledgerbook`](../ledgerbook/README.md), for the rules of names and the types of observations, and on `serde_json` to read JSON ([ADR 0006](../../docs/adr/0006-spec-and-runner.md), [ADR 0015](../../docs/adr/0015-service-memory-requests-and-predictions.md), [ADR 0017](../../docs/adr/0017-service-footprint-and-request-body-file.md), [ADR 0024](../../docs/adr/0024-concurrent-copies.md), [ADR 0025](../../docs/adr/0025-observations-read-from-a-commands-json.md), [ADR 0030](../../docs/adr/0030-many-runs-from-one-command-and-a-comparison-of-pass-rates.md)).
+Measurement specs: parses and checks a spec file, expands its grid, and reads the values a spec's `[[observe]]` entries name from a command's JSON output. It starts nothing and stores nothing. It depends on [`ledgerbook`](../ledgerbook/README.md), for the rules of names and the types of observations, and on `serde_json` to read JSON ([ADR 0006](../../docs/adr/0006-spec-and-runner.md), [ADR 0015](../../docs/adr/0015-service-memory-requests-and-predictions.md), [ADR 0017](../../docs/adr/0017-service-footprint-and-request-body-file.md), [ADR 0024](../../docs/adr/0024-concurrent-copies.md), [ADR 0025](../../docs/adr/0025-observations-read-from-a-commands-json.md), [ADR 0030](../../docs/adr/0030-many-runs-from-one-command-and-a-comparison-of-pass-rates.md), [ADR 0036](../../docs/adr/0036-an-observe-entry-can-name-the-value-a-run-must-find.md)).
 
 ## The format
 
@@ -119,6 +119,7 @@ The runner records `batch`, `order` and `order_seed` itself, so a spec may not u
 | `kind` | no | `number` (default): a JSON number. `flag`: `true` or `false`. `text`: a string |
 | `unit` | for a number | The unit of the number. Not for a flag or text |
 | `better` | no | `lower`, `higher` or `none` (default), for a number. Not for a flag or text |
+| `equals` | no | The value the pointer must find for the run to pass: a number for a number, `true` or `false` for a flag, a string for text. A run that finds another value is not passed ([ADR 0036](../../docs/adr/0036-an-observe-entry-can-name-the-value-a-run-must-find.md)) |
 
 ## Rules
 
