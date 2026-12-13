@@ -1708,7 +1708,7 @@ pub fn schema() -> Json {
                 "type": "object",
                 "required": ["command", "ready", "ready_timeout"],
                 "additionalProperties": false,
-                "description": "A service the runner starts before the command and stops after it (ADR srxx). It must stay in the foreground.",
+                "description": "A service the runner starts before the command and stops after it (ADR 23x5). It must stay in the foreground.",
                 "properties": {
                     "command": { "type": "array", "minItems": 1, "items": { "type": "string" },
                         "description": "The program and its arguments; no shell. Placeholders as in the spec's command." },
@@ -1724,12 +1724,12 @@ pub fn schema() -> Json {
                 "type": "object",
                 "required": ["url"],
                 "additionalProperties": false,
-                "description": "A request the runner sends after each command that passes, or, without a command, once the service is ready; its timings are recorded (ADR 23x5, ADR s8f8).",
+                "description": "A request the runner sends after each command that passes, or, without a command, once the service is ready; its timings are recorded (ADR 23x5, ADR 23x5).",
                 "properties": {
                     "url": { "type": "string", "pattern": "^https?://\\S+$", "description": "The URL; literal, no placeholders." },
                     "method": { "enum": ["GET", "POST"], "description": "GET (default) or POST." },
                     "body": { "type": "string", "description": "The body, only with POST. Placeholders as in command, so a literal brace is {{ or }}. Not with body_file." },
-                    "body_file": { "type": "string", "minLength": 1, "description": "The path of a file whose bytes are the body, only with POST, relative to the folder the spec is run from. Placeholders as in command. Read when the request is sent, up to 64 MiB; a file that cannot be read, or is larger, fails the run. The path, not the contents, is recorded as the condition http_body_file (ADR j2u3). Not with body." },
+                    "body_file": { "type": "string", "minLength": 1, "description": "The path of a file whose bytes are the body, only with POST, relative to the folder the spec is run from. Placeholders as in command. Read when the request is sent, up to 64 MiB; a file that cannot be read, or is larger, fails the run. The path, not the contents, is recorded as the condition http_body_file (ADR 23x5). Not with body." },
                     "content_type": { "type": "string", "pattern": "^[!-~]([ -~]*[!-~])?$", "description": "The type of the body; only with body or body_file. Default: application/json." },
                 },
                 "not": { "required": ["body", "body_file"] },
@@ -1741,7 +1741,7 @@ pub fn schema() -> Json {
             },
             "prediction": {
                 "type": "array",
-                "description": "Predictors (ADR s8f8). Each runs before every run, prints JSON, and its number is recorded as a predicted observation against the run's value of `of`.",
+                "description": "Predictors (ADR 23x5). Each runs before every run, prints JSON, and its number is recorded as a predicted observation against the run's value of `of`.",
                 "items": {
                     "type": "object",
                     "required": ["name", "of", "command", "value", "unit"],
@@ -1762,15 +1762,15 @@ pub fn schema() -> Json {
             },
             "copies": {
                 "type": "integer", "minimum": 1, "maximum": MAX_COPIES,
-                "description": "How many copies of the command each run starts at once, released together (ADR 4fuu). One run is recorded for them, and copies is a condition of it. Not with a grid parameter named copies, a service, http or a prediction; copies is not also a condition.",
+                "description": "How many copies of the command each run starts at once, released together (ADR dz8c). One run is recorded for them, and copies is a condition of it. Not with a grid parameter named copies, a service, http or a prediction; copies is not also a condition.",
             },
             "output": {
                 "enum": ["one", "lines", "none"],
-                "description": format!("What the command prints on standard output (ADR jmnq, ADR anhs). none: it is not read but discarded; a run passes when the command exits 0 in time, and holds only what the runner records (wall_time, peak_memory, passed, and an http request's timings); not with [[observe]]. one (default): one run, or one JSON document for the [[observe]] entries. lines: JSON Lines, one such document on each non-empty line, each recorded as a run of its own as soon as it is read, with the cell's group and conditions and the batch; recorded_at_ms is when the line was read unless the line gives its own. A line that is not valid JSON, or in which a pointer finds no value of its kind, is a run that did not pass, and the lines after it are still read. A command that exits other than 0, or runs past its time limit, adds one run that did not pass; the runs before it stay, also when it is interrupted. A prepare or cleanup that fails, and a command that prints no line, add one such run too. repeat and warmup count executions; warm-up lines are not recorded; prepare and cleanup run once per execution. No wall_time or peak_memory is recorded: they belong to the process, not to one run. At most {MAX_LINES} lines per execution and {MAX_LINE_BYTES} bytes per line; past either, the output stops being read and one run that did not pass names the limit. Not with copies, a service, http or a prediction."),
+                "description": format!("What the command prints on standard output (ADR dz8c). none: it is not read but discarded; a run passes when the command exits 0 in time, and holds only what the runner records (wall_time, peak_memory, passed, and an http request's timings); not with [[observe]]. one (default): one run, or one JSON document for the [[observe]] entries. lines: JSON Lines, one such document on each non-empty line, each recorded as a run of its own as soon as it is read, with the cell's group and conditions and the batch; recorded_at_ms is when the line was read unless the line gives its own. A line that is not valid JSON, or in which a pointer finds no value of its kind, is a run that did not pass, and the lines after it are still read. A command that exits other than 0, or runs past its time limit, adds one run that did not pass; the runs before it stay, also when it is interrupted. A prepare or cleanup that fails, and a command that prints no line, add one such run too. repeat and warmup count executions; warm-up lines are not recorded; prepare and cleanup run once per execution. No wall_time or peak_memory is recorded: they belong to the process, not to one run. At most {MAX_LINES} lines per execution and {MAX_LINE_BYTES} bytes per line; past either, the output stops being read and one run that did not pass names the limit. Not with copies, a service, http or a prediction."),
             },
             "observe": {
                 "type": "array",
-                "description": "Values read from the command's standard output, a JSON document of any shape (ADR z86k). With them, the output is not read as a run. A run passes only when the command exits 0 in time, its output is JSON, every pointer finds a value of its entry's kind, and each entry with equals finds that value (ADR gv7s). Not without a command.",
+                "description": "Values read from the command's standard output, a JSON document of any shape (ADR dz8c). With them, the output is not read as a run. A run passes only when the command exits 0 in time, its output is JSON, every pointer finds a value of its entry's kind, and each entry with equals finds that value (ADR dz8c). Not without a command.",
                 "items": {
                     "type": "object",
                     "required": ["name", "pointer"],
@@ -1849,7 +1849,7 @@ pub fn schema() -> Json {
                 "propertyNames": { "pattern": "^[A-Za-z0-9_.-]{1,128}$" },
                 "properties": {
                     COPIES: { "type": "array", "minItems": 1, "items": { "type": "integer", "minimum": 1, "maximum": MAX_COPIES },
-                        "description": "A grid parameter named copies sets the copies of each cell, as the spec's copies does (ADR 4fuu)." },
+                        "description": "A grid parameter named copies sets the copies of each cell, as the spec's copies does (ADR dz8c)." },
                 },
                 "additionalProperties": { "type": "array", "minItems": 1, "items": scalar },
                 "description": "The parameters. The runner runs every combination; at most 1000 cells.",

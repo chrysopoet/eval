@@ -46,7 +46,7 @@ pub fn document() -> Json {
             "measurement_list": measurement_list(),
             "compare": { "type": "object", "required": ["observation", "a", "b", "kind", "difference", "within_spread", "better", "signed_difference", "rate_a", "rate_b", "p_value", "larger"],
                 "additionalProperties": false,
-                "description": "Numbers and predictions are compared by their spreads; flags by their counts, with Fisher's exact test, two-sided, which takes each run as independent (ADR jmnq). The fields of the other kind are null.",
+                "description": "Numbers and predictions are compared by their spreads; flags by their counts, with Fisher's exact test, two-sided, which takes each run as independent (ADR dz8c). The fields of the other kind are null.",
                 "properties": {
                     "observation": { "type": "string" },
                     "a": { "$ref": "#/$defs/group" },
@@ -163,7 +163,7 @@ fn definitions() -> Json {
                 "measurement": { "type": "string" },
                 "warmup": { "type": "integer" },
                 "repeat": { "type": "integer" },
-                "output": { "enum": ["one", "lines"], "description": "What the command prints: one run, or one on each line (ADR jmnq)." },
+                "output": { "enum": ["one", "lines"], "description": "What the command prints: one run, or one on each line (ADR dz8c)." },
                 "recorded_runs": { "type": ["integer", "null"], "description": "repeat times the number of cells. Null with output lines, where it is the number of lines the command prints." },
                 "cells": { "type": "array", "items": { "type": "object", "required": ["params", "group", "command", "service", "copies", "predictions", "prepare", "cleanup", "env"],
                     "additionalProperties": false,
@@ -243,7 +243,7 @@ fn definitions() -> Json {
                 "flags": nullable(json!({ "type": "object", "required": ["passed", "total"], "additionalProperties": false,
                     "properties": { "passed": { "type": "integer" }, "total": { "type": "integer" } } })),
                 "texts": nullable(json!({ "type": "object", "required": ["total", "values"], "additionalProperties": false,
-                    "description": "For a text observation (ADR d4x4): how many runs gave a text, and every distinct text with the runs that gave it, the largest count first, then by text.",
+                    "description": "For a text observation (ADR j3at): how many runs gave a text, and every distinct text with the runs that gave it, the largest count first, then by text.",
                     "properties": {
                         "total": { "type": "integer" },
                         "values": { "type": "array", "items": { "type": "object", "required": ["value", "count"], "additionalProperties": false,
