@@ -1,0 +1,7 @@
+adr = "um53"
+date = 2026-12-13
+title = "A failed run is recorded as not passed, with its wall time"
+claims = ["c4"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook-runner/src/lib.rs::a_failed_run_is_recorded_as_not_passed_with_its_time"
+verdict = "pass"

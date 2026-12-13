@@ -1,0 +1,7 @@
+adr = "sf4c"
+date = 2026-12-13
+title = "An optional recorded_at_ms is kept as the run's own time in show output"
+claims = ["c1"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook-cli/tests/cli.rs::a_run_measured_earlier_is_recorded_with_its_own_time"
+verdict = "pass"

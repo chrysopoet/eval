@@ -1,0 +1,7 @@
+adr = "ezbt"
+date = 2026-12-13
+title = "summary and compare read only runs that did not fail, and count the failed runs as not passed"
+claims = ["c1"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook/src/summary.rs::numbers_of_failed_runs_are_left_out_and_counted"
+verdict = "pass"

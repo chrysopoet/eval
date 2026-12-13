@@ -1,0 +1,7 @@
+adr = "k5qz"
+date = 2026-12-13
+title = "Prediction names are unique and none is measured by another"
+claims = ["c2"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook-spec/src/lib.rs::prediction_names_are_unique_and_none_is_measured_by_another"
+verdict = "pass"

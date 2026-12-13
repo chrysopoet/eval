@@ -7,8 +7,8 @@ Part of the [ADR index](../README.md). Read the table from the top: each ADR com
 <!-- adr-index:start -->
 | ADR | Title | Status | Relations |
 |---|---|---|---|
-| [j3at](j3at-scale.md) | Scale: bounded lists, summaries of matching runs | Proposed | needs [bdbx](../1-product/bdbx-ledgerbook-product.md), [jxhm](../4-data/jxhm-storage-and-layout.md) |
-| [k5qz](k5qz-prediction-checks-in-the-runner.md) | Prediction checks that need observations: the runner | Proposed | needs [um53](../3-interfaces/um53-spec-and-runner.md), [s8f8](../2-design/s8f8-service-memory-requests-and-predictions.md); amends [s8f8](../2-design/s8f8-service-memory-requests-and-predictions.md) |
-| [qwvm](qwvm-drift-needs-enough-runs.md) | Drift is judged from eight numbers or more | Proposed | needs [yufv](../3-interfaces/yufv-a-measurement-workflow-without-wrappers.md), [3agf](../3-interfaces/3agf-discovery-and-plain-errors.md); amends [yufv](../3-interfaces/yufv-a-measurement-workflow-without-wrappers.md) |
-| [ydht](ydht-the-process-tree-footprint-of-a-command.md) | Process-tree footprint of a command on macOS | Proposed | needs [xdnu](../2-design/xdnu-processes-through-sequester.md), [anhs](../3-interfaces/anhs-a-command-whose-output-is-not-read.md) |
+| [j3at](j3at-scale.md) | Scale: bounded lists, summaries of matching runs | Built | needs [bdbx](../1-product/bdbx-ledgerbook-product.md), [jxhm](../4-data/jxhm-storage-and-layout.md) |
+| [k5qz](k5qz-prediction-checks-in-the-runner.md) | Prediction checks that need observations: the runner | Built | needs [um53](../3-interfaces/um53-spec-and-runner.md), [s8f8](../2-design/s8f8-service-memory-requests-and-predictions.md); amends [s8f8](../2-design/s8f8-service-memory-requests-and-predictions.md) |
+| [qwvm](qwvm-drift-needs-enough-runs.md) | Drift is judged from eight numbers or more | Built | needs [yufv](../3-interfaces/yufv-a-measurement-workflow-without-wrappers.md), [3agf](../3-interfaces/3agf-discovery-and-plain-errors.md); amends [yufv](../3-interfaces/yufv-a-measurement-workflow-without-wrappers.md) |
+| [ydht](ydht-the-process-tree-footprint-of-a-command.md) | Process-tree footprint of a command on macOS | Built | needs [xdnu](../2-design/xdnu-processes-through-sequester.md), [anhs](../3-interfaces/anhs-a-command-whose-output-is-not-read.md) |
 <!-- adr-index:end -->

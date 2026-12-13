@@ -7,9 +7,9 @@ Part of the [ADR index](../README.md). Read the table from the top: each ADR com
 <!-- adr-index:start -->
 | ADR | Title | Status | Relations |
 |---|---|---|---|
-| [jxhm](jxhm-storage-and-layout.md) | Storage and crate layout | Proposed | needs [bdbx](../1-product/bdbx-ledgerbook-product.md) |
-| [tgwx](tgwx-data-location.md) | Workspaces: a named data directory per project | Proposed | needs [jxhm](jxhm-storage-and-layout.md) |
-| [sf4c](sf4c-a-run-keeps-its-own-time.md) | A run may give its measured time | Proposed | needs [jxhm](jxhm-storage-and-layout.md), [dz8c](../2-design/dz8c-command-adapter.md) |
-| [ezbt](ezbt-summary-reads-the-runs-that-passed.md) | Summary and compare read the runs that passed | Proposed | needs [um53](../3-interfaces/um53-spec-and-runner.md), [5952](../3-interfaces/5952-summary-of-predicted.md); amends [um53](../3-interfaces/um53-spec-and-runner.md) |
-| [j2u3](j2u3-service-footprint-and-request-body-file.md) | A service's macOS footprint, and bodies from files | Proposed | needs [srxx](../2-design/srxx-services.md), [s8f8](../2-design/s8f8-service-memory-requests-and-predictions.md); amends [s8f8](../2-design/s8f8-service-memory-requests-and-predictions.md) |
+| [jxhm](jxhm-storage-and-layout.md) | Storage and crate layout | Built | needs [bdbx](../1-product/bdbx-ledgerbook-product.md) |
+| [tgwx](tgwx-data-location.md) | Workspaces: a named data directory per project | Built | needs [jxhm](jxhm-storage-and-layout.md) |
+| [sf4c](sf4c-a-run-keeps-its-own-time.md) | A run may give its measured time | Built | needs [jxhm](jxhm-storage-and-layout.md), [dz8c](../2-design/dz8c-command-adapter.md) |
+| [ezbt](ezbt-summary-reads-the-runs-that-passed.md) | Summary and compare read the runs that passed | Built | needs [um53](../3-interfaces/um53-spec-and-runner.md), [5952](../3-interfaces/5952-summary-of-predicted.md); amends [um53](../3-interfaces/um53-spec-and-runner.md) |
+| [j2u3](j2u3-service-footprint-and-request-body-file.md) | A service's macOS footprint, and bodies from files | Built | needs [srxx](../2-design/srxx-services.md), [s8f8](../2-design/s8f8-service-memory-requests-and-predictions.md); amends [s8f8](../2-design/s8f8-service-memory-requests-and-predictions.md) |
 <!-- adr-index:end -->

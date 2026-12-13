@@ -1,0 +1,7 @@
+adr = "d4x4"
+date = 2026-12-13
+title = "Text and a number in one group are mixed kinds"
+claims = ["c2"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook/src/summary.rs::text_and_a_number_in_one_group_are_mixed_kinds"
+verdict = "pass"

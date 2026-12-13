@@ -1,0 +1,7 @@
+adr = "n462"
+date = 2026-12-13
+title = "A product uses ledgerbook through the libraries only, and finds, runs and reads a store"
+claims = ["c1"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook-consumer/tests/consumer.rs::a_product_finds_the_store_of_its_project_runs_a_spec_and_reads_the_results"
+verdict = "pass"

@@ -1,0 +1,7 @@
+adr = "qwvm"
+date = 2026-12-13
+title = "A report flags drift from eight numbers, with its size"
+claims = ["c3"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook-cli/tests/cli.rs::a_report_flags_drift_from_eight_numbers_with_its_size"
+verdict = "pass"

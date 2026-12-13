@@ -7,6 +7,6 @@ Part of the [ADR index](../README.md). Read the table from the top: each ADR com
 <!-- adr-index:start -->
 | ADR | Title | Status | Relations |
 |---|---|---|---|
-| [t8dy](t8dy-secrets-and-private-data.md) | Secrets: no arguments recorded; private data | Proposed | needs [tgwx](../4-data/tgwx-data-location.md), [dz8c](../2-design/dz8c-command-adapter.md), [um53](../3-interfaces/um53-spec-and-runner.md); amends [tgwx](../4-data/tgwx-data-location.md), [dz8c](../2-design/dz8c-command-adapter.md) |
-| [9fre](9fre-post-quantum-key-exchange.md) | Post-quantum key exchange for HTTP observers | Proposed | needs [23x5](../2-design/23x5-observers.md) |
+| [t8dy](t8dy-secrets-and-private-data.md) | Secrets: no arguments recorded; private data | Built | needs [tgwx](../4-data/tgwx-data-location.md), [dz8c](../2-design/dz8c-command-adapter.md), [um53](../3-interfaces/um53-spec-and-runner.md); amends [tgwx](../4-data/tgwx-data-location.md), [dz8c](../2-design/dz8c-command-adapter.md) |
+| [9fre](9fre-post-quantum-key-exchange.md) | Post-quantum key exchange for HTTP observers | Built | needs [23x5](../2-design/23x5-observers.md) |
 <!-- adr-index:end -->

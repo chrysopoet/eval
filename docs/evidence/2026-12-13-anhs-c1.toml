@@ -1,0 +1,7 @@
+adr = "anhs"
+date = 2026-12-13
+title = "output = \"none\" passes on exit 0 and records only what the runner measures"
+claims = ["c1"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook-runner/src/lib.rs::with_output_none_a_command_that_prints_nothing_or_text_passes_with_what_the_runner_records"
+verdict = "pass"

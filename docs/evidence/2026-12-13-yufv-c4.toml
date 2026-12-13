@@ -1,0 +1,7 @@
+adr = "yufv"
+date = 2026-12-13
+title = "report gives each group's percent and verdict against the baseline"
+claims = ["c4"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook/src/workflow.rs::a_report_gives_each_groups_percent_and_verdict_against_the_baseline"
+verdict = "pass"

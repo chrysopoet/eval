@@ -1,0 +1,7 @@
+adr = "jxhm"
+date = 2026-12-13
+title = "The SQLite store passes the same store contract as the in-memory store"
+claims = ["c2"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook-sqlite/src/lib.rs::the_sqlite_store_passes_the_store_contract"
+verdict = "pass"

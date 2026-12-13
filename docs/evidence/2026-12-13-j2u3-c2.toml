@@ -1,0 +1,7 @@
+adr = "j2u3"
+date = 2026-12-13
+title = "A body_file is read with its placeholders filled in and its path recorded"
+claims = ["c2"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook-runner/src/lib.rs::a_body_file_is_read_with_its_placeholders_filled_in_and_its_path_recorded"
+verdict = "pass"

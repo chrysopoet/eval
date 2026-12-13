@@ -1,0 +1,7 @@
+adr = "5952"
+date = 2026-12-13
+title = "A predicted value of 0 is refused with its own error code"
+claims = ["c3"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook-cli/tests/cli.rs::a_prediction_of_zero_is_refused_with_its_own_code"
+verdict = "pass"

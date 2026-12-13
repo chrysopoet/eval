@@ -1,0 +1,7 @@
+adr = "tgwx"
+date = 2026-12-13
+title = "With no workspace, a command stops, names the init command, and creates nothing"
+claims = ["c2"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook-cli/tests/cli.rs::without_a_workspace_commands_say_to_run_workroom_init_and_create_nothing"
+verdict = "pass"

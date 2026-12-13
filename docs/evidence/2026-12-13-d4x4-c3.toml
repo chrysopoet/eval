@@ -1,0 +1,7 @@
+adr = "d4x4"
+date = 2026-12-13
+title = "compare still refuses a text-only observation"
+claims = ["c3"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook/src/summary.rs::an_observation_carried_only_as_text_cannot_be_compared"
+verdict = "pass"

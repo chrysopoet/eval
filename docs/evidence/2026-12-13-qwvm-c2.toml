@@ -1,0 +1,7 @@
+adr = "qwvm"
+date = 2026-12-13
+title = "Unchanged runs are flagged by chance in 2 of 70 orders at eight numbers"
+claims = ["c2"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook/src/workflow.rs::unchanged_runs_are_flagged_by_chance_in_2_of_70_orders_at_eight"
+verdict = "pass"

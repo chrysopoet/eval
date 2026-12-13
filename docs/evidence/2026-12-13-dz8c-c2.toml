@@ -1,0 +1,7 @@
+adr = "dz8c"
+date = 2026-12-13
+title = "A command that cannot be started exits 1 with command_not_started"
+claims = ["c2"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook-cli/tests/cli.rs::run_of_a_missing_program_exits_1_with_its_own_code"
+verdict = "pass"
