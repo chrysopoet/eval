@@ -1,9 +1,22 @@
-# What is left to do. Work, not decisions: the decisions are in docs/adr/, what is built is in the README,
-# and the open decisions are in docs/questions.toml.
+# What is left to do. Work, not decisions and not current state: the decisions are in docs/adr/,
+# what is built is in the README.
 #
-# One [[item]] for each piece of work. An item is removed when its work is done.
+# One [[item]] for each piece of work. An item is removed when its work is done, and version
+# control keeps the history. A tool checks this file:
+#   - ids are unique, and `after`, `blocked_by`, `adr` and `delivers` name things that exist;
+#   - `after` has no cycle, and the items of horizon "next" are listed in an order `after` allows;
+#   - a `blocked_by` question is still open; once it is answered the blocker is removed;
+#   - a `delivers` claim has no check yet; once it has one, the delivery is removed, and an item
+#     with no delivery left and no other work is done and removed;
+#   - every claim that has no check is delivered by some item;
+#   - `adr` does not repeat an ADR that `delivers` already names.
 #
-# horizon  "next": the order of work now.  "later": designed, not started.
+# horizon  "next": the order of work now.  "later": designed, not started. A later item becomes an
+#          ADR (and then work) when the owner starts it.
+# after    ids of items that come first.
+# blocked_by  ids of open questions (docs/questions.toml) that stop the item.
+# adr      ids of the ADRs the item concerns, other than those of the claims it delivers.
+# delivers "<adr id>/<claim id>" of the claims the item gives a check.
 
 [[item]]
 id = "windows-ci-memory"
@@ -36,7 +49,7 @@ A run of three observations takes 8.5 KB. Not worth reducing while the default i
 id = "graceful-stop-windows"
 horizon = "later"
 title = "A graceful stop on Windows"
-adr = ["srxx"]
+adr = ["23x5"]
 design = '''
 The job is terminated at once on Windows. A graceful stop is not built.
 '''
@@ -45,7 +58,7 @@ The job is terminated at once on Windows. A graceful stop is not built.
 id = "children-when-parent-dies"
 horizon = "later"
 title = "Signal the children when the parent is killed"
-adr = ["srxx"]
+adr = ["23x5"]
 design = '''
 Linux can ask for children to be signalled when their parent dies. Not used yet.
 '''
@@ -63,7 +76,7 @@ Not set. The limit belongs with the runner, where a fault-injection test double 
 id = "cell-limit-evidence"
 horizon = "later"
 title = "Set the cell limit from evidence"
-adr = ["um53"]
+adr = ["dz8c"]
 design = '''
 1000 is a first guess; it changes with evidence.
 '''
@@ -81,7 +94,7 @@ MiB is the first choice; it changes with evidence.
 id = "pair-runs-by-condition"
 horizon = "later"
 title = "Pair the runs of two groups by a named condition"
-adr = ["jmnq"]
+adr = ["dz8c"]
 design = '''
 Runs that are not independent could be compared by pairing them on a named condition. Needs the condition named and a different test.
 '''

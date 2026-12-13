@@ -96,7 +96,7 @@ pub fn document() -> Json {
     })
 }
 
-/// The output of `measurement list` (ADR 3agf).
+/// The output of `measurement list` (ADR yufv).
 fn measurement_list() -> Json {
     let nullable = |schema: Json| json!({ "anyOf": [{ "type": "null" }, schema] });
     json!({ "type": "object", "required": ["measurements"], "additionalProperties": false,

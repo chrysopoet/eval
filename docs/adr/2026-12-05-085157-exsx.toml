@@ -1,3 +1,0 @@
-area = "design"
-needs = ["s8f8", "j2u3", "h4c4"]
-amends = ["s8f8", "j2u3"]

@@ -1,8 +1,0 @@
-area = "design"
-needs = ["jxhm", "tgwx", "mw52", "t8dy"]
-amends = ["jxhm"]
-
-[[claim]]
-id = "c1"
-text = "A product uses ledgerbook through the libraries only, and finds, runs and reads a store"
-check = "test crates/ledgerbook-consumer/tests/consumer.rs::a_product_finds_the_store_of_its_project_runs_a_spec_and_reads_the_results"

@@ -1,5 +1,5 @@
-area = "design"
-needs = ["bdbx", "jxhm"]
+area = "interfaces"
+needs = ["bdbx"]
 
 [[claim]]
 id = "c1"
@@ -20,3 +20,128 @@ check = "test crates/ledgerbook-cli/tests/cli.rs::run_stores_nothing_when_the_co
 id = "c4"
 text = "Output that is not a run exits 1 with command_output_invalid and stores nothing"
 check = "test crates/ledgerbook-cli/tests/cli.rs::run_refuses_output_that_is_not_a_run_and_stores_nothing"
+
+[[claim]]
+id = "c5"
+text = "The grid is every combination of the parameters, in the order the lists are given"
+check = "test crates/ledgerbook-spec/src/lib.rs::the_grid_is_every_combination_in_grid_order"
+
+[[claim]]
+id = "c6"
+text = "A grid over the limit is refused before it is built"
+check = "test crates/ledgerbook-spec/src/lib.rs::a_grid_over_the_limit_is_refused_before_it_is_built"
+
+[[claim]]
+id = "c7"
+text = "Each cell runs its warm-up runs unrecorded, then records only its repeats"
+check = "test crates/ledgerbook-runner/src/lib.rs::each_cell_runs_its_warmup_then_its_repeats_and_only_the_repeats_are_recorded"
+
+[[claim]]
+id = "c8"
+text = "A failed run is recorded as not passed, with its wall time"
+check = "test crates/ledgerbook-runner/src/lib.rs::a_failed_run_is_recorded_as_not_passed_with_its_time"
+
+[[claim]]
+id = "c9"
+text = "The spec identity is the SHA-256 of the spec file's bytes"
+check = "test crates/ledgerbook-spec/src/lib.rs::the_hash_identifies_the_bytes"
+
+[[claim]]
+id = "c10"
+text = "Each observe entry's pointer finds a value of its kind, or the run does not pass"
+check = "test crates/ledgerbook-runner/src/lib.rs::observe_entries_read_the_commands_json_as_observations"
+
+[[claim]]
+id = "c11"
+text = "A renamed field fails the run rather than leaving a gap"
+check = "test crates/ledgerbook-cli/tests/cli.rs::a_spec_with_observe_alone_reads_the_commands_json_and_fails_on_a_renamed_field"
+
+[[claim]]
+id = "c12"
+text = "Pointers are read from any JSON, and an invalid entry is refused"
+check = "test crates/ledgerbook-spec/src/lib.rs::observations_are_read_from_any_json_by_their_pointers"
+
+[[claim]]
+id = "c13"
+text = "A run passes only when an entry's equals value is found; a mismatch names the pointer, found value and required value"
+check = "test crates/ledgerbook-runner/src/lib.rs::a_run_whose_equals_value_differs_is_not_passed_and_says_what_it_must_be"
+
+[[claim]]
+id = "c14"
+text = "equals must be of the entry's kind and is checked against the output"
+check = "test crates/ledgerbook-spec/src/lib.rs::an_equals_value_must_be_of_the_entrys_kind_and_is_checked_against_the_output"
+
+[[claim]]
+id = "c15"
+text = "output = \"none\" passes on exit 0 and records only what the runner measures"
+check = "test crates/ledgerbook-runner/src/lib.rs::with_output_none_a_command_that_prints_nothing_or_text_passes_with_what_the_runner_records"
+
+[[claim]]
+id = "c16"
+text = "output = \"none\" with a non-zero exit does not pass and names the exit code"
+check = "test crates/ledgerbook-runner/src/lib.rs::with_output_none_a_command_that_exits_1_does_not_pass_and_names_its_exit_code"
+
+[[claim]]
+id = "c17"
+text = "output = \"none\" is refused with observe"
+check = "test crates/ledgerbook-spec/src/lib.rs::output_none_is_refused_with_observe_by_the_parser_and_the_schema"
+
+[[claim]]
+id = "c18"
+text = "output = \"lines\" records each JSON line as one run, and a line that is not a run does not pass"
+check = "test crates/ledgerbook-runner/src/lib.rs::a_line_that_is_not_a_run_does_not_pass_and_names_its_number_and_the_next_are_read"
+
+[[claim]]
+id = "c19"
+text = "Each line is recorded as it is read, so an interrupted command keeps its earlier runs"
+check = "test crates/ledgerbook-runner/src/lib.rs::each_line_is_recorded_as_a_run_as_soon_as_it_is_read"
+
+[[claim]]
+id = "c20"
+text = "A failed execution keeps its runs and adds one that did not pass"
+check = "test crates/ledgerbook-runner/src/lib.rs::a_failed_execution_keeps_its_runs_and_adds_one_that_did_not_pass"
+
+[[claim]]
+id = "c21"
+text = "output = \"lines\" is refused with copies, service, http or a prediction"
+check = "test crates/ledgerbook-cli/tests/cli.rs::spec_check_refuses_lines_with_copies_a_service_http_or_a_prediction"
+
+[[claim]]
+id = "c22"
+text = "A cell's copies run at the same time, and one run is recorded per repetition"
+check = "test crates/ledgerbook-runner/src/lib.rs::copies_run_at_the_same_time_and_one_run_is_recorded_per_repetition"
+
+[[claim]]
+id = "c23"
+text = "A number that some copies left out or gave in another unit is not combined"
+check = "test crates/ledgerbook-runner/src/lib.rs::a_number_some_copies_left_out_or_gave_in_another_unit_is_not_combined"
+
+[[claim]]
+id = "c24"
+text = "A failing copy fails the run, and the others are still combined"
+check = "test crates/ledgerbook-runner/src/lib.rs::a_copy_that_fails_fails_the_run_and_the_others_are_still_combined"
+
+[[claim]]
+id = "c25"
+text = "copies outside 1 to 64, or not a whole number, is refused"
+check = "test crates/ledgerbook-spec/src/lib.rs::copies_outside_1_to_64_or_not_whole_are_refused"
+
+[[claim]]
+id = "c26"
+text = "copies with a service, request or prediction is refused"
+check = "test crates/ledgerbook-spec/src/lib.rs::copies_refuse_a_service_a_request_and_a_prediction"
+
+[[claim]]
+id = "c27"
+text = "An optional recorded_at_ms is kept as the run's own time in show output"
+check = "test crates/ledgerbook-cli/tests/cli.rs::a_run_measured_earlier_is_recorded_with_its_own_time"
+
+[[claim]]
+id = "c28"
+text = "The reader refuses times that are not whole milliseconds since 1970"
+check = "test crates/ledgerbook-json/src/lib.rs::a_time_that_is_not_whole_milliseconds_since_1970_is_refused"
+
+[[claim]]
+id = "c29"
+text = "The schema refuses every time the reader refuses"
+check = "test crates/ledgerbook-json/tests/properties.rs::the_schema_refuses_a_time_the_reader_refuses"

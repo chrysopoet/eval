@@ -1,6 +1,6 @@
 area = "interfaces"
-needs = ["jxhm", "um53", "ezbt", "4fuu", "z86k"]
-amends = ["jxhm", "um53"]
+needs = ["bdbx", "dz8c", "j3at"]
+amends = ["bdbx", "dz8c"]
 
 [[claim]]
 id = "c1"
@@ -31,3 +31,48 @@ check = "test crates/ledgerbook/src/workflow.rs::a_group_drifts_when_its_earlier
 id = "c6"
 text = "Cells carry their own command, env and conditions, and the cell's values win"
 check = "test crates/ledgerbook-runner/src/lib.rs::the_variables_reach_the_command_and_its_steps_and_a_cell_has_its_own_command"
+
+[[claim]]
+id = "c7"
+text = "measurement list gives each measurement's runs, groups, batches and observations"
+check = "test crates/ledgerbook/src/overview.rs::an_overview_counts_runs_groups_batches_and_observations_by_measurement"
+
+[[claim]]
+id = "c8"
+text = "A wrong measurement or observation is refused with the names that exist"
+check = "test crates/ledgerbook/src/overview.rs::a_wrong_name_is_refused_with_the_names_that_exist"
+
+[[claim]]
+id = "c9"
+text = "Filters that leave no run give an empty answer, with exit 0"
+check = "test crates/ledgerbook-cli/tests/cli.rs::names_that_exist_with_filters_that_leave_no_run_are_an_empty_answer"
+
+[[claim]]
+id = "c10"
+text = "A batch id is its UTC start and four digits of its seed"
+check = "test crates/ledgerbook/src/workflow.rs::a_batch_id_is_its_start_in_utc_and_four_digits_of_its_seed"
+
+[[claim]]
+id = "c11"
+text = "The schema document matches its snapshot"
+check = "test crates/ledgerbook-cli/tests/cli.rs::the_schema_document_matches_its_snapshot"
+
+[[claim]]
+id = "c12"
+text = "Drift is judged only from at least eight numbers; fewer give no verdict"
+check = "test crates/ledgerbook/src/workflow.rs::too_few_numbers_give_no_drift_verdict"
+
+[[claim]]
+id = "c13"
+text = "Unchanged runs are flagged by chance in 2 of 70 orders at eight numbers"
+check = "test crates/ledgerbook/src/workflow.rs::unchanged_runs_are_flagged_by_chance_in_2_of_70_orders_at_eight"
+
+[[claim]]
+id = "c14"
+text = "A report flags drift from eight numbers, with its size"
+check = "test crates/ledgerbook-cli/tests/cli.rs::a_report_flags_drift_from_eight_numbers_with_its_size"
+
+[[claim]]
+id = "c15"
+text = "measurement list shows each measurement's batch count and last batch"
+check = "test crates/ledgerbook-cli/tests/cli.rs::measurement_list_names_the_last_batch_of_a_spec_run"

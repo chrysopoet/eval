@@ -1,0 +1,97 @@
+# ADR j3at: Summary and compare: bounded lists, runs that passed, and every kind of value
+
+## Context
+
+The store only grows: a run is never overwritten, and a single run is removed only by an explicit command ([ADR bdbx](2026-12-03-095415-bdbx-ledgerbook-product.md)). Principle 1 says to measure before optimizing, and principle 4 says to avoid queries over data that grows without bound. `list` read every matching run into memory before it printed any.
+
+`summary` and `compare` read runs and give a group's spread. They had to handle more than numbers:
+
+- **Predictions.** A `predicted` observation holds a predicted number, a measured number and a unit. A program that predicts a value and measures it must read back how far its predictions are from what was measured, and a criterion such as "within 5% on 10 points" must be checkable.
+- **Failed runs.** A spec records a run that fails, with `passed` false, so that a pass rate can be measured. A failed run keeps what was measured before it failed (wall time, memory, the predictions paired with them), so it skews every observation of its group, not only `passed`.
+- **Pass rates.** A pass rate is a count of passes out of a count of runs, and its noise depends on that count. For numbers, a difference is noise when the groups' ranges overlap, which does not fit a flag.
+- **Text.** A spec records text with `[[observe]]` and `kind = "text"`, such as how a probe ended. A measurement has to know, for each group, how many runs gave each text. Counting values per group is what a table tool does for a column of categories, and ledgerbook already keeps the groups, the batches and which runs passed.
+- **Who decides.** The principles say logic another caller would need belongs in the library, and that the command is an adapter. A library's errors say what happened and carry no flag.
+
+## Decision
+
+### Lists are bounded
+
+- **`list` shows the newest 1,000 runs that match, unless told otherwise.** `--limit N` changes the number, and `--all` lists every match. The runs shown are in time order, oldest first.
+- **A cut is never silent.** When runs are left out, the standard error says so, and with `--json` the output has `truncated: true`. `truncated` is in every listing, false when nothing was left out.
+- **The limit is the store's.** The `Filter` of the store port has a `limit`: the newest runs that match. A store reads no more runs than it returns, so the limit bounds the memory, which a cut made by the caller would not.
+- **`summary` and `compare` read every run that matches.** An exact spread needs every value, and the cost is linear in the runs that match. They are not bounded, and they are not changed until a measurement shows a cost that matters.
+- **`--all` is not bounded.** Its help says that all the runs are held in memory.
+
+### The runs a summary reads
+
+- **A run counts as failed** when it has the observation `passed` and it is false. A run with no `passed` observation, such as one made by `record` or `run`, has no notion of failing and always counts.
+- **`summary` and `compare` read only the runs that did not fail,** for every observation but `passed`. `passed` is read over every run, since counting failures is its purpose. `--include-failed` reads every run.
+- **What is left out is shown.** Each group of `summary`, and each side of `compare`, gives `not_passed`: how many of its runs were left out, always present, 0 when none. A group whose every run failed is still listed, with no figures, so it is not missing without a reason. `runs` stays the number of runs in the group, failed ones included.
+- **The choice of runs is made once, in `summarise`,** which takes it as a type. `compare_groups` takes summaries and follows the choice they were made with, so a caller that wants another choice summarises again. The command only passes the flag.
+- **What is recorded does not change.** `list` and `show` still give every run, and a failed run's numbers stay in the store.
+
+### Predictions are read as errors
+
+- **A `predicted` value has two errors,** both in percent of the predicted number:
+  - **The error** is `|measured − predicted| / |predicted| × 100`. It is never negative, and lower is better.
+  - **The signed error** is `(measured − predicted) / |predicted| × 100`. It is positive when the measured number is higher than the predicted one, so it shows whether predictions run low or high. It has no better direction.
+- **`summary`** gives, per group, the spread (count, minimum, median, maximum) of the error and of the signed error, as for numbers. The maximum error is the number to hold against a limit such as 5%.
+- **`compare` of two groups** compares the spreads of their errors, as for numbers: the difference of the medians, whether the spreads overlap, and the better side (the lower error) when they do not. It also gives the difference of the medians of the signed errors, which never decides the better side.
+- **A predicted value of 0 is refused** with its own error code, because its relative error is not a number. An error too large to be a number is refused as out of range. A group is never summarised with a guess.
+- **Units must match** inside a group, as for numbers. A group that mixes `predicted` with numbers or flags of the same observation is `mixed_kinds`.
+- **The core owns the rule.** The error and its spread are computed in the `ledgerbook` library crate, so another product reading runs gets the same answer.
+
+### Text is counted
+
+- **`summary` counts a text observation in each group:** every distinct value with the number of runs that gave it, and the total. The values are ordered by count, the largest first, then by value, so the order is the same every time.
+- **It reads the runs as for any other kind:** the runs that passed, or every run with `--include-failed`, and only the runs that match the filters. A group whose every run was left out is listed with no figures.
+- **Without `--observation`, `summary` summarises every observation of the measurement,** text included, in the order they first appear. With it, only that one. The JSON has one shape, `{ "measurement", "summaries": [ { "observation", "groups" } ] }`, built by the core's `summarise_all`.
+- **Text and another kind in one group is `mixed_kinds`,** as numbers and flags in one group are.
+- **The library gives it:** `GroupSummary` has `texts`, a `TextSummary` with the total and the counted values. With `--json`, each group has `texts`, null for other kinds, else `{"total": N, "values": [{"value": TEXT, "count": N}]}` with every value. `report` lists a text group with no median, as it does for flags, and its rows carry `texts`.
+- **Text output** is `values=` followed by the counts, each value quoted as in JSON, such as `values="fault":3,"exited":1`. At most ten values are shown, then `+N more`.
+- **The empty answer** says "a number, flag, text or prediction".
+
+### What `compare` can compare
+
+- **The library decides.** `compare_groups` says whether two groups can be compared, so a library caller and the command give the same answer for the same groups.
+  - A group with no figures of any kind (every run was left out, or none carries the observation) is `no_figures`, with a message that names the observation.
+  - Two groups that can be compared but are of different kinds (a flag and a number, numbers and predictions) are `mixed_kinds`.
+  - A group of text, which has no difference of medians and no pass rate, is `not_numeric` (`SummaryError::NotNumeric`), whatever the other group holds. Two sets of categories are not compared.
+- **The command checks only that the groups exist.** It then calls the library, and turns a `not_numeric` refusal into its own error with the group's name and the number of runs left out. The hint to read them with `--include-failed` stays in the command, since the library's error carries no flag.
+- **`compare` judges groups of flags,** `passed` included. For each group it takes the runs for which the flag is true and the runs it was read from (`passed=14/15`). It gives both counts and rates, the difference in percentage points, and the p-value of Fisher's exact test, two-sided: the chance, if the two groups share one rate, of a split as uneven as this one or more.
+- **The verdict** is `within the noise` when p is above 0.05, and otherwise says which group has the larger share of true. The p-value is always printed, so a reader can judge a result near the line. The 0.05 is a default benchstat uses; there is no flag to change it.
+- **There is no minimum number of runs.** The test is exact for any count. A group of three cannot reach p below 0.05 against another of three, and the verdict says so correctly.
+- **The rule is the library's.** `--json` gives `kind`, the counts, the rates, the difference and `p_value`, described by `schema` and snapshot-tested. No dependency is added: the test needs the logarithms of factorials, a few lines of code.
+
+### The interface
+
+The `--json` output of `summary`, `compare` and `report`, and the `schema` document, carry `not_passed`, `texts`, the error codes and the flag comparison, and the snapshot of the schema changes in the same change. These are breaking changes of what a command reports, allowed while the product is not public (organisation 0006-compatibility.md).
+
+## Consequences
+
+**Positive**
+- `list` costs the same however large the store grows, and the memory of a listing is bounded unless `--all` asks for everything.
+- A failed run no longer skews the figures of its group, whatever it measured, and the reader sees how many runs were left out, so a failing measurement is not hidden.
+- A predictor's accuracy is read back with `summary`, and two versions of a predictor are compared with `compare`, with the noise stated.
+- A pass rate is compared with its counts and its chance, not by eye. A measurement that records how a run ended reads its outcomes with `summary`, without a script.
+- The error names the cause, for every caller of the library, and the command holds no rule that another caller would need.
+
+**Negative**
+- A script that reads `list --json` and expects every run now gets 1,000. It must read `truncated`, or pass `--all`. `--all` on a large store can use gigabytes.
+- A summary of a group with failures reports fewer values than runs, which must be read with `not_passed`. The numbers of failed runs can only be seen with `--include-failed` or `show`.
+- A value predicted as 0 cannot be summarised.
+- The test of flags treats each run as independent. Runs of one case are not: the same case, run again, tends to give the same result, so the p-value is smaller than the evidence deserves. `compare` gives the counts beside it, and the limit is stated in the command's help. A comparison that pairs runs by their case is not built.
+- A text that differs in every run, such as a path or a message, lists as many values as runs. The text output is bounded to ten values; the JSON is as large as the runs `summary` reads.
+- `ledgerbook schema` lists more error codes (`no_figures`, `not_numeric`, the prediction codes), and the library has one more variant, `NotNumeric`.
+
+## Alternatives considered
+
+- **Stream the output of `list`.** It changes the store port and the output code, and a failure in the middle leaves a half-written result. Rejected for now. **Leave it and document the cost:** the unbounded query stays. Rejected. **A limit made by the caller after the store has read every run:** bounds the output but not the memory. Rejected.
+- **The signed error alone,** because its median is near 0 when errors cancel, so its maximum cannot be held against a limit. **The error alone,** because it cannot say whether predictions run high or low. **The error in the unit of the observation,** because it is not comparable between observations. Rejected. **Reading the stored runs with a script** is rejected by the project's tool principle.
+- **A failed run records no prediction,** which throws away what was measured and still skews wall time and memory. **Leave failed runs in and filter by hand:** `passed` is an observation, not a condition, so there is nothing to filter on. **A flag that leaves them out, off by default:** the default stays wrong. Rejected.
+- **A `Runs` parameter on `compare_groups`.** It would be ignored, and it would suggest the choice is made again. Rejected. **Keep `mixed_kinds` for a group with no figures:** it names a cause that did not happen. Rejected.
+- **Keep the check of what can be compared in the command,** or **let the library report the left-out count.** Another caller would disagree with the command, and the count needs the hint of what the person should do, which is the command's job. Rejected.
+- **A rank test (Mann-Whitney), as benchstat uses.** A pass or fail has two values, so almost every pair of results is tied. **A chi-squared test:** an approximation that fails when a count is small, and a failure count of 0 to 5 is the usual case. Rejected for flags.
+- **An interval for the difference** (Wilson, Newcombe). It gives the size of the difference, which the test does not. Left for later, since the counts and rates are shown and the verdict must be one answer. **A flag for the threshold:** any number is arbitrary, and the p-value is printed for the reader to judge. Rejected for now.
+- **Leave text out, and count with `list --json`,** the script the tools principle rules out. **A separate command, such as `ledgerbook count`:** two commands for one job. **Show only the most frequent value:** a measurement asks whether every run ended the same way. Rejected.
+- **Let `compare` judge two groups of texts,** for example with a chi-squared test. Not now: no measurement has asked for it, and it can be added by its own ADR.

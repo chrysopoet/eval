@@ -1,3 +1,0 @@
-area = "design"
-needs = ["y52v", "h4c4"]
-amends = ["y52v", "h4c4", "exsx"]

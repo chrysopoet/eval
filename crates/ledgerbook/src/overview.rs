@@ -1,4 +1,4 @@
-//! What a store holds (ADR 3agf): its measurements, with their runs, groups, batches and
+//! What a store holds (ADR yufv): its measurements, with their runs, groups, batches and
 //! observations, and the check that a name a caller gave is one of them.
 
 use std::collections::{BTreeMap, BTreeSet};

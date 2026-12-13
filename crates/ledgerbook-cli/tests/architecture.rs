@@ -11,9 +11,9 @@ fn allowed(crate_name: &str) -> &'static [&'static str] {
     match crate_name {
         "ledgerbook" => &[],
         "ledgerbook-json" => &["ledgerbook"],
-        // The store of a project is in its workspace, which the core of workroom gives (ADR kvmu).
+        // The store of a project is in its workspace, which the core of workroom gives (ADR tgwx).
         "ledgerbook-sqlite" => &["ledgerbook", "ledgerbook-json", "workroom"],
-        // Programs are started through the core of sequester, another product (ADR h4c4, ADR xdnu).
+        // Programs are started through the core of sequester, another product (ADR 23x5).
         "ledgerbook-run" => &["sequester", "ledgerbook", "ledgerbook-json"],
         "ledgerbook-spec" => &["ledgerbook"],
         // A stand-in for a product that depends on ledgerbook: its tests do the using.

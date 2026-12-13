@@ -1,7 +1,0 @@
-area = "interfaces"
-needs = ["tgwx"]
-
-[[claim]]
-id = "c1"
-text = "Renaming a workspace keeps its ledgerbook data under the new name"
-check = "test crates/ledgerbook-cli/tests/cli.rs::a_workspace_renamed_with_workroom_keeps_ledgerbooks_data"

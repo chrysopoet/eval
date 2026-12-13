@@ -1,5 +1,6 @@
-# Questions the owner decides. An open question has no date; an answered one has a date and says
-# where the answer is recorded. Decisions only: what is built or to be built is in docs/plan.toml.
+# Questions the owner decides, open or answered. Each is about one ADR (`adr`) or one plan item
+# (`item`). An answered one has a date (`answered`) and says where the answer is recorded
+# (`answer_in`). Decisions only: what is built or to be built is in docs/plan.toml.
 
 [[question]]
 id = "Q1"
@@ -19,18 +20,18 @@ text = '''
 
 [[question]]
 id = "Q3"
-adr = "t8dy"
+adr = "tgwx"
 state = "open"
 text = '''
-**Access on Windows.** It is the default of the user's profile. A stricter access list is not set. (From ADR t8dy.)
+**Access on Windows.** It is the default of the user's profile. A stricter access list is not set. (From ADR tgwx.)
 '''
 
 [[question]]
 id = "Q4"
-adr = "y52v"
+adr = "bdbx"
 state = "open"
 text = '''
-**The organisation plan.** Its decision 4 and step 16 should link to this ADR once it is approved. Not changed in this draft. (From ADR y52v.)
+**The organisation plan.** Its decision 4 and step 16 should link to this ADR once it is approved. Not changed in this draft. (From ADR bdbx.)
 '''
 
 [[question]]
@@ -43,24 +44,24 @@ text = '''
 
 [[question]]
 id = "Q6"
-adr = "jmnq"
+adr = "dz8c"
 state = "open"
 text = '''
-**Time and memory of a many-run command.** Recording them once for the whole execution would need a place in the store for something that belongs to no run. (From ADR jmnq.)
+**Time and memory of a many-run command.** Recording them once for the whole execution would need a place in the store for something that belongs to no run. (From ADR dz8c.)
 '''
 
 [[question]]
 id = "Q7"
-adr = "5zkz"
+adr = "yufv"
 state = "open"
 text = '''
-**Which other workspaces are searched.** All workspaces under the chrysopoet workspaces folder, or only those the workroom lists for the same user. The proposal is the workroom list. (From ADR 5zkz.)
+**Which other workspaces are searched.** All workspaces under the chrysopoet workspaces folder, or only those the workroom lists for the same user. The proposal is the workroom list. (From ADR yufv.)
 '''
 
 [[question]]
 id = "Q8"
-adr = "5zkz"
+adr = "yufv"
 state = "open"
 text = '''
-**Whether `measurement list` shows every batch by default** or only with a flag. The proposal is every batch, since the summary line already hides them. (From ADR 5zkz.)
+**Whether `measurement list` shows every batch by default** or only with a flag. The proposal is every batch, since the summary line already hides them. (From ADR yufv.)
 '''

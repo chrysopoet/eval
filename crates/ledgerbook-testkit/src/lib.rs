@@ -301,7 +301,7 @@ pub fn run_store_contract<S: RunStore>(store: &mut S) {
         ),
         vec![id_c]
     );
-    // `scan` visits the runs `list` gives, in the same order, for every filter (ADR 3agf).
+    // `scan` visits the runs `list` gives, in the same order, for every filter (ADR yufv).
     let scanned = |store: &S, filter: &Filter| {
         let mut seen = Vec::new();
         store

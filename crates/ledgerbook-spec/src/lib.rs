@@ -1,10 +1,10 @@
-//! Measurement specs of ledgerbook (ADR um53): a TOML file that names a command, a grid of
+//! Measurement specs of ledgerbook (ADR dz8c): a TOML file that names a command, a grid of
 //! parameters, the runs per cell and the time limit, and may name a service, a request,
-//! predictions, concurrent copies of the command and the values to read from its JSON output (ADR
-//! 0008, ADR s8f8, ADR 4fuu, ADR z86k). This crate parses and checks a spec, expands its grid, and
+//! predictions, concurrent copies of the command and the values to read from its JSON output (ADR dz8c,
+//! ADR 23x5). This crate parses and checks a spec, expands its grid, and
 //! reads the values a spec names from a command's JSON output. It starts nothing and stores nothing.
 //!
-//! ADR jmnq lets a command print many runs, one JSON document on each line (`output = "lines"`).
+//! ADR dz8c lets a command print many runs, one JSON document on each line (`output = "lines"`).
 //!
 //! ADR yufv adds untimed steps (`setup`, `prepare`, `cleanup`), variables (`env`), named variants
 //! (`[[cell]]`), the order of runs (`order`, `seed`), and conditions read at the start
@@ -30,33 +30,33 @@ pub const VERSION: u32 = 1;
 /// The most cells a grid may have. A larger grid is refused, so a typo cannot start days of work.
 pub const MAX_CELLS: usize = 1000;
 
-/// The most copies of the command a run may start at once (ADR 4fuu).
+/// The most copies of the command a run may start at once (ADR dz8c).
 pub const MAX_COPIES: u32 = 64;
 
 /// The name of the spec field, and of the grid parameter, that sets how many copies of the command
-/// a run starts at once. It is also the condition that records it (ADR 4fuu).
+/// a run starts at once. It is also the condition that records it (ADR dz8c).
 pub const COPIES: &str = "copies";
 
-/// The most lines one execution of a command with `output = "lines"` may print (ADR jmnq). Past it,
+/// The most lines one execution of a command with `output = "lines"` may print (ADR dz8c). Past it,
 /// the output stops being read.
 pub const MAX_LINES: usize = 10_000;
 
 /// The most bytes one line of a command with `output = "lines"` may hold, its newline left out
-/// (ADR jmnq): 1 MiB. Past it, the output stops being read.
+/// (ADR dz8c): 1 MiB. Past it, the output stops being read.
 pub const MAX_LINE_BYTES: usize = 1 << 20;
 
-/// What a command's standard output holds (ADR jmnq).
+/// What a command's standard output holds (ADR dz8c).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Output {
-    /// One run, or one JSON document read by the `[[observe]]` entries (ADR um53, ADR z86k).
+    /// One run, or one JSON document read by the `[[observe]]` entries (ADR dz8c).
     #[default]
     One,
     /// JSON Lines: one JSON document on each non-empty line, each read as `One` is and recorded as
     /// a run of its own.
     Lines,
     /// Not read: the command's standard output is discarded, and a run holds only what the runner
-    /// records (ADR anhs).
+    /// records (ADR dz8c).
     None,
 }
 
@@ -193,7 +193,7 @@ impl Cell {
     }
 }
 
-/// How long a spec's service lives (ADR srxx).
+/// How long a spec's service lives (ADR 23x5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Lifetime {
@@ -204,7 +204,7 @@ pub enum Lifetime {
     Run,
 }
 
-/// A service the runner starts before the measured command and stops after it (ADR srxx).
+/// A service the runner starts before the measured command and stops after it (ADR 23x5).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ServiceSpec {
     command: Vec<Template>,
@@ -216,7 +216,7 @@ pub struct ServiceSpec {
     pub lifetime: Lifetime,
 }
 
-/// The method of the spec's request (ADR s8f8).
+/// The method of the spec's request (ADR 23x5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 pub enum Method {
     /// A GET, with no body.
@@ -232,7 +232,7 @@ pub enum Method {
 pub const DEFAULT_CONTENT_TYPE: &str = "application/json";
 
 /// The request the runner sends after each command that passes, or, in a spec without a command,
-/// once the service is ready (ADR 23x5, ADR s8f8, ADR j2u3).
+/// once the service is ready (ADR 23x5).
 #[derive(Debug, Clone, PartialEq)]
 pub struct HttpSpec {
     /// An `http://` or `https://` URL. It is literal: it has no placeholders.
@@ -271,7 +271,7 @@ pub struct CellBody {
     pub source: BodySource,
 }
 
-/// Where the bytes of a body are (ADR j2u3).
+/// Where the bytes of a body are (ADR 23x5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BodySource {
     /// The text of `body`, with its placeholders filled in.
@@ -292,7 +292,7 @@ impl CellRequest {
 }
 
 /// A predictor: a program that prints a predicted number before a run, which the runner records
-/// against an observation of the run (ADR s8f8).
+/// against an observation of the run (ADR 23x5).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PredictionSpec {
     /// The name of the recorded observation, of kind `predicted`.
@@ -321,7 +321,7 @@ impl PredictionSpec {
 /// The prefix of the condition that records a predictor's command.
 const PREDICTION_CONDITION: &str = "prediction.";
 
-/// Where a spec sets its copies (ADR 4fuu).
+/// Where a spec sets its copies (ADR dz8c).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Copies {
     /// `copies = N`: every cell runs N copies.
@@ -330,7 +330,7 @@ enum Copies {
     Grid,
 }
 
-/// The kind of value an `[[observe]]` entry reads, and how it is recorded (ADR z86k).
+/// The kind of value an `[[observe]]` entry reads, and how it is recorded (ADR dz8c).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ObserveKind {
     /// A JSON number, recorded as a number in this unit, with this direction.
@@ -358,7 +358,7 @@ impl ObserveKind {
 }
 
 /// An `[[observe]]` entry: one value of the command's JSON output, recorded as one observation
-/// (ADR z86k).
+/// (ADR dz8c).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ObserveSpec {
     /// The name of the recorded observation.
@@ -367,7 +367,7 @@ pub struct ObserveSpec {
     pub pointer: String,
     /// What the pointer must find, and how it is recorded.
     pub kind: ObserveKind,
-    /// The value the pointer must find for the run to pass (ADR gv7s). Of the entry's kind. Absent
+    /// The value the pointer must find for the run to pass (ADR dz8c). Of the entry's kind. Absent
     /// when any value of the kind passes.
     pub equals: Option<Json>,
 }
@@ -427,7 +427,7 @@ pub struct Unread {
 }
 
 /// Why a command's output did not give every value its spec's `[[observe]]` entries name. A run
-/// whose output gives this does not pass (ADR z86k).
+/// whose output gives this does not pass (ADR dz8c).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ObserveError {
     /// The output is not a JSON document. The detail is the JSON reader's, for people.
@@ -435,11 +435,11 @@ pub enum ObserveError {
     /// Each entry whose pointer found nothing or a value of another kind, in the spec's order.
     Unread(Vec<Unread>),
     /// Each entry whose pointer found a value of its kind that is not the `equals` value it names
-    /// (ADR gv7s), in the spec's order.
+    /// (ADR dz8c), in the spec's order.
     Mismatch(Vec<Mismatch>),
 }
 
-/// An `[[observe]]` entry whose pointer found a value other than its `equals` value (ADR gv7s).
+/// An `[[observe]]` entry whose pointer found a value other than its `equals` value (ADR dz8c).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mismatch {
     /// The entry's name.
@@ -506,16 +506,16 @@ pub struct Spec {
     /// The number of runs of each cell that are not recorded.
     pub warmup: u32,
     group: Option<Template>,
-    /// The request the runner sends after each passing command (ADR 23x5, ADR s8f8).
+    /// The request the runner sends after each passing command (ADR 23x5).
     pub http: Option<HttpSpec>,
     /// The service to run while the command is measured, if any.
     pub service: Option<ServiceSpec>,
     /// The predictors, in the order the spec gives them.
     pub predictions: Vec<PredictionSpec>,
     copies: Option<Copies>,
-    /// What the command's standard output holds: one run, or one on each line (ADR jmnq).
+    /// What the command's standard output holds: one run, or one on each line (ADR dz8c).
     pub output: Output,
-    /// The values read from the command's JSON output, in the order the spec gives them (ADR z86k).
+    /// The values read from the command's JSON output, in the order the spec gives them (ADR dz8c).
     /// When there are any, the output is read as any JSON document and not as a run.
     pub observe: Vec<ObserveSpec>,
     /// Facts that hold for every run of the spec.
@@ -1172,23 +1172,23 @@ impl Spec {
         conditions
     }
 
-    /// Whether the command prints one run on each line (ADR jmnq).
+    /// Whether the command prints one run on each line (ADR dz8c).
     pub fn has_lines(&self) -> bool {
         self.output == Output::Lines
     }
 
-    /// Whether the command's standard output is read: not with `output = "none"` (ADR anhs).
+    /// Whether the command's standard output is read: not with `output = "none"` (ADR dz8c).
     pub fn reads_output(&self) -> bool {
         self.output != Output::None
     }
 
-    /// Whether each run of the spec starts copies of its command at once (ADR 4fuu).
+    /// Whether each run of the spec starts copies of its command at once (ADR dz8c).
     pub fn has_copies(&self) -> bool {
         self.copies.is_some()
     }
 
     /// How many copies of the command each run of one cell starts at once, or `None` when the spec
-    /// names no copies and a run starts the command once (ADR 4fuu).
+    /// names no copies and a run starts the command once (ADR dz8c).
     pub fn copies_for(&self, cell: &Cell) -> Result<Option<u32>, SpecError> {
         match self.copies {
             None => Ok(None),
@@ -1198,7 +1198,7 @@ impl Spec {
     }
 
     /// Reads the values the spec's `[[observe]]` entries name from a command's standard output, a
-    /// JSON document, as one observation each, in the spec's order (ADR z86k). Every pointer must
+    /// JSON document, as one observation each, in the spec's order (ADR dz8c). Every pointer must
     /// find a value of its entry's kind; the error names each one that does not.
     pub fn read_observations(&self, stdout: &[u8]) -> Result<Vec<Observation>, ObserveError> {
         let output: Json = serde_json::from_slice(stdout)
@@ -1307,7 +1307,7 @@ fn templates(arguments: &[String]) -> Result<Vec<Template>, SpecError> {
         .collect()
 }
 
-/// The `http` table. The string form of ADR 23x5 is refused, and the table form named (ADR s8f8).
+/// The `http` table. The string form is refused, and the table form named (ADR 23x5).
 fn http_spec(value: toml::Value) -> Result<HttpSpec, SpecError> {
     if let toml::Value::String(url) = &value {
         return Err(invalid(format!(
@@ -1509,7 +1509,7 @@ fn observe_entries(
 }
 
 /// Whether a JSON value is of an observe entry's kind. A number is compared as a number, so `0`
-/// and `0.0` are the same value (ADR gv7s).
+/// and `0.0` are the same value (ADR dz8c).
 fn kind_matches(kind: &ObserveKind, value: &Json) -> bool {
     matches!(
         (kind, value),
@@ -1519,7 +1519,7 @@ fn kind_matches(kind: &ObserveKind, value: &Json) -> bool {
     )
 }
 
-/// Whether two JSON values are the same, with numbers compared as numbers (ADR gv7s).
+/// Whether two JSON values are the same, with numbers compared as numbers (ADR dz8c).
 fn same_value(a: &Json, b: &Json) -> bool {
     match (a, b) {
         (Json::Number(x), Json::Number(y)) => x.as_f64() == y.as_f64(),
@@ -2292,7 +2292,7 @@ name = "guest"
         })
     }
 
-    // ---- requests, predictions and specs without a command (ADR s8f8) ----
+    // ---- requests, predictions and specs without a command (ADR 23x5) ----
 
     const BASE: &str =
         "spec = 1\nmeasurement = \"m\"\ncommand = [\"bench\"]\ntimeout = \"5s\"\nrepeat = 1\n";
@@ -2532,7 +2532,7 @@ name = "guest"
         assert!(!validator.is_valid(&value), "the schema refuses it too");
     }
 
-    // ---- concurrent copies (ADR 4fuu) ----
+    // ---- concurrent copies (ADR dz8c) ----
 
     #[test]
     fn copies_are_read_and_recorded_as_a_condition_of_every_cell() {
@@ -2641,7 +2641,7 @@ name = "guest"
         assert!(Spec::parse(&without).is_ok(), "only a fact without copies");
     }
 
-    // ---- observations read from a command's JSON (ADR z86k) ----
+    // ---- observations read from a command's JSON (ADR dz8c) ----
 
     const OBSERVE: &str = "[[observe]]\nname = \"peak\"\npointer = \"/memory/peak\"\nunit = \"MiB\"\nbetter = \"lower\"\n\n[[observe]]\nname = \"rate\"\npointer = \"/rate\"\nunit = \"tok/s\"\nbetter = \"higher\"\n\n[[observe]]\nname = \"size\"\npointer = \"/size\"\nunit = \"bytes\"\n\n[[observe]]\nname = \"ok\"\npointer = \"/ok\"\nkind = \"flag\"\n\n[[observe]]\nname = \"engine\"\npointer = \"/engine/name\"\nkind = \"text\"\n";
 
@@ -2999,7 +2999,7 @@ image = ["small"]
         }
     }
 
-    // ---- a command whose output is not read (ADR anhs) ----
+    // ---- a command whose output is not read (ADR dz8c) ----
 
     #[test]
     fn output_none_is_read_and_reads_no_output() {
@@ -3028,7 +3028,7 @@ image = ["small"]
         assert!(validator.is_valid(&value), "the schema refuses {alone}");
     }
 
-    // ---- many runs from one command (ADR jmnq) ----
+    // ---- many runs from one command (ADR dz8c) ----
 
     #[test]
     fn output_is_one_by_default_and_lines_when_the_spec_says_so() {
