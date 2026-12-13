@@ -1,7 +1,0 @@
-adr = "anhs"
-date = 2026-12-13
-title = "output = \"none\" is refused with observe"
-claims = ["c3"]
-commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
-run = "test crates/ledgerbook-spec/src/lib.rs::output_none_is_refused_with_observe_by_the_parser_and_the_schema"
-verdict = "pass"

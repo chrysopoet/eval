@@ -1,0 +1,33 @@
+area = "interfaces"
+needs = ["jxhm", "um53", "ezbt", "4fuu", "z86k"]
+amends = ["jxhm", "um53"]
+
+[[claim]]
+id = "c1"
+text = "setup, prepare and cleanup are not timed, and a failing setup records nothing"
+check = "test crates/ledgerbook-cli/tests/cli.rs::setup_prepare_and_cleanup_are_not_timed_and_a_failing_setup_records_nothing"
+
+[[claim]]
+id = "c2"
+text = "Every spec run is one batch, selected by --batch last"
+check = "test crates/ledgerbook-cli/tests/cli.rs::a_spec_run_is_one_batch_that_report_and_list_select"
+
+[[claim]]
+id = "c3"
+text = "Order is cells, interleaved, or shuffled by a recorded seed"
+check = "test crates/ledgerbook/src/workflow.rs::runs_go_cell_by_cell_round_by_round_or_shuffled_by_a_seed"
+
+[[claim]]
+id = "c4"
+text = "report gives each group's percent and verdict against the baseline"
+check = "test crates/ledgerbook/src/workflow.rs::a_report_gives_each_groups_percent_and_verdict_against_the_baseline"
+
+[[claim]]
+id = "c5"
+text = "A group drifts when its earlier and later halves do not overlap"
+check = "test crates/ledgerbook/src/workflow.rs::a_group_drifts_when_its_earlier_and_later_halves_do_not_overlap"
+
+[[claim]]
+id = "c6"
+text = "Cells carry their own command, env and conditions, and the cell's values win"
+check = "test crates/ledgerbook-runner/src/lib.rs::the_variables_reach_the_command_and_its_steps_and_a_cell_has_its_own_command"

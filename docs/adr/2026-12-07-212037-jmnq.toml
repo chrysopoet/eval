@@ -1,0 +1,28 @@
+area = "interfaces"
+needs = ["um53", "ezbt", "km72", "z86k", "qwvm"]
+amends = ["um53", "km72", "z86k"]
+
+[[claim]]
+id = "c1"
+text = "output = \"lines\" records each JSON line as one run, and a line that is not a run does not pass"
+check = "test crates/ledgerbook-runner/src/lib.rs::a_line_that_is_not_a_run_does_not_pass_and_names_its_number_and_the_next_are_read"
+
+[[claim]]
+id = "c2"
+text = "Each line is recorded as it is read, so an interrupted command keeps its earlier runs"
+check = "test crates/ledgerbook-runner/src/lib.rs::each_line_is_recorded_as_a_run_as_soon_as_it_is_read"
+
+[[claim]]
+id = "c3"
+text = "A failed execution keeps its runs and adds one that did not pass"
+check = "test crates/ledgerbook-runner/src/lib.rs::a_failed_execution_keeps_its_runs_and_adds_one_that_did_not_pass"
+
+[[claim]]
+id = "c4"
+text = "output = \"lines\" is refused with copies, service, http or a prediction"
+check = "test crates/ledgerbook-cli/tests/cli.rs::spec_check_refuses_lines_with_copies_a_service_http_or_a_prediction"
+
+[[claim]]
+id = "c5"
+text = "compare judges flags by counts and Fisher's exact p-value"
+check = "test crates/ledgerbook/src/summary.rs::the_exact_test_gives_the_tea_tasting_p_value"

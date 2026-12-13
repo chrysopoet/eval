@@ -1,0 +1,7 @@
+area = "interfaces"
+needs = ["yufv", "3agf"]
+
+[[claim]]
+id = "c1"
+text = "measurement list shows each measurement's batch count and last batch"
+check = "test crates/ledgerbook-cli/tests/cli.rs::measurement_list_names_the_last_batch_of_a_spec_run"

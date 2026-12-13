@@ -1,0 +1,27 @@
+area = "design"
+needs = ["um53", "sf4c", "h4c4"]
+
+[[claim]]
+id = "c1"
+text = "A cell's copies run at the same time, and one run is recorded per repetition"
+check = "test crates/ledgerbook-runner/src/lib.rs::copies_run_at_the_same_time_and_one_run_is_recorded_per_repetition"
+
+[[claim]]
+id = "c2"
+text = "A number that some copies left out or gave in another unit is not combined"
+check = "test crates/ledgerbook-runner/src/lib.rs::a_number_some_copies_left_out_or_gave_in_another_unit_is_not_combined"
+
+[[claim]]
+id = "c3"
+text = "A failing copy fails the run, and the others are still combined"
+check = "test crates/ledgerbook-runner/src/lib.rs::a_copy_that_fails_fails_the_run_and_the_others_are_still_combined"
+
+[[claim]]
+id = "c4"
+text = "copies outside 1 to 64, or not a whole number, is refused"
+check = "test crates/ledgerbook-spec/src/lib.rs::copies_outside_1_to_64_or_not_whole_are_refused"
+
+[[claim]]
+id = "c5"
+text = "copies with a service, request or prediction is refused"
+check = "test crates/ledgerbook-spec/src/lib.rs::copies_refuse_a_service_a_request_and_a_prediction"

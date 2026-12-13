@@ -1,0 +1,17 @@
+area = "data"
+needs = ["jxhm"]
+
+[[claim]]
+id = "c1"
+text = "Data lives under the home directory's workspace folder, not in the workspace"
+check = "test crates/ledgerbook-cli/tests/cli.rs::a_workspace_stores_its_data_in_the_home_directory_under_its_name"
+
+[[claim]]
+id = "c2"
+text = "With no workspace, a command stops, names the init command, and creates nothing"
+check = "test crates/ledgerbook-cli/tests/cli.rs::without_a_workspace_commands_say_to_run_workroom_init_and_create_nothing"
+
+[[claim]]
+id = "c3"
+text = "An explicit --db file overrides the workspace and needs none"
+check = "test crates/ledgerbook-cli/tests/cli.rs::db_still_overrides_the_workspace_without_one"

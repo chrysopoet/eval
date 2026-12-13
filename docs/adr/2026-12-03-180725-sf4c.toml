@@ -1,0 +1,17 @@
+area = "data"
+needs = ["jxhm", "dz8c"]
+
+[[claim]]
+id = "c1"
+text = "An optional recorded_at_ms is kept as the run's own time in show output"
+check = "test crates/ledgerbook-cli/tests/cli.rs::a_run_measured_earlier_is_recorded_with_its_own_time"
+
+[[claim]]
+id = "c2"
+text = "The reader refuses times that are not whole milliseconds since 1970"
+check = "test crates/ledgerbook-json/src/lib.rs::a_time_that_is_not_whole_milliseconds_since_1970_is_refused"
+
+[[claim]]
+id = "c3"
+text = "The schema refuses every time the reader refuses"
+check = "test crates/ledgerbook-json/tests/properties.rs::the_schema_refuses_a_time_the_reader_refuses"

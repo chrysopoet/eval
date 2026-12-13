@@ -1,7 +1,0 @@
-adr = "t8dy"
-date = 2026-12-13
-title = "Data directories are 0700 and the store file is 0600"
-claims = ["c3"]
-commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
-run = "test crates/ledgerbook-cli/tests/cli.rs::the_data_directories_and_the_store_are_private_to_the_owner"
-verdict = "pass"

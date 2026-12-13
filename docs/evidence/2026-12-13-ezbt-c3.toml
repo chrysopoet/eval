@@ -1,7 +1,0 @@
-adr = "ezbt"
-date = 2026-12-13
-title = "A group whose every run failed is listed with no figures"
-claims = ["c3"]
-commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
-run = "test crates/ledgerbook-cli/tests/cli.rs::a_group_whose_every_run_failed_is_listed_and_not_compared"
-verdict = "pass"

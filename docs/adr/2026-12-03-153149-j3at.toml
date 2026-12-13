@@ -1,0 +1,12 @@
+area = "quality"
+needs = ["bdbx", "jxhm"]
+
+[[claim]]
+id = "c1"
+text = "list shows the newest 1,000 runs by default and says what it left out"
+check = "test crates/ledgerbook-cli/tests/cli.rs::list_shows_the_newest_1000_by_default_and_says_what_it_left_out"
+
+[[claim]]
+id = "c2"
+text = "The store returns no more runs than the limit"
+check = "test crates/ledgerbook-cli/tests/cli.rs::the_store_itself_holds_no_more_than_the_limit"

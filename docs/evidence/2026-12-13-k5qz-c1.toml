@@ -1,7 +1,0 @@
-adr = "k5qz"
-date = 2026-12-13
-title = "The runner refuses a prediction it cannot pair with a run before anything runs"
-claims = ["c1"]
-commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
-run = "test crates/ledgerbook-runner/src/lib.rs::a_prediction_the_runs_cannot_pair_is_refused_before_anything_runs"
-verdict = "pass"

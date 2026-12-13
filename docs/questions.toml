@@ -3,7 +3,7 @@
 
 [[question]]
 id = "Q1"
-concerns = "bdbx"
+adr = "bdbx"
 state = "open"
 text = '''
 **The relation to `weighhouse`.** Its planned role is close to layers 2 and 3. The split is decided when `weighhouse` is started. (From ADR bdbx.)
@@ -11,7 +11,7 @@ text = '''
 
 [[question]]
 id = "Q2"
-concerns = "dz8c"
+adr = "dz8c"
 state = "open"
 text = '''
 **Shell commands.** `run` starts a program directly. A pipeline needs `sh -c` written out by the caller, who is then responsible for it. (From ADR dz8c.)
@@ -19,7 +19,7 @@ text = '''
 
 [[question]]
 id = "Q3"
-concerns = "t8dy"
+adr = "t8dy"
 state = "open"
 text = '''
 **Access on Windows.** It is the default of the user's profile. A stricter access list is not set. (From ADR t8dy.)
@@ -27,7 +27,7 @@ text = '''
 
 [[question]]
 id = "Q4"
-concerns = "y52v"
+adr = "y52v"
 state = "open"
 text = '''
 **The organisation plan.** Its decision 4 and step 16 should link to this ADR once it is approved. Not changed in this draft. (From ADR y52v.)
@@ -35,7 +35,7 @@ text = '''
 
 [[question]]
 id = "Q5"
-concerns = "yufv"
+adr = "yufv"
 state = "open"
 text = '''
 **CSV output of `report`,** as hyperfine offers. Markdown and JSON cover what was needed. (From ADR yufv.)
@@ -43,7 +43,7 @@ text = '''
 
 [[question]]
 id = "Q6"
-concerns = "jmnq"
+adr = "jmnq"
 state = "open"
 text = '''
 **Time and memory of a many-run command.** Recording them once for the whole execution would need a place in the store for something that belongs to no run. (From ADR jmnq.)
@@ -51,7 +51,7 @@ text = '''
 
 [[question]]
 id = "Q7"
-concerns = "5zkz"
+adr = "5zkz"
 state = "open"
 text = '''
 **Which other workspaces are searched.** All workspaces under the chrysopoet workspaces folder, or only those the workroom lists for the same user. The proposal is the workroom list. (From ADR 5zkz.)
@@ -59,7 +59,7 @@ text = '''
 
 [[question]]
 id = "Q8"
-concerns = "5zkz"
+adr = "5zkz"
 state = "open"
 text = '''
 **Whether `measurement list` shows every batch by default** or only with a flag. The proposal is every batch, since the summary line already hides them. (From ADR 5zkz.)

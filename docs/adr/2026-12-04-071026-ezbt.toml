@@ -1,0 +1,18 @@
+area = "data"
+needs = ["um53", "5952"]
+amends = ["um53"]
+
+[[claim]]
+id = "c1"
+text = "summary and compare read only runs that did not fail, and count the failed runs as not passed"
+check = "test crates/ledgerbook/src/summary.rs::numbers_of_failed_runs_are_left_out_and_counted"
+
+[[claim]]
+id = "c2"
+text = "The all-runs choice reads every run, as before"
+check = "test crates/ledgerbook/src/summary.rs::all_runs_read_gives_what_it_gave_before"
+
+[[claim]]
+id = "c3"
+text = "A group whose every run failed is listed with no figures"
+check = "test crates/ledgerbook-cli/tests/cli.rs::a_group_whose_every_run_failed_is_listed_and_not_compared"

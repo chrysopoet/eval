@@ -1,0 +1,23 @@
+area = "design"
+needs = ["dz8c", "um53", "23x5"]
+amends = ["dz8c", "um53", "23x5"]
+
+[[claim]]
+id = "c1"
+text = "A run-lifetime service is started and stopped around every run"
+check = "test crates/ledgerbook-runner/src/lib.rs::a_run_lifetime_starts_and_stops_a_service_around_every_run"
+
+[[claim]]
+id = "c2"
+text = "The runner waits until the ready URL answers 2xx before the command runs"
+check = "test crates/ledgerbook-runner/src/lib.rs::the_runner_waits_until_the_ready_url_answers"
+
+[[claim]]
+id = "c3"
+text = "A service that never becomes ready makes its runs not passed, without running the command"
+check = "test crates/ledgerbook-runner/src/lib.rs::a_service_that_is_never_ready_makes_not_passed_runs_without_running_the_command"
+
+[[claim]]
+id = "c4"
+text = "Ctrl-C stops the command and the service and exits 130"
+check = "test crates/ledgerbook-cli/tests/cli.rs::ctrl_c_stops_the_command_and_the_service_and_exits_130"

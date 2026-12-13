@@ -1,0 +1,23 @@
+area = "design"
+needs = ["bdbx", "dz8c", "um53"]
+amends = ["um53"]
+
+[[claim]]
+id = "c1"
+text = "Every run records peak_memory, and a passing command with a URL records request times"
+check = "test crates/ledgerbook-cli/tests/cli.rs::a_spec_with_a_url_records_request_times_and_peak_memory"
+
+[[claim]]
+id = "c2"
+text = "A passing run's GET records http_first_byte and http_total"
+check = "test crates/ledgerbook-runner/src/lib.rs::a_passing_run_with_a_url_records_the_request_times"
+
+[[claim]]
+id = "c3"
+text = "A non-2xx HTTP status makes the run not passed and records no http_total"
+check = "test crates/ledgerbook-runner/src/lib.rs::a_status_outside_2xx_is_not_a_pass"
+
+[[claim]]
+id = "c4"
+text = "A run whose command did not pass makes no HTTP request"
+check = "test crates/ledgerbook-runner/src/lib.rs::a_request_is_made_only_after_a_command_that_passes"

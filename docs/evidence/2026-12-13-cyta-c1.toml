@@ -1,7 +1,0 @@
-adr = "cyta"
-date = 2026-12-13
-title = "Comparing a group with no figures is no_figures, not mixed_kinds"
-claims = ["c1"]
-commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
-run = "test crates/ledgerbook/src/summary.rs::a_group_with_no_figures_is_refused_as_no_figures_not_as_a_mix"
-verdict = "pass"

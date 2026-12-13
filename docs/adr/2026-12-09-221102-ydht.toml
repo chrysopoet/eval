@@ -1,0 +1,12 @@
+area = "quality"
+needs = ["xdnu", "anhs"]
+
+[[claim]]
+id = "c1"
+text = "tree_peak_footprint is recorded when sequester gives a figure, and absent otherwise"
+check = "test crates/ledgerbook-runner/src/lib.rs::the_tree_footprint_of_a_command_is_recorded_when_sequester_gives_it"
+
+[[claim]]
+id = "c2"
+text = "tree_peak_footprint is not recorded when sequester gives none"
+check = "test crates/ledgerbook-runner/src/lib.rs::the_tree_footprint_is_not_recorded_when_sequester_gives_none"

@@ -1,7 +1,0 @@
-adr = "23x5"
-date = 2026-12-13
-title = "A non-2xx HTTP status makes the run not passed and records no http_total"
-claims = ["c3"]
-commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
-run = "test crates/ledgerbook-runner/src/lib.rs::a_status_outside_2xx_is_not_a_pass"
-verdict = "pass"

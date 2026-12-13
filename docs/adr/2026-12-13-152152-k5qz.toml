@@ -1,0 +1,13 @@
+area = "quality"
+needs = ["um53", "s8f8"]
+amends = ["s8f8"]
+
+[[claim]]
+id = "c1"
+text = "The runner refuses a prediction it cannot pair with a run before anything runs"
+check = "test crates/ledgerbook-runner/src/lib.rs::a_prediction_the_runs_cannot_pair_is_refused_before_anything_runs"
+
+[[claim]]
+id = "c2"
+text = "Prediction names are unique and none is measured by another"
+check = "test crates/ledgerbook-spec/src/lib.rs::prediction_names_are_unique_and_none_is_measured_by_another"

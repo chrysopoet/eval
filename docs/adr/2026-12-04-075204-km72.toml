@@ -1,0 +1,8 @@
+area = "design"
+needs = ["ezbt", "cyta"]
+amends = ["cyta"]
+
+[[claim]]
+id = "c1"
+text = "A group with only text cannot be compared"
+check = "test crates/ledgerbook/src/summary.rs::an_observation_carried_only_as_text_cannot_be_compared"

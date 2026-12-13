@@ -1,0 +1,13 @@
+area = "interfaces"
+needs = ["tgwx", "mw52", "n462"]
+amends = ["tgwx", "mw52", "n462"]
+
+[[claim]]
+id = "c1"
+text = "Without a workspace, a command names workroom init and creates nothing"
+check = "test crates/ledgerbook-cli/tests/cli.rs::without_a_workspace_commands_say_to_run_workroom_init_and_create_nothing"
+
+[[claim]]
+id = "c2"
+text = "A workspace renamed by workroom keeps ledgerbook's data"
+check = "test crates/ledgerbook-cli/tests/cli.rs::a_workspace_renamed_with_workroom_keeps_ledgerbooks_data"

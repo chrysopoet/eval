@@ -1,0 +1,23 @@
+area = "data"
+needs = ["srxx", "s8f8"]
+amends = ["s8f8"]
+
+[[claim]]
+id = "c1"
+text = "service_peak_footprint is recorded only with a run lifetime, and only where the port gives it"
+check = "test crates/ledgerbook-runner/src/lib.rs::the_footprint_of_a_service_is_recorded_with_a_run_lifetime_when_the_port_gives_it"
+
+[[claim]]
+id = "c2"
+text = "A body_file is read with its placeholders filled in and its path recorded"
+check = "test crates/ledgerbook-runner/src/lib.rs::a_body_file_is_read_with_its_placeholders_filled_in_and_its_path_recorded"
+
+[[claim]]
+id = "c3"
+text = "A missing or oversized body file fails the run and says why"
+check = "test crates/ledgerbook-runner/src/lib.rs::a_missing_or_oversized_body_file_fails_the_run_and_says_why"
+
+[[claim]]
+id = "c4"
+text = "body_file with a body, or without POST, is refused"
+check = "test crates/ledgerbook-spec/src/lib.rs::a_body_file_with_a_body_or_without_post_is_refused"

@@ -1,7 +1,0 @@
-adr = "um53"
-date = 2026-12-13
-title = "A grid over the limit is refused before it is built"
-claims = ["c2"]
-commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
-run = "test crates/ledgerbook-spec/src/lib.rs::a_grid_over_the_limit_is_refused_before_it_is_built"
-verdict = "pass"

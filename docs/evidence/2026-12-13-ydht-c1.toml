@@ -1,7 +1,0 @@
-adr = "ydht"
-date = 2026-12-13
-title = "tree_peak_footprint is recorded when sequester gives a figure, and absent otherwise"
-claims = ["c1"]
-commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
-run = "test crates/ledgerbook-runner/src/lib.rs::the_tree_footprint_of_a_command_is_recorded_when_sequester_gives_it"
-verdict = "pass"

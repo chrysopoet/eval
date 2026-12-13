@@ -1,7 +1,0 @@
-adr = "jmnq"
-date = 2026-12-13
-title = "A failed execution keeps its runs and adds one that did not pass"
-claims = ["c3"]
-commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
-run = "test crates/ledgerbook-runner/src/lib.rs::a_failed_execution_keeps_its_runs_and_adds_one_that_did_not_pass"
-verdict = "pass"

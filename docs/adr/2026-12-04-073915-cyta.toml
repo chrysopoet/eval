@@ -1,0 +1,8 @@
+area = "interfaces"
+needs = ["5952", "ezbt"]
+amends = ["ezbt"]
+
+[[claim]]
+id = "c1"
+text = "Comparing a group with no figures is no_figures, not mixed_kinds"
+check = "test crates/ledgerbook/src/summary.rs::a_group_with_no_figures_is_refused_as_no_figures_not_as_a_mix"

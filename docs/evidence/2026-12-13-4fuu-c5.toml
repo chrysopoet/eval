@@ -1,7 +1,0 @@
-adr = "4fuu"
-date = 2026-12-13
-title = "copies with a service, request or prediction is refused"
-claims = ["c5"]
-commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
-run = "test crates/ledgerbook-spec/src/lib.rs::copies_refuse_a_service_a_request_and_a_prediction"
-verdict = "pass"

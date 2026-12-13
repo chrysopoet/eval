@@ -62,7 +62,7 @@ verdict: qwen is better, and the spreads do not overlap
 ## Explore further
 
 - **Commands and formats:** `ledgerbook --help` lists the commands, and `ledgerbook schema` prints every format and error code.
-- **Decisions and parts:** the design is in [`docs/adr/`](docs/adr/), starting with [ADR bdbx](docs/adr/1-product/bdbx-ledgerbook-product.md). Each crate in [`crates/`](crates/) has its own README.
+- **Decisions and parts:** the design is in [`docs/adr/`](docs/adr/), starting with [ADR bdbx](docs/adr/2026-12-03-095415-bdbx-ledgerbook-product.md). Each crate in [`crates/`](crates/) has its own README.
 
 ## License
 
