@@ -7,7 +7,7 @@ use crate::error::{RecordError, StoreError};
 
 /// Storage for runs. Runs are never overwritten. Callers record through [`record`], which checks
 /// the run first; `insert` stores what it is given. A run may be removed, and tagged, by an explicit
-/// request (ADR 0026); its tags are kept apart from it, so a run itself never changes.
+/// request (ADR yufv); its tags are kept apart from it, so a run itself never changes.
 pub trait RunStore {
     /// Stores a run and returns the identity the store gave it. A stored run is never replaced.
     fn insert(&mut self, data: RunData) -> Result<RunId, StoreError>;
@@ -27,7 +27,7 @@ pub trait RunStore {
     fn tags_of(&self, id: RunId) -> Result<BTreeSet<String>, StoreError>;
     /// Calls `visit` with each run that matches the filter, oldest first, as [`RunStore::list`]
     /// would give them, its limit included. A store that can read one run at a time does, so a
-    /// caller that keeps less than the runs reads a large store in little memory (ADR 0027). The
+    /// caller that keeps less than the runs reads a large store in little memory (ADR 3agf). The
     /// default reads `list`.
     fn scan(&self, filter: &Filter, visit: &mut dyn FnMut(&Run)) -> Result<(), StoreError> {
         for run in self.list(filter)? {
@@ -49,7 +49,7 @@ pub struct Filter {
     /// At most this many runs: the newest that match, still listed oldest first. A store reads no
     /// more than it returns, so a limit bounds the memory a listing uses.
     pub limit: Option<usize>,
-    /// Runs that carry any of these tags are left out (ADR 0026). The store applies it, since a
+    /// Runs that carry any of these tags are left out (ADR yufv). The store applies it, since a
     /// run's tags are kept apart from it.
     pub without_tags: Vec<String>,
 }

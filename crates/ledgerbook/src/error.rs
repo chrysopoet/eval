@@ -114,7 +114,7 @@ pub enum SummaryError {
     /// A group to compare has no figures of this observation at all: every run was left out, or
     /// none carries it. Not a mix of kinds.
     NoFigures(String),
-    /// The observation is carried only as text, which cannot be compared at all (ADR 0030).
+    /// The observation is carried only as text, which cannot be compared at all (ADR jmnq).
     NotNumeric(String),
 }
 
@@ -151,7 +151,7 @@ impl fmt::Display for SummaryError {
 
 impl std::error::Error for SummaryError {}
 
-/// A name a caller gave that the store does not hold (ADR 0027). Each case carries the names that
+/// A name a caller gave that the store does not hold (ADR 3agf). Each case carries the names that
 /// are there, sorted, so the caller can choose one.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LookupError {

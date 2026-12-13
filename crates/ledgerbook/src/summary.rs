@@ -158,11 +158,11 @@ pub struct SpreadComparison {
     pub signed_difference: Option<f64>,
 }
 
-/// The p-value at or below which two shares of true are said to differ (ADR 0030). It is
+/// The p-value at or below which two shares of true are said to differ (ADR jmnq). It is
 /// benchstat's default, and has no setting.
 pub const SIGNIFICANCE: f64 = 0.05;
 
-/// How two groups of flags compare (ADR 0030): their counts, their shares of true, and the chance
+/// How two groups of flags compare (ADR jmnq): their counts, their shares of true, and the chance
 /// of a split as uneven as theirs if they shared one rate.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FlagComparison {
@@ -189,7 +189,7 @@ pub struct FlagComparison {
 pub enum GroupComparison {
     /// Two groups of numbers, or two of predictions: by their spreads.
     Spread(SpreadComparison),
-    /// Two groups of flags: by their counts (ADR 0030).
+    /// Two groups of flags: by their counts (ADR jmnq).
     Flags(FlagComparison),
 }
 
@@ -231,7 +231,7 @@ pub fn fisher_exact(true_a: usize, runs_a: usize, true_b: usize, runs_b: usize) 
     p.clamp(0.0, 1.0)
 }
 
-/// Compares two groups' flags (ADR 0030).
+/// Compares two groups' flags (ADR jmnq).
 pub fn compare_flags(a: &FlagSummary, b: &FlagSummary) -> FlagComparison {
     let rate = |flags: &FlagSummary| flags.passed as f64 / flags.total as f64 * 100.0;
     let (rate_a, rate_b) = (rate(a), rate(b));
@@ -255,7 +255,7 @@ pub fn compare_flags(a: &FlagSummary, b: &FlagSummary) -> FlagComparison {
 }
 
 /// Compares two groups of one observation: numbers with numbers, predictions with predictions, and
-/// flags with flags (ADR 0030). A group with no figures is refused as `NoFigures`, and two groups
+/// flags with flags (ADR jmnq). A group with no figures is refused as `NoFigures`, and two groups
 /// of different kinds as `MixedKinds`.
 pub fn compare_groups(
     observation: &str,
@@ -361,7 +361,7 @@ pub struct FlagSummary {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-/// How many runs of a group gave one text (ADR 0034).
+/// How many runs of a group gave one text (ADR d4x4).
 pub struct TextCount {
     /// The text.
     pub value: String,
@@ -370,7 +370,7 @@ pub struct TextCount {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-/// The texts of one observation in a group (ADR 0034).
+/// The texts of one observation in a group (ADR d4x4).
 pub struct TextSummary {
     /// How many runs gave a text.
     pub total: usize,
@@ -392,7 +392,7 @@ pub struct GroupSummary {
     pub number: Option<NumberSummary>,
     /// The flags, when the observation is a flag.
     pub flags: Option<FlagSummary>,
-    /// The counted texts, when the observation is text (ADR 0034).
+    /// The counted texts, when the observation is text (ADR d4x4).
     pub texts: Option<TextSummary>,
     /// The errors of the predictions, when the observation is a predicted value.
     pub predicted: Option<PredictedSummary>,
@@ -422,7 +422,7 @@ const PASSED: &str = "passed";
 
 /// Summarises one observation of the given runs, one line per group. `which` says whether runs
 /// that failed are read ([`Runs`]). Runs that do not carry the observation are skipped. A text
-/// observation is counted: each distinct text with the runs that gave it (ADR 0034).
+/// observation is counted: each distinct text with the runs that gave it (ADR d4x4).
 /// A group whose every run was left out is listed with no figures and its `not_passed` count.
 /// Mixed units or kinds in one group are an error, not a guess.
 pub fn summarise(
@@ -578,8 +578,8 @@ fn text_summary(counts: BTreeMap<&str, usize>) -> TextSummary {
     }
 }
 
-/// Summarises every observation of the given runs (ADR 0027): one entry per name, in the order the
-/// names first appear, each as [`summarise`] gives it, text included (ADR 0034). The first
+/// Summarises every observation of the given runs (ADR 3agf): one entry per name, in the order the
+/// names first appear, each as [`summarise`] gives it, text included (ADR d4x4). The first
 /// observation that cannot be summarised is the error.
 pub fn summarise_all(
     runs: &[Run],

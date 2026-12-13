@@ -11,4 +11,4 @@ Test support for ledgerbook. Other components use it as a dev-dependency; nothin
 | `property` | Checks a property over generated values, with a fixed seed, so the values are the same on every run and a failure can be replayed |
 | `generate` | Generators for property tests: finite numbers with the extremes, valid names, and runs that satisfy every rule |
 
-A new store adapter passes `run_store_contract` before it is used ([ADR 0002](../../docs/adr/0002-storage-and-layout.md)).
+A new store adapter passes `run_store_contract` before it is used ([ADR jxhm](../../docs/adr/4-data/jxhm-storage-and-layout.md)).

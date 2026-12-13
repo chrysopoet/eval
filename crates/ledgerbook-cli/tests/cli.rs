@@ -1174,7 +1174,7 @@ fn spec_run_records_every_recorded_run_and_no_warm_up_run() {
     assert!(stdout(&shown).contains("cache=cold"), "{}", stdout(&shown));
 }
 
-/// A command that prints a run on each line (ADR 0030) is recorded one run per line, with no
+/// A command that prints a run on each line (ADR jmnq) is recorded one run per line, with no
 /// process time or memory, and its warm-up lines are not recorded.
 #[cfg(unix)]
 #[test]
@@ -1271,7 +1271,7 @@ impl Store {
     }
 }
 
-/// Two groups of flags are compared by their counts, with Fisher's exact test (ADR 0030).
+/// Two groups of flags are compared by their counts, with Fisher's exact test (ADR jmnq).
 #[test]
 fn compare_of_flags_gives_the_counts_the_rates_and_the_p_value() {
     let store = Store::new("compare-flags");
@@ -1349,7 +1349,7 @@ fn compare_of_flags_gives_the_counts_the_rates_and_the_p_value() {
     );
 }
 
-/// A flag is not compared with a number, and text is not compared at all (ADR 0030).
+/// A flag is not compared with a number, and text is not compared at all (ADR jmnq).
 #[test]
 fn compare_refuses_a_flag_against_a_number_and_any_text() {
     let store = Store::new("compare-kinds");
@@ -1440,7 +1440,7 @@ fn spec_errors_have_their_own_codes_and_exit_2() {
         stderr(&large)
     );
 
-    // The string form of http was removed; the error names the table form (ADR 0015).
+    // The string form of http was removed; the error names the table form (ADR s8f8).
     let string_form = dir.join("string-http.toml");
     std::fs::write(
         &string_form,
@@ -1816,7 +1816,7 @@ mod services {
         }
     }
 
-    /// The golden case of ADR 0015: a service with a run lifetime and no command, a POST to it, and
+    /// The golden case of ADR s8f8: a service with a run lifetime and no command, a POST to it, and
     /// a predictor of the service's memory, read back with summary.
     #[test]
     fn a_spec_without_a_command_checks_a_prediction_of_the_memory_of_its_service() {
@@ -2112,7 +2112,7 @@ fn every_observation_a_spec_run_records_is_listed_by_the_schema() {
     assert_eq!(combined, 4 * suffixes.len(), "each run combines prompt_ms");
 }
 
-/// The output of a tool that prints JSON of its own, read by `[[observe]]` (ADR 0025).
+/// The output of a tool that prints JSON of its own, read by `[[observe]]` (ADR z86k).
 const TOOL_JSON: &str = r#"{"memory":{"peak":12.5},"ok":true,"tool":{"version":"1.2"}}"#;
 
 const OBSERVE: &str = "[[observe]]\nname = \"peak\"\npointer = \"/memory/peak\"\nunit = \"MiB\"\nbetter = \"lower\"\n[[observe]]\nname = \"ok\"\npointer = \"/ok\"\nkind = \"flag\"\n[[observe]]\nname = \"tool_version\"\npointer = \"/tool/version\"\nkind = \"text\"\n";
@@ -2304,7 +2304,7 @@ mod security {
             .any(|window| window == text.as_bytes())
     }
 
-    /// A secret passed as an argument of `run` is not stored, and no output shows it (ADR 0009).
+    /// A secret passed as an argument of `run` is not stored, and no output shows it (ADR t8dy).
     #[test]
     fn a_secret_argument_of_run_is_neither_stored_nor_shown() {
         let store = Store::new("secret-argument");
@@ -2715,7 +2715,7 @@ mod list_limit {
     }
 }
 
-// ---- the workflow of ADR 0026 ----
+// ---- the workflow of ADR yufv ----
 
 /// Runs a spec and returns its batch, from the JSON answer.
 fn spec_batch(store: &Store, spec: &std::path::Path) -> String {
@@ -2983,7 +2983,7 @@ fn a_background_run_is_followed_with_status_until_it_ends() {
     let _ = std::fs::remove_dir_all(jobs);
 }
 
-// ---- ADR 0027: what a store holds, wrong names, and plain text ----
+// ---- ADR 3agf: what a store holds, wrong names, and plain text ----
 
 /// A store with two measurements: `m` with runs that passed and failed in groups `a` and `b`, and
 /// `other` with one run.
@@ -3295,7 +3295,7 @@ fn a_report_without_a_baseline_has_no_column_against_one() {
     assert_eq!(text, "g\tn=1\tmedian=1\trange=1–1\tms\n");
 }
 
-/// ADR 0028: drift is judged from eight numbers or more, and its size is given.
+/// ADR qwvm: drift is judged from eight numbers or more, and its size is given.
 #[test]
 fn a_report_flags_drift_from_eight_numbers_with_its_size() {
     let store = Store::new("report-drift");

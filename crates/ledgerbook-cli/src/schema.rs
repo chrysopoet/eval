@@ -46,7 +46,7 @@ pub fn document() -> Json {
             "measurement_list": measurement_list(),
             "compare": { "type": "object", "required": ["observation", "a", "b", "kind", "difference", "within_spread", "better", "signed_difference", "rate_a", "rate_b", "p_value", "larger"],
                 "additionalProperties": false,
-                "description": "Numbers and predictions are compared by their spreads; flags by their counts, with Fisher's exact test, two-sided, which takes each run as independent (ADR 0030). The fields of the other kind are null.",
+                "description": "Numbers and predictions are compared by their spreads; flags by their counts, with Fisher's exact test, two-sided, which takes each run as independent (ADR jmnq). The fields of the other kind are null.",
                 "properties": {
                     "observation": { "type": "string" },
                     "a": { "$ref": "#/$defs/group" },
@@ -62,7 +62,7 @@ pub fn document() -> Json {
                     "larger": { "type": ["string", "null"], "description": "For flags: the group with the larger share of true when p_value is at most 0.05; null when it is above, within the noise." },
                 } },
             "report": { "type": "object", "required": ["observation", "baseline", "rows"], "additionalProperties": false,
-                "description": "One row per group (ADR 0026): the group's summary as summary gives it, and against the baseline the difference of medians in percent of the baseline's median and whether the spreads overlap; null for the baseline, without a baseline, or without numbers. drifted: whether the earlier and later halves of the group's numbers, by time, do not overlap; null with fewer than eight numbers, too few to tell. drift_percent: the later half's median minus the earlier half's, in percent of the earlier median; null when drifted is, or the earlier median is 0.",
+                "description": "One row per group (ADR yufv): the group's summary as summary gives it, and against the baseline the difference of medians in percent of the baseline's median and whether the spreads overlap; null for the baseline, without a baseline, or without numbers. drifted: whether the earlier and later halves of the group's numbers, by time, do not overlap; null with fewer than eight numbers, too few to tell. drift_percent: the later half's median minus the earlier half's, in percent of the earlier median; null when drifted is, or the earlier median is 0.",
                 "properties": {
                     "observation": { "type": "string" },
                     "baseline": nullable(json!({ "type": "string" })),
@@ -96,7 +96,7 @@ pub fn document() -> Json {
     })
 }
 
-/// The output of `measurement list` (ADR 0027).
+/// The output of `measurement list` (ADR 3agf).
 fn measurement_list() -> Json {
     let nullable = |schema: Json| json!({ "anyOf": [{ "type": "null" }, schema] });
     json!({ "type": "object", "required": ["measurements"], "additionalProperties": false,
@@ -163,7 +163,7 @@ fn definitions() -> Json {
                 "measurement": { "type": "string" },
                 "warmup": { "type": "integer" },
                 "repeat": { "type": "integer" },
-                "output": { "enum": ["one", "lines"], "description": "What the command prints: one run, or one on each line (ADR 0030)." },
+                "output": { "enum": ["one", "lines"], "description": "What the command prints: one run, or one on each line (ADR jmnq)." },
                 "recorded_runs": { "type": ["integer", "null"], "description": "repeat times the number of cells. Null with output lines, where it is the number of lines the command prints." },
                 "cells": { "type": "array", "items": { "type": "object", "required": ["params", "group", "command", "service", "copies", "predictions", "prepare", "cleanup", "env"],
                     "additionalProperties": false,
@@ -175,8 +175,8 @@ fn definitions() -> Json {
                         "copies": nullable(json!({ "type": "integer", "minimum": 1, "description": "How many copies of the command each run of the cell starts at once; null without copies." })),
                         "predictions": { "type": "object", "description": "Each prediction's predictor, by its name.",
                             "additionalProperties": { "type": "array", "items": { "type": "string" } } },
-                        "prepare": nullable(json!({ "type": "array", "items": { "type": "string" }, "description": "The untimed step before each run (ADR 0026)." })),
-                        "cleanup": nullable(json!({ "type": "array", "items": { "type": "string" }, "description": "The untimed step after each run (ADR 0026)." })),
+                        "prepare": nullable(json!({ "type": "array", "items": { "type": "string" }, "description": "The untimed step before each run (ADR yufv)." })),
+                        "cleanup": nullable(json!({ "type": "array", "items": { "type": "string" }, "description": "The untimed step after each run (ADR yufv)." })),
                         "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "The variables of the cell's command and steps." },
                     } } },
             } },
@@ -187,10 +187,10 @@ fn definitions() -> Json {
                     "properties": { "id": { "type": "integer" }, "cell": { "type": "integer" }, "passed": { "type": "boolean" } } } },
                 "passed": { "type": "integer" },
                 "not_passed": { "type": "integer" },
-                "batch": { "type": "string", "description": "The batch of these runs (ADR 0026), the condition batch of each; --batch selects them." },
+                "batch": { "type": "string", "description": "The batch of these runs (ADR yufv), the condition batch of each; --batch selects them." },
             } },
         "job": { "type": "object", "required": ["id", "spec", "log", "started_ms", "state", "exit", "last", "passed", "not_passed"], "additionalProperties": false,
-            "description": "A job of `spec run --background` (ADR 0026).",
+            "description": "A job of `spec run --background` (ADR yufv).",
             "properties": {
                 "id": { "type": "string" },
                 "spec": { "type": "string", "description": "The spec file's path." },
@@ -227,7 +227,7 @@ fn definitions() -> Json {
                 "recorded_at_ms": { "type": "integer" },
                 "conditions": { "type": "object", "additionalProperties": { "type": "string" } },
                 "observations": { "type": "array", "items": { "$ref": "#/$defs/observation" } },
-                "tags": { "type": "array", "items": { "type": "string" }, "description": "The run's tags (ADR 0026), in order. Always present in list and show." },
+                "tags": { "type": "array", "items": { "type": "string" }, "description": "The run's tags (ADR yufv), in order. Always present in list and show." },
             } },
         "error_spread": { "type": "object", "required": ["min", "median", "max"], "additionalProperties": false,
             "properties": { "min": { "type": "number" }, "median": { "type": "number" }, "max": { "type": "number" } } },
@@ -243,7 +243,7 @@ fn definitions() -> Json {
                 "flags": nullable(json!({ "type": "object", "required": ["passed", "total"], "additionalProperties": false,
                     "properties": { "passed": { "type": "integer" }, "total": { "type": "integer" } } })),
                 "texts": nullable(json!({ "type": "object", "required": ["total", "values"], "additionalProperties": false,
-                    "description": "For a text observation (ADR 0034): how many runs gave a text, and every distinct text with the runs that gave it, the largest count first, then by text.",
+                    "description": "For a text observation (ADR d4x4): how many runs gave a text, and every distinct text with the runs that gave it, the largest count first, then by text.",
                     "properties": {
                         "total": { "type": "integer" },
                         "values": { "type": "array", "items": { "type": "object", "required": ["value", "count"], "additionalProperties": false,

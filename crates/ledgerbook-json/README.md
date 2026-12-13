@@ -19,7 +19,7 @@ The JSON form of a run: what `record` and `run` read, what `show` prints, and ho
 |---|---|---|
 | `measurement` | yes | A name |
 | `group` | no | A name; runs that repeat one measurement share it |
-| `recorded_at_ms` | no | When the run was measured, in whole milliseconds since 1970, not negative, for a run recorded later, such as an import ([ADR 0013](../../docs/adr/0013-a-run-keeps-its-own-time.md)). Without it, the time it is recorded |
+| `recorded_at_ms` | no | When the run was measured, in whole milliseconds since 1970, not negative, for a run recorded later, such as an import ([ADR sf4c](../../docs/adr/4-data/sf4c-a-run-keeps-its-own-time.md)). Without it, the time it is recorded |
 | `conditions` | no | An object whose values are strings |
 | `observations` | yes | A list of observations |
 

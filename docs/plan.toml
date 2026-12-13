@@ -1,0 +1,87 @@
+# What is left to do. Work, not decisions: the decisions are in docs/adr/, what is built is in the README,
+# and the open decisions are in docs/questions.toml.
+#
+# One [[item]] for each piece of work. An item is removed when its work is done.
+#
+# horizon  "next": the order of work now.  "later": designed, not started.
+
+[[item]]
+id = "windows-ci-memory"
+horizon = "next"
+title = "The Windows memory code is checked by the Windows CI job only"
+adr = ["23x5"]
+design = '''
+The Windows memory code is compiled and tested only by the Windows CI job. The developer's Mac has no Windows target installed, so it cannot be compiled there. Check that the CI job runs it on each change.
+'''
+
+[[item]]
+id = "streaming-summary"
+horizon = "later"
+title = "Measure whether a streaming summary is needed"
+adr = ["j3at"]
+design = '''
+The memory of `summary` is linear in the runs that match. Change it only when a measurement shows it matters.
+'''
+
+[[item]]
+id = "smaller-run-memory"
+horizon = "later"
+title = "Measure the memory of a small run"
+adr = ["j3at"]
+design = '''
+A run of three observations takes 8.5 KB. Not worth reducing while the default is bounded; measure before deciding.
+'''
+
+[[item]]
+id = "graceful-stop-windows"
+horizon = "later"
+title = "A graceful stop on Windows"
+adr = ["srxx"]
+design = '''
+The job is terminated at once on Windows. A graceful stop is not built.
+'''
+
+[[item]]
+id = "children-when-parent-dies"
+horizon = "later"
+title = "Signal the children when the parent is killed"
+adr = ["srxx"]
+design = '''
+Linux can ask for children to be signalled when their parent dies. Not used yet.
+'''
+
+[[item]]
+id = "runner-time-limit"
+horizon = "later"
+title = "Time limit for a command"
+adr = ["dz8c"]
+design = '''
+Not set. The limit belongs with the runner, where a fault-injection test double can test it.
+'''
+
+[[item]]
+id = "cell-limit-evidence"
+horizon = "later"
+title = "Set the cell limit from evidence"
+adr = ["um53"]
+design = '''
+1000 is a first guess; it changes with evidence.
+'''
+
+[[item]]
+id = "memory-unit-evidence"
+horizon = "later"
+title = "Confirm the memory unit from evidence"
+adr = ["23x5"]
+design = '''
+MiB is the first choice; it changes with evidence.
+'''
+
+[[item]]
+id = "pair-runs-by-condition"
+horizon = "later"
+title = "Pair the runs of two groups by a named condition"
+adr = ["jmnq"]
+design = '''
+Runs that are not independent could be compared by pairing them on a named condition. Needs the condition named and a different test.
+'''

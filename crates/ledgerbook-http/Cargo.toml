@@ -8,10 +8,10 @@ publish.workspace = true
 [dependencies]
 ledgerbook-runner = { path = "../ledgerbook-runner" }
 # 3.6 or later: its TLS uses rustls's aws-lc-rs provider, which offers the post-quantum hybrid
-# key exchange X25519MLKEM768 first (ADR 0029). 3.5 used the ring provider, which has none.
+# key exchange X25519MLKEM768 first (ADR 9fre). 3.5 used the ring provider, which has none.
 ureq = "3.6"
 
 [dev-dependencies]
-# A local TLS server for the test of the key exchange the client negotiates (ADR 0029).
+# A local TLS server for the test of the key exchange the client negotiates (ADR 9fre).
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std"] }

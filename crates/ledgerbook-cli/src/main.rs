@@ -338,7 +338,7 @@ fn main() -> ExitCode {
             (error.exit_code(), ExitCode::from(error.exit_code()))
         }
     };
-    // A background job (ADR 0026) says that it ended, and how.
+    // A background job (ADR yufv) says that it ended, and how.
     jobs::finish_if_job(code);
     exit
 }
@@ -404,7 +404,7 @@ fn parse_failure(error: clap::Error, as_json: bool) -> ExitCode {
 }
 
 /// clap's message as one line: every line before its `Usage:` and its hints, joined, so the
-/// argument it names is kept (ADR 0027).
+/// argument it names is kept (ADR 3agf).
 fn usage_message(rendered: &str) -> String {
     let lines: Vec<&str> = rendered
         .lines()
@@ -677,7 +677,7 @@ fn no_such_group<'a>(key: &str, groups: impl Iterator<Item = &'a GroupSummary>) 
 }
 
 /// Why an answer is empty: a name the store does not hold is an error, with the names it does
-/// (the core's check); otherwise the filters left no run, which standard error says (ADR 0027).
+/// (the core's check); otherwise the filters left no run, which standard error says (ADR 3agf).
 fn explain_empty(
     store: &impl RunStore,
     filter: &FilterArgs,
@@ -790,7 +790,7 @@ fn confirmed(count: usize) -> Result<bool, CliError> {
 }
 
 /// How many runs `list` shows unless told otherwise. Listing every run of a large store holds all of
-/// them in memory: 934 MiB at 100,000 runs (ADR 0010).
+/// them in memory: 934 MiB at 100,000 runs (ADR j3at).
 const DEFAULT_LIST_LIMIT: usize = 1000;
 
 /// The actions on specs.
@@ -924,7 +924,7 @@ fn runner_error(error: RunnerError) -> CliError {
 const READY_POLL: Duration = Duration::from_millis(100);
 
 /// A flag that is set when the user interrupts with Ctrl-C (or the process is asked to end). The
-/// commands that start programs watch it, stop what they started, and exit 130 (ADR 0008).
+/// commands that start programs watch it, stop what they started, and exit 130 (ADR srxx).
 fn interrupt_flag() -> Arc<AtomicBool> {
     let flag = Arc::new(AtomicBool::new(false));
     let set = flag.clone();

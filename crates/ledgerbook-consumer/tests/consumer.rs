@@ -370,7 +370,7 @@ fn copies_of_a_tool_that_prints_its_own_json_are_run_together_and_read_back_by_g
     .expect("one copy and three copies compare");
 }
 
-/// A product that times a command whose output is not a run (ADR 0032): with `output = "none"`
+/// A product that times a command whose output is not a run (ADR anhs): with `output = "none"`
 /// the libraries discard what it prints and keep what the runner measures, and the run passes.
 #[test]
 fn a_command_whose_output_is_not_read_is_timed_and_passes() {
@@ -407,7 +407,7 @@ fn a_command_whose_output_is_not_read_is_timed_and_passes() {
         .iter()
         .map(|o| o.name.as_str())
         .collect();
-    // On macOS the real system also gives the command's process-tree footprint (ADR 0033).
+    // On macOS the real system also gives the command's process-tree footprint (ADR ydht).
     let expected: &[&str] = if cfg!(target_os = "macos") {
         &["wall_time", "passed", "peak_memory", "tree_peak_footprint"]
     } else {
@@ -418,7 +418,7 @@ fn a_command_whose_output_is_not_read_is_timed_and_passes() {
     assert_eq!(wall[0].runs, 2);
 }
 
-/// A product that runs many cases in one process (ADR 0030): its tool loads once and prints one
+/// A product that runs many cases in one process (ADR jmnq): its tool loads once and prints one
 /// result on each line. The spec's `output = "lines"` records each line as a run while the tool
 /// runs, keeps the runs of a tool stopped at its limit, adds a run that did not pass for a tool
 /// that fails, and the pass rates of two groups are compared by their counts.
@@ -522,7 +522,7 @@ fn a_tool_that_prints_a_run_on_each_line_is_recorded_one_run_per_line() {
     );
 }
 
-/// A product that measures in sittings (ADR 0026): it runs a spec twice, interleaved, with an untimed
+/// A product that measures in sittings (ADR yufv): it runs a spec twice, interleaved, with an untimed
 /// step before each run, reads back the last batch only, gets a report against a baseline, tags the
 /// runs of a mistaken batch, and removes them, all through the libraries.
 #[test]
@@ -591,7 +591,7 @@ fn a_product_runs_batches_reports_the_last_and_takes_a_mistake_back() {
     assert_eq!(store.list(&Filter::default()).unwrap().len(), 4);
 }
 
-/// A product that comes to a store it did not fill (ADR 0027): it runs a spec under a batch made by
+/// A product that comes to a store it did not fill (ADR 3agf): it runs a spec under a batch made by
 /// the core's rule, asks what the store holds, finds the names to read back, is told which names are
 /// there when it asks for one that is not, and summarises every observation, all through the
 /// libraries.
@@ -667,7 +667,7 @@ fn a_product_learns_what_a_store_holds_and_is_told_the_names_that_exist() {
 }
 
 /// A product that records how each run ended, as text, reads back how many runs of each group
-/// ended each way (ADR 0034).
+/// ended each way (ADR d4x4).
 #[test]
 fn texts_are_counted_per_group_through_the_library() {
     let machine = Machine::new("texts");
