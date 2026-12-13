@@ -1,0 +1,7 @@
+adr = "jxhm"
+date = 2026-12-13
+title = "A store file with a newer schema version is refused and left unchanged"
+claims = ["c1"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook-sqlite/src/lib.rs::a_newer_schema_is_refused_not_changed"
+verdict = "pass"

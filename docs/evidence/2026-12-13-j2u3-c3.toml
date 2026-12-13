@@ -1,0 +1,7 @@
+adr = "j2u3"
+date = 2026-12-13
+title = "A missing or oversized body file fails the run and says why"
+claims = ["c3"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook-runner/src/lib.rs::a_missing_or_oversized_body_file_fails_the_run_and_says_why"
+verdict = "pass"

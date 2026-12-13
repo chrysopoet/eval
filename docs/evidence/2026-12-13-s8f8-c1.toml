@@ -1,0 +1,7 @@
+adr = "s8f8"
+date = 2026-12-13
+title = "service_peak_memory is recorded with a run lifetime, and not with a cell lifetime"
+claims = ["c1"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook-runner/src/lib.rs::the_peak_memory_of_a_service_is_recorded_only_with_a_run_lifetime"
+verdict = "pass"

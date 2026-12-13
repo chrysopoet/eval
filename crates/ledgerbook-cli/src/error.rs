@@ -62,7 +62,7 @@ pub enum CliError {
     /// A group to compare has no figures of the observation: its name, and how many of its runs
     /// were left out because they did not pass.
     NoFigures(String, usize),
-    /// What a spec runs once before its first run failed (ADR 0026): the reason.
+    /// What a spec runs once before its first run failed (ADR yufv): the reason.
     SetupFailed(String),
     /// Removing runs was not confirmed: no terminal to ask and no `--yes`, or a wrong answer.
     NotConfirmed,

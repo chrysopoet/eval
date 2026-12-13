@@ -20,7 +20,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value as Json;
 
 /// The schema this build reads and writes. A newer file is refused, never changed. Version 2 adds the
-/// table of tags (ADR 0026); a file of version 1 is upgraded in place, and keeps every run.
+/// table of tags (ADR yufv); a file of version 1 is upgraded in place, and keeps every run.
 const SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA: &str = "
@@ -43,7 +43,7 @@ const SCHEMA: &str = "
 
 const COLUMNS: &str = "id, measurement, grp, recorded_at_ms, conditions, observations, raw";
 
-/// A file that ledgerbook creates is readable by its owner only (ADR 0009), on systems that have
+/// A file that ledgerbook creates is readable by its owner only (ADR t8dy), on systems that have
 /// such a mode. A file that already existed keeps its mode: it is not ledgerbook's to change.
 #[cfg(unix)]
 fn make_private(path: &Path) -> Result<(), StoreError> {
@@ -234,7 +234,7 @@ impl RunStore for SqliteStore {
         Ok(runs)
     }
 
-    /// Reads the rows one at a time, so only the run being visited is held (ADR 0027). With a
+    /// Reads the rows one at a time, so only the run being visited is held (ADR 3agf). With a
     /// limit, the newest runs are wanted, oldest first, so they are read through `list`.
     fn scan(&self, filter: &Filter, visit: &mut dyn FnMut(&Run)) -> Result<(), StoreError> {
         if filter.limit.is_some() {
@@ -373,7 +373,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
-    /// A store of schema version 1, written before tags (ADR 0026), opens, keeps its runs, and takes
+    /// A store of schema version 1, written before tags (ADR yufv), opens, keeps its runs, and takes
     /// tags; its version becomes 2.
     #[test]
     fn a_store_of_version_1_is_upgraded_and_keeps_its_runs() {
@@ -431,7 +431,7 @@ mod tests {
         std::fs::metadata(path).unwrap().permissions().mode() & 0o777
     }
 
-    /// A store file that ledgerbook creates is for its owner only (ADR 0009).
+    /// A store file that ledgerbook creates is for its owner only (ADR t8dy).
     #[cfg(unix)]
     #[test]
     fn a_new_store_file_is_readable_by_its_owner_only() {

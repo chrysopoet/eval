@@ -1,0 +1,7 @@
+adr = "yufv"
+date = 2026-12-13
+title = "Cells carry their own command, env and conditions, and the cell's values win"
+claims = ["c6"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook-runner/src/lib.rs::the_variables_reach_the_command_and_its_steps_and_a_cell_has_its_own_command"
+verdict = "pass"

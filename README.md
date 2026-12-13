@@ -2,7 +2,9 @@
 
 Measure a command, keep every run with its conditions, and compare the results with their spread, so you know when a difference is real and when it is noise.
 
-Part of the [chrysopoet](https://github.com/chrysopoet) family. Stage: incubating (the interface may still change).
+Part of the [chrysopoet](https://github.com/chrysopoet) family.
+
+Stage: incubating (the interface may still change).
 
 ## Why ledgerbook
 
@@ -60,7 +62,7 @@ verdict: qwen is better, and the spreads do not overlap
 ## Explore further
 
 - **Commands and formats:** `ledgerbook --help` lists the commands, and `ledgerbook schema` prints every format and error code.
-- **Decisions and parts:** the design is in [`docs/adr/`](docs/adr/), starting with [ADR 0001](docs/adr/0001-ledgerbook-product.md). Each crate in [`crates/`](crates/) has its own README.
+- **Decisions and parts:** the design is in [`docs/adr/`](docs/adr/), starting with [ADR bdbx](docs/adr/1-product/bdbx-ledgerbook-product.md). Each crate in [`crates/`](crates/) has its own README.
 
 ## License
 

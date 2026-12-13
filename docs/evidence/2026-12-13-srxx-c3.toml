@@ -1,0 +1,7 @@
+adr = "srxx"
+date = 2026-12-13
+title = "A service that never becomes ready makes its runs not passed, without running the command"
+claims = ["c3"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook-runner/src/lib.rs::a_service_that_is_never_ready_makes_not_passed_runs_without_running_the_command"
+verdict = "pass"

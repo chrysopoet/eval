@@ -32,7 +32,7 @@ pub fn recorded(id: RunId) -> Answer {
     }
 }
 
-/// A run's JSON with its tags (ADR 0026).
+/// A run's JSON with its tags (ADR yufv).
 fn with_tags(run: &Run, tags: &std::collections::BTreeSet<String>) -> Json {
     let mut value = run_json::run_to_json(run);
     value["tags"] = json!(tags.iter().collect::<Vec<_>>());
@@ -96,7 +96,7 @@ pub fn run(run: &Run, tags: &std::collections::BTreeSet<String>) -> Answer {
     }
 }
 
-/// The summaries of a measurement: for each observation, a line per group (ADR 0027).
+/// The summaries of a measurement: for each observation, a line per group (ADR 3agf).
 pub fn summary(measurement: &str, summaries: &[(String, Vec<GroupSummary>)]) -> Answer {
     let mut text = String::new();
     for (observation, groups) in summaries.iter().filter(|(_, groups)| !groups.is_empty()) {
@@ -120,7 +120,7 @@ pub fn summary(measurement: &str, summaries: &[(String, Vec<GroupSummary>)]) -> 
     }
 }
 
-/// What the store holds, one entry per measurement (ADR 0027).
+/// What the store holds, one entry per measurement (ADR 3agf).
 pub fn measurements(all: &[MeasurementOverview]) -> Answer {
     let mut text = String::new();
     for m in all {
@@ -257,7 +257,7 @@ fn spread_comparison<'a>(
     })
 }
 
-/// Two groups of flags (ADR 0030): the shares of true, their difference, and the p-value of
+/// Two groups of flags (ADR jmnq): the shares of true, their difference, and the p-value of
 /// Fisher's exact test.
 fn flag_comparison<'a>(
     text: &mut String,
@@ -376,7 +376,7 @@ pub fn spec_run(recorded: &[RecordedRun], batch: &str) -> Answer {
     }
 }
 
-/// A report (ADR 0026): one row per group, as text, as Markdown, or as JSON.
+/// A report (ADR yufv): one row per group, as text, as Markdown, or as JSON.
 pub fn report(
     observation: &str,
     baseline: Option<&str>,
@@ -601,7 +601,7 @@ fn group_line(group: &GroupSummary) -> String {
     format!("{}\n", parts.join("\t"))
 }
 
-/// The most texts the text output shows in a group (ADR 0034); `--json` has all of them.
+/// The most texts the text output shows in a group (ADR d4x4); `--json` has all of them.
 const TEXTS_SHOWN: usize = 10;
 
 /// A group's counted texts for people: `values="fault":3,"exited":1`, each text quoted as in JSON,

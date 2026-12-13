@@ -1,0 +1,7 @@
+adr = "jmnq"
+date = 2026-12-13
+title = "output = \"lines\" is refused with copies, service, http or a prediction"
+claims = ["c4"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook-cli/tests/cli.rs::spec_check_refuses_lines_with_copies_a_service_http_or_a_prediction"
+verdict = "pass"

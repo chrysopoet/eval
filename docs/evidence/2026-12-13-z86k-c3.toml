@@ -1,0 +1,7 @@
+adr = "z86k"
+date = 2026-12-13
+title = "Pointers are read from any JSON, and an invalid entry is refused"
+claims = ["c3"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook-spec/src/lib.rs::observations_are_read_from_any_json_by_their_pointers"
+verdict = "pass"

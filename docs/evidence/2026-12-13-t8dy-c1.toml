@@ -1,0 +1,7 @@
+adr = "t8dy"
+date = 2026-12-13
+title = "run records only the program as the command condition, never its arguments"
+claims = ["c1"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook-run/src/lib.rs::only_the_program_is_recorded_as_the_command_condition_never_its_arguments"
+verdict = "pass"

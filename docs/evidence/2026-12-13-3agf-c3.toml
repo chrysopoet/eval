@@ -1,0 +1,7 @@
+adr = "3agf"
+date = 2026-12-13
+title = "Filters that leave no run give an empty answer, with exit 0"
+claims = ["c3"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook-cli/tests/cli.rs::names_that_exist_with_filters_that_leave_no_run_are_an_empty_answer"
+verdict = "pass"

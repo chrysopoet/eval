@@ -1,0 +1,7 @@
+adr = "4fuu"
+date = 2026-12-13
+title = "A cell's copies run at the same time, and one run is recorded per repetition"
+claims = ["c1"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook-runner/src/lib.rs::copies_run_at_the_same_time_and_one_run_is_recorded_per_repetition"
+verdict = "pass"

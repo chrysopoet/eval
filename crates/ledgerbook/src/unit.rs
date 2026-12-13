@@ -1,5 +1,5 @@
 //! Units that convert into each other. A number in one unit is given in another only when the rule
-//! here says how, so every program that reads runs converts the same way (ADR 0015).
+//! here says how, so every program that reads runs converts the same way (ADR s8f8).
 
 /// The memory units, each with its size in bytes. They go by powers of 1,024.
 pub const MEMORY_UNITS: &[(&str, f64)] = &[

@@ -269,7 +269,7 @@ pub fn run_store_contract<S: RunStore>(store: &mut S) {
     );
 
     let ids_of = |store: &S, filter: Filter| ids(store.list(&filter).expect("list"));
-    // Tags are kept apart from a run (ADR 0026): putting one twice counts once, and a run that has
+    // Tags are kept apart from a run (ADR yufv): putting one twice counts once, and a run that has
     // it is left out by `without_tags`, and comes back when it is taken off.
     assert_eq!(store.tag(&[id_a, id_b], "excluded").expect("tag"), 2);
     assert_eq!(store.tag(&[id_a], "excluded").expect("tag again"), 0);
@@ -301,7 +301,7 @@ pub fn run_store_contract<S: RunStore>(store: &mut S) {
         ),
         vec![id_c]
     );
-    // `scan` visits the runs `list` gives, in the same order, for every filter (ADR 0027).
+    // `scan` visits the runs `list` gives, in the same order, for every filter (ADR 3agf).
     let scanned = |store: &S, filter: &Filter| {
         let mut seen = Vec::new();
         store

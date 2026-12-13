@@ -1,0 +1,7 @@
+adr = "3agf"
+date = 2026-12-13
+title = "measurement list gives each measurement's runs, groups, batches and observations"
+claims = ["c1"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook/src/overview.rs::an_overview_counts_runs_groups_batches_and_observations_by_measurement"
+verdict = "pass"

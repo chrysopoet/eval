@@ -1,0 +1,7 @@
+adr = "4fuu"
+date = 2026-12-13
+title = "copies outside 1 to 64, or not a whole number, is refused"
+claims = ["c4"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook-spec/src/lib.rs::copies_outside_1_to_64_or_not_whole_are_refused"
+verdict = "pass"

@@ -1,4 +1,4 @@
-//! Background runs of a spec (ADR 0026): `spec run --background` starts the same command as a
+//! Background runs of a spec (ADR yufv): `spec run --background` starts the same command as a
 //! process of its own, with its output in a log; `status` reads what the jobs left. Also the batch
 //! identifier of a `spec run`.
 
@@ -64,7 +64,7 @@ pub fn new_batch(now_ms: i64) -> ledgerbook::workflow::Batch {
 /// Starts `ledgerbook --db STORE spec run FILE` as a process of its own, detached from this
 /// terminal, its output in `DIR/<id>.log`, and writes `DIR/<id>.json`. A job is this command
 /// starting itself, not a measured program, so it is not started through the program port, whose
-/// programs end with the process that started them (ADR 0026).
+/// programs end with the process that started them (ADR yufv).
 pub fn start(dir: &Path, store: &Path, spec: &Path) -> Result<Job, CliError> {
     fs::create_dir_all(dir).map_err(CliError::DataDir)?;
     let started_ms = crate::now_ms()?;

@@ -1,0 +1,7 @@
+adr = "yufv"
+date = 2026-12-13
+title = "Every spec run is one batch, selected by --batch last"
+claims = ["c2"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook-cli/tests/cli.rs::a_spec_run_is_one_batch_that_report_and_list_select"
+verdict = "pass"

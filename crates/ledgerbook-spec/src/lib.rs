@@ -1,12 +1,12 @@
-//! Measurement specs of ledgerbook (ADR 0006): a TOML file that names a command, a grid of
+//! Measurement specs of ledgerbook (ADR um53): a TOML file that names a command, a grid of
 //! parameters, the runs per cell and the time limit, and may name a service, a request,
 //! predictions, concurrent copies of the command and the values to read from its JSON output (ADR
-//! 0008, ADR 0015, ADR 0024, ADR 0025). This crate parses and checks a spec, expands its grid, and
+//! 0008, ADR s8f8, ADR 4fuu, ADR z86k). This crate parses and checks a spec, expands its grid, and
 //! reads the values a spec names from a command's JSON output. It starts nothing and stores nothing.
 //!
-//! ADR 0030 lets a command print many runs, one JSON document on each line (`output = "lines"`).
+//! ADR jmnq lets a command print many runs, one JSON document on each line (`output = "lines"`).
 //!
-//! ADR 0026 adds untimed steps (`setup`, `prepare`, `cleanup`), variables (`env`), named variants
+//! ADR yufv adds untimed steps (`setup`, `prepare`, `cleanup`), variables (`env`), named variants
 //! (`[[cell]]`), the order of runs (`order`, `seed`), and conditions read at the start
 //! (`[conditions_from]`, `[digests]`).
 
@@ -30,33 +30,33 @@ pub const VERSION: u32 = 1;
 /// The most cells a grid may have. A larger grid is refused, so a typo cannot start days of work.
 pub const MAX_CELLS: usize = 1000;
 
-/// The most copies of the command a run may start at once (ADR 0024).
+/// The most copies of the command a run may start at once (ADR 4fuu).
 pub const MAX_COPIES: u32 = 64;
 
 /// The name of the spec field, and of the grid parameter, that sets how many copies of the command
-/// a run starts at once. It is also the condition that records it (ADR 0024).
+/// a run starts at once. It is also the condition that records it (ADR 4fuu).
 pub const COPIES: &str = "copies";
 
-/// The most lines one execution of a command with `output = "lines"` may print (ADR 0030). Past it,
+/// The most lines one execution of a command with `output = "lines"` may print (ADR jmnq). Past it,
 /// the output stops being read.
 pub const MAX_LINES: usize = 10_000;
 
 /// The most bytes one line of a command with `output = "lines"` may hold, its newline left out
-/// (ADR 0030): 1 MiB. Past it, the output stops being read.
+/// (ADR jmnq): 1 MiB. Past it, the output stops being read.
 pub const MAX_LINE_BYTES: usize = 1 << 20;
 
-/// What a command's standard output holds (ADR 0030).
+/// What a command's standard output holds (ADR jmnq).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Output {
-    /// One run, or one JSON document read by the `[[observe]]` entries (ADR 0006, ADR 0025).
+    /// One run, or one JSON document read by the `[[observe]]` entries (ADR um53, ADR z86k).
     #[default]
     One,
     /// JSON Lines: one JSON document on each non-empty line, each read as `One` is and recorded as
     /// a run of its own.
     Lines,
     /// Not read: the command's standard output is discarded, and a run holds only what the runner
-    /// records (ADR 0032).
+    /// records (ADR anhs).
     None,
 }
 
@@ -71,14 +71,14 @@ impl Output {
     }
 }
 
-/// The name of the parameter whose values are the names of a spec's `[[cell]]` entries (ADR 0026).
+/// The name of the parameter whose values are the names of a spec's `[[cell]]` entries (ADR yufv).
 pub const CELL: &str = "cell";
 
-/// Condition names the runner sets for every run of a spec (ADR 0026), which a spec may not use as a
+/// Condition names the runner sets for every run of a spec (ADR yufv), which a spec may not use as a
 /// condition or a grid parameter.
 pub const RESERVED_CONDITIONS: &[&str] = &["batch", "order", "order_seed"];
 
-/// The order in which a spec runs its cells (ADR 0026), as the spec writes it.
+/// The order in which a spec runs its cells (ADR yufv), as the spec writes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SpecOrder {
     /// Every run of a cell, then the next cell.
@@ -93,7 +93,7 @@ pub enum SpecOrder {
     },
 }
 
-/// A spec's `[[cell]]` entry (ADR 0026): a named variant with its own command, variables, prepare
+/// A spec's `[[cell]]` entry (ADR yufv): a named variant with its own command, variables, prepare
 /// step and conditions.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CellSpec {
@@ -193,7 +193,7 @@ impl Cell {
     }
 }
 
-/// How long a spec's service lives (ADR 0008).
+/// How long a spec's service lives (ADR srxx).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Lifetime {
@@ -204,7 +204,7 @@ pub enum Lifetime {
     Run,
 }
 
-/// A service the runner starts before the measured command and stops after it (ADR 0008).
+/// A service the runner starts before the measured command and stops after it (ADR srxx).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ServiceSpec {
     command: Vec<Template>,
@@ -216,7 +216,7 @@ pub struct ServiceSpec {
     pub lifetime: Lifetime,
 }
 
-/// The method of the spec's request (ADR 0015).
+/// The method of the spec's request (ADR s8f8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 pub enum Method {
     /// A GET, with no body.
@@ -232,7 +232,7 @@ pub enum Method {
 pub const DEFAULT_CONTENT_TYPE: &str = "application/json";
 
 /// The request the runner sends after each command that passes, or, in a spec without a command,
-/// once the service is ready (ADR 0007, ADR 0015, ADR 0017).
+/// once the service is ready (ADR 23x5, ADR s8f8, ADR j2u3).
 #[derive(Debug, Clone, PartialEq)]
 pub struct HttpSpec {
     /// An `http://` or `https://` URL. It is literal: it has no placeholders.
@@ -271,7 +271,7 @@ pub struct CellBody {
     pub source: BodySource,
 }
 
-/// Where the bytes of a body are (ADR 0017).
+/// Where the bytes of a body are (ADR j2u3).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BodySource {
     /// The text of `body`, with its placeholders filled in.
@@ -292,7 +292,7 @@ impl CellRequest {
 }
 
 /// A predictor: a program that prints a predicted number before a run, which the runner records
-/// against an observation of the run (ADR 0015).
+/// against an observation of the run (ADR s8f8).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PredictionSpec {
     /// The name of the recorded observation, of kind `predicted`.
@@ -321,7 +321,7 @@ impl PredictionSpec {
 /// The prefix of the condition that records a predictor's command.
 const PREDICTION_CONDITION: &str = "prediction.";
 
-/// Where a spec sets its copies (ADR 0024).
+/// Where a spec sets its copies (ADR 4fuu).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Copies {
     /// `copies = N`: every cell runs N copies.
@@ -330,7 +330,7 @@ enum Copies {
     Grid,
 }
 
-/// The kind of value an `[[observe]]` entry reads, and how it is recorded (ADR 0025).
+/// The kind of value an `[[observe]]` entry reads, and how it is recorded (ADR z86k).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ObserveKind {
     /// A JSON number, recorded as a number in this unit, with this direction.
@@ -358,7 +358,7 @@ impl ObserveKind {
 }
 
 /// An `[[observe]]` entry: one value of the command's JSON output, recorded as one observation
-/// (ADR 0025).
+/// (ADR z86k).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ObserveSpec {
     /// The name of the recorded observation.
@@ -367,7 +367,7 @@ pub struct ObserveSpec {
     pub pointer: String,
     /// What the pointer must find, and how it is recorded.
     pub kind: ObserveKind,
-    /// The value the pointer must find for the run to pass (ADR 0036). Of the entry's kind. Absent
+    /// The value the pointer must find for the run to pass (ADR gv7s). Of the entry's kind. Absent
     /// when any value of the kind passes.
     pub equals: Option<Json>,
 }
@@ -427,7 +427,7 @@ pub struct Unread {
 }
 
 /// Why a command's output did not give every value its spec's `[[observe]]` entries name. A run
-/// whose output gives this does not pass (ADR 0025).
+/// whose output gives this does not pass (ADR z86k).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ObserveError {
     /// The output is not a JSON document. The detail is the JSON reader's, for people.
@@ -435,11 +435,11 @@ pub enum ObserveError {
     /// Each entry whose pointer found nothing or a value of another kind, in the spec's order.
     Unread(Vec<Unread>),
     /// Each entry whose pointer found a value of its kind that is not the `equals` value it names
-    /// (ADR 0036), in the spec's order.
+    /// (ADR gv7s), in the spec's order.
     Mismatch(Vec<Mismatch>),
 }
 
-/// An `[[observe]]` entry whose pointer found a value other than its `equals` value (ADR 0036).
+/// An `[[observe]]` entry whose pointer found a value other than its `equals` value (ADR gv7s).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mismatch {
     /// The entry's name.
@@ -506,16 +506,16 @@ pub struct Spec {
     /// The number of runs of each cell that are not recorded.
     pub warmup: u32,
     group: Option<Template>,
-    /// The request the runner sends after each passing command (ADR 0007, ADR 0015).
+    /// The request the runner sends after each passing command (ADR 23x5, ADR s8f8).
     pub http: Option<HttpSpec>,
     /// The service to run while the command is measured, if any.
     pub service: Option<ServiceSpec>,
     /// The predictors, in the order the spec gives them.
     pub predictions: Vec<PredictionSpec>,
     copies: Option<Copies>,
-    /// What the command's standard output holds: one run, or one on each line (ADR 0030).
+    /// What the command's standard output holds: one run, or one on each line (ADR jmnq).
     pub output: Output,
-    /// The values read from the command's JSON output, in the order the spec gives them (ADR 0025).
+    /// The values read from the command's JSON output, in the order the spec gives them (ADR z86k).
     /// When there are any, the output is read as any JSON document and not as a run.
     pub observe: Vec<ObserveSpec>,
     /// Facts that hold for every run of the spec.
@@ -582,7 +582,7 @@ struct Raw {
     #[serde(default)]
     warmup: u32,
     group: Option<String>,
-    /// Read as a value first, so the string form of ADR 0007 is refused with the table form named.
+    /// Read as a value first, so the string form of ADR 23x5 is refused with the table form named.
     http: Option<toml::Value>,
     service: Option<RawService>,
     #[serde(default)]
@@ -1069,7 +1069,7 @@ impl Spec {
         self.cell_specs.iter().find(|c| c.name == name)
     }
 
-    /// The spec's `setup` command (ADR 0026): run once, before the first run, and not timed.
+    /// The spec's `setup` command (ADR yufv): run once, before the first run, and not timed.
     pub fn setup(&self) -> Option<Vec<String>> {
         let empty = Cell { params: Vec::new() };
         self.setup
@@ -1077,7 +1077,7 @@ impl Spec {
             .map(|argv| argv.iter().filter_map(|t| t.fill(&empty).ok()).collect())
     }
 
-    /// The `prepare` command of one cell (ADR 0026): the cell's own, else the spec's. Run before
+    /// The `prepare` command of one cell (ADR yufv): the cell's own, else the spec's. Run before
     /// every run, warm-up runs included, and not timed.
     pub fn prepare_for(&self, cell: &Cell) -> Result<Option<Vec<String>>, SpecError> {
         let own = self.cell_spec(cell).and_then(|c| c.prepare.as_ref());
@@ -1086,7 +1086,7 @@ impl Spec {
             .transpose()
     }
 
-    /// The `cleanup` command of one cell (ADR 0026): run after every run, and not timed.
+    /// The `cleanup` command of one cell (ADR yufv): run after every run, and not timed.
     pub fn cleanup_for(&self, cell: &Cell) -> Result<Option<Vec<String>>, SpecError> {
         self.cleanup
             .as_ref()
@@ -1094,7 +1094,7 @@ impl Spec {
             .transpose()
     }
 
-    /// The variables of one cell's command and steps (ADR 0026): the spec's `env`, then the cell's,
+    /// The variables of one cell's command and steps (ADR yufv): the spec's `env`, then the cell's,
     /// which wins; placeholders filled in. In name order.
     pub fn env_for(&self, cell: &Cell) -> Result<Vec<(String, String)>, SpecError> {
         let mut env: BTreeMap<String, String> = BTreeMap::new();
@@ -1172,23 +1172,23 @@ impl Spec {
         conditions
     }
 
-    /// Whether the command prints one run on each line (ADR 0030).
+    /// Whether the command prints one run on each line (ADR jmnq).
     pub fn has_lines(&self) -> bool {
         self.output == Output::Lines
     }
 
-    /// Whether the command's standard output is read: not with `output = "none"` (ADR 0032).
+    /// Whether the command's standard output is read: not with `output = "none"` (ADR anhs).
     pub fn reads_output(&self) -> bool {
         self.output != Output::None
     }
 
-    /// Whether each run of the spec starts copies of its command at once (ADR 0024).
+    /// Whether each run of the spec starts copies of its command at once (ADR 4fuu).
     pub fn has_copies(&self) -> bool {
         self.copies.is_some()
     }
 
     /// How many copies of the command each run of one cell starts at once, or `None` when the spec
-    /// names no copies and a run starts the command once (ADR 0024).
+    /// names no copies and a run starts the command once (ADR 4fuu).
     pub fn copies_for(&self, cell: &Cell) -> Result<Option<u32>, SpecError> {
         match self.copies {
             None => Ok(None),
@@ -1198,7 +1198,7 @@ impl Spec {
     }
 
     /// Reads the values the spec's `[[observe]]` entries name from a command's standard output, a
-    /// JSON document, as one observation each, in the spec's order (ADR 0025). Every pointer must
+    /// JSON document, as one observation each, in the spec's order (ADR z86k). Every pointer must
     /// find a value of its entry's kind; the error names each one that does not.
     pub fn read_observations(&self, stdout: &[u8]) -> Result<Vec<Observation>, ObserveError> {
         let output: Json = serde_json::from_slice(stdout)
@@ -1307,7 +1307,7 @@ fn templates(arguments: &[String]) -> Result<Vec<Template>, SpecError> {
         .collect()
 }
 
-/// The `http` table. The string form of ADR 0007 is refused, and the table form named (ADR 0015).
+/// The `http` table. The string form of ADR 23x5 is refused, and the table form named (ADR s8f8).
 fn http_spec(value: toml::Value) -> Result<HttpSpec, SpecError> {
     if let toml::Value::String(url) = &value {
         return Err(invalid(format!(
@@ -1509,7 +1509,7 @@ fn observe_entries(
 }
 
 /// Whether a JSON value is of an observe entry's kind. A number is compared as a number, so `0`
-/// and `0.0` are the same value (ADR 0036).
+/// and `0.0` are the same value (ADR gv7s).
 fn kind_matches(kind: &ObserveKind, value: &Json) -> bool {
     matches!(
         (kind, value),
@@ -1519,7 +1519,7 @@ fn kind_matches(kind: &ObserveKind, value: &Json) -> bool {
     )
 }
 
-/// Whether two JSON values are the same, with numbers compared as numbers (ADR 0036).
+/// Whether two JSON values are the same, with numbers compared as numbers (ADR gv7s).
 fn same_value(a: &Json, b: &Json) -> bool {
     match (a, b) {
         (Json::Number(x), Json::Number(y)) => x.as_f64() == y.as_f64(),
@@ -1708,7 +1708,7 @@ pub fn schema() -> Json {
                 "type": "object",
                 "required": ["command", "ready", "ready_timeout"],
                 "additionalProperties": false,
-                "description": "A service the runner starts before the command and stops after it (ADR 0008). It must stay in the foreground.",
+                "description": "A service the runner starts before the command and stops after it (ADR srxx). It must stay in the foreground.",
                 "properties": {
                     "command": { "type": "array", "minItems": 1, "items": { "type": "string" },
                         "description": "The program and its arguments; no shell. Placeholders as in the spec's command." },
@@ -1724,12 +1724,12 @@ pub fn schema() -> Json {
                 "type": "object",
                 "required": ["url"],
                 "additionalProperties": false,
-                "description": "A request the runner sends after each command that passes, or, without a command, once the service is ready; its timings are recorded (ADR 0007, ADR 0015).",
+                "description": "A request the runner sends after each command that passes, or, without a command, once the service is ready; its timings are recorded (ADR 23x5, ADR s8f8).",
                 "properties": {
                     "url": { "type": "string", "pattern": "^https?://\\S+$", "description": "The URL; literal, no placeholders." },
                     "method": { "enum": ["GET", "POST"], "description": "GET (default) or POST." },
                     "body": { "type": "string", "description": "The body, only with POST. Placeholders as in command, so a literal brace is {{ or }}. Not with body_file." },
-                    "body_file": { "type": "string", "minLength": 1, "description": "The path of a file whose bytes are the body, only with POST, relative to the folder the spec is run from. Placeholders as in command. Read when the request is sent, up to 64 MiB; a file that cannot be read, or is larger, fails the run. The path, not the contents, is recorded as the condition http_body_file (ADR 0017). Not with body." },
+                    "body_file": { "type": "string", "minLength": 1, "description": "The path of a file whose bytes are the body, only with POST, relative to the folder the spec is run from. Placeholders as in command. Read when the request is sent, up to 64 MiB; a file that cannot be read, or is larger, fails the run. The path, not the contents, is recorded as the condition http_body_file (ADR j2u3). Not with body." },
                     "content_type": { "type": "string", "pattern": "^[!-~]([ -~]*[!-~])?$", "description": "The type of the body; only with body or body_file. Default: application/json." },
                 },
                 "not": { "required": ["body", "body_file"] },
@@ -1741,7 +1741,7 @@ pub fn schema() -> Json {
             },
             "prediction": {
                 "type": "array",
-                "description": "Predictors (ADR 0015). Each runs before every run, prints JSON, and its number is recorded as a predicted observation against the run's value of `of`.",
+                "description": "Predictors (ADR s8f8). Each runs before every run, prints JSON, and its number is recorded as a predicted observation against the run's value of `of`.",
                 "items": {
                     "type": "object",
                     "required": ["name", "of", "command", "value", "unit"],
@@ -1762,15 +1762,15 @@ pub fn schema() -> Json {
             },
             "copies": {
                 "type": "integer", "minimum": 1, "maximum": MAX_COPIES,
-                "description": "How many copies of the command each run starts at once, released together (ADR 0024). One run is recorded for them, and copies is a condition of it. Not with a grid parameter named copies, a service, http or a prediction; copies is not also a condition.",
+                "description": "How many copies of the command each run starts at once, released together (ADR 4fuu). One run is recorded for them, and copies is a condition of it. Not with a grid parameter named copies, a service, http or a prediction; copies is not also a condition.",
             },
             "output": {
                 "enum": ["one", "lines", "none"],
-                "description": format!("What the command prints on standard output (ADR 0030, ADR 0032). none: it is not read but discarded; a run passes when the command exits 0 in time, and holds only what the runner records (wall_time, peak_memory, passed, and an http request's timings); not with [[observe]]. one (default): one run, or one JSON document for the [[observe]] entries. lines: JSON Lines, one such document on each non-empty line, each recorded as a run of its own as soon as it is read, with the cell's group and conditions and the batch; recorded_at_ms is when the line was read unless the line gives its own. A line that is not valid JSON, or in which a pointer finds no value of its kind, is a run that did not pass, and the lines after it are still read. A command that exits other than 0, or runs past its time limit, adds one run that did not pass; the runs before it stay, also when it is interrupted. A prepare or cleanup that fails, and a command that prints no line, add one such run too. repeat and warmup count executions; warm-up lines are not recorded; prepare and cleanup run once per execution. No wall_time or peak_memory is recorded: they belong to the process, not to one run. At most {MAX_LINES} lines per execution and {MAX_LINE_BYTES} bytes per line; past either, the output stops being read and one run that did not pass names the limit. Not with copies, a service, http or a prediction."),
+                "description": format!("What the command prints on standard output (ADR jmnq, ADR anhs). none: it is not read but discarded; a run passes when the command exits 0 in time, and holds only what the runner records (wall_time, peak_memory, passed, and an http request's timings); not with [[observe]]. one (default): one run, or one JSON document for the [[observe]] entries. lines: JSON Lines, one such document on each non-empty line, each recorded as a run of its own as soon as it is read, with the cell's group and conditions and the batch; recorded_at_ms is when the line was read unless the line gives its own. A line that is not valid JSON, or in which a pointer finds no value of its kind, is a run that did not pass, and the lines after it are still read. A command that exits other than 0, or runs past its time limit, adds one run that did not pass; the runs before it stay, also when it is interrupted. A prepare or cleanup that fails, and a command that prints no line, add one such run too. repeat and warmup count executions; warm-up lines are not recorded; prepare and cleanup run once per execution. No wall_time or peak_memory is recorded: they belong to the process, not to one run. At most {MAX_LINES} lines per execution and {MAX_LINE_BYTES} bytes per line; past either, the output stops being read and one run that did not pass names the limit. Not with copies, a service, http or a prediction."),
             },
             "observe": {
                 "type": "array",
-                "description": "Values read from the command's standard output, a JSON document of any shape (ADR 0025). With them, the output is not read as a run. A run passes only when the command exits 0 in time, its output is JSON, every pointer finds a value of its entry's kind, and each entry with equals finds that value (ADR 0036). Not without a command.",
+                "description": "Values read from the command's standard output, a JSON document of any shape (ADR z86k). With them, the output is not read as a run. A run passes only when the command exits 0 in time, its output is JSON, every pointer finds a value of its entry's kind, and each entry with equals finds that value (ADR gv7s). Not without a command.",
                 "items": {
                     "type": "object",
                     "required": ["name", "pointer"],
@@ -1802,19 +1802,19 @@ pub fn schema() -> Json {
             },
             "group": { "type": "string", "pattern": "^([A-Za-z0-9_.-]|\\{[A-Za-z0-9_.-]+\\})+$", "description": "The group of the runs; placeholders allowed. Default: the grid values joined by `_`." },
             "setup": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^([^{}]|\\{\\{|\\}\\})*$" },
-                "description": "A command run once, before the first run, and not timed (ADR 0026). No placeholders. A setup that fails stops the spec with setup_failed." },
+                "description": "A command run once, before the first run, and not timed (ADR yufv). No placeholders. A setup that fails stops the spec with setup_failed." },
             "prepare": { "type": "array", "minItems": 1, "items": { "type": "string" },
-                "description": "A command run before every run, warm-up runs included, and not timed (ADR 0026). Placeholders as in command. One that fails makes its run not pass." },
+                "description": "A command run before every run, warm-up runs included, and not timed (ADR yufv). Placeholders as in command. One that fails makes its run not pass." },
             "cleanup": { "type": "array", "minItems": 1, "items": { "type": "string" },
-                "description": "A command run after every run, passed or not, and not timed (ADR 0026). Placeholders as in command. One that fails makes its run not pass." },
+                "description": "A command run after every run, passed or not, and not timed (ADR yufv). Placeholders as in command. One that fails makes its run not pass." },
             "env": {
                 "type": "object", "additionalProperties": { "type": "string" },
                 "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
-                "description": "Variables given to the command, prepare and cleanup (ADR 0026). Values may hold placeholders. A cell's env wins.",
+                "description": "Variables given to the command, prepare and cleanup (ADR yufv). Values may hold placeholders. A cell's env wins.",
             },
             "cell": {
                 "type": "array", "minItems": 1,
-                "description": "Named variants (ADR 0026): each name is a value of the parameter `cell`, usable as {cell} and in the default group; with a grid, crossed with it. A cell may have its own command, env, prepare and conditions. Names are unique; a grid parameter named cell is not allowed with them.",
+                "description": "Named variants (ADR yufv): each name is a value of the parameter `cell`, usable as {cell} and in the default group; with a grid, crossed with it. A cell may have its own command, env, prepare and conditions. Names are unique; a grid parameter named cell is not allowed with them.",
                 "items": {
                     "type": "object", "required": ["name"], "additionalProperties": false,
                     "properties": {
@@ -1827,17 +1827,17 @@ pub fn schema() -> Json {
                 },
             },
             "order": { "enum": ["cells", "interleaved", "shuffled"],
-                "description": "cells (default): every run of a cell, then the next. interleaved: round after round, each round every cell once. shuffled: as interleaved, each round in an order drawn from the seed (ADR 0026). Recorded as the condition order. Not interleaved or shuffled with a service of lifetime cell." },
+                "description": "cells (default): every run of a cell, then the next. interleaved: round after round, each round every cell once. shuffled: as interleaved, each round in an order drawn from the seed (ADR yufv). Recorded as the condition order. Not interleaved or shuffled with a service of lifetime cell." },
             "seed": { "type": "integer", "minimum": 0, "description": "The seed of a shuffled order; without it the runner draws one. Recorded as the condition order_seed. Only with order = \"shuffled\"." },
             "conditions_from": {
                 "type": "object", "propertyNames": { "pattern": "^[A-Za-z0-9_.-]{1,128}$" },
                 "additionalProperties": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^([^{}]|\\{\\{|\\}\\})*$" } },
-                "description": "Conditions read once at the start (ADR 0026): each command's standard output, trimmed, is the value of the condition of its name. No placeholders. One that fails stops the spec with setup_failed.",
+                "description": "Conditions read once at the start (ADR yufv): each command's standard output, trimmed, is the value of the condition of its name. No placeholders. One that fails stops the spec with setup_failed.",
             },
             "digests": {
                 "type": "object", "propertyNames": { "pattern": "^[A-Za-z0-9_.-]{1,121}$" },
                 "additionalProperties": { "type": "string", "minLength": 1 },
-                "description": "Files whose SHA-256 is read at the start (ADR 0026): the condition NAME_sha256 for each. A file that cannot be read stops the spec with setup_failed.",
+                "description": "Files whose SHA-256 is read at the start (ADR yufv): the condition NAME_sha256 for each. A file that cannot be read stops the spec with setup_failed.",
             },
             "conditions": {
                 "type": "object", "additionalProperties": { "type": "string" },
@@ -1849,7 +1849,7 @@ pub fn schema() -> Json {
                 "propertyNames": { "pattern": "^[A-Za-z0-9_.-]{1,128}$" },
                 "properties": {
                     COPIES: { "type": "array", "minItems": 1, "items": { "type": "integer", "minimum": 1, "maximum": MAX_COPIES },
-                        "description": "A grid parameter named copies sets the copies of each cell, as the spec's copies does (ADR 0024)." },
+                        "description": "A grid parameter named copies sets the copies of each cell, as the spec's copies does (ADR 4fuu)." },
                 },
                 "additionalProperties": { "type": "array", "minItems": 1, "items": scalar },
                 "description": "The parameters. The runner runs every combination; at most 1000 cells.",
@@ -2267,7 +2267,7 @@ conditions = { place = "host" }
 name = "guest"
 "#;
 
-    /// The same, for the workflow fields of ADR 0026.
+    /// The same, for the workflow fields of ADR yufv.
     #[test]
     fn the_schema_and_the_parser_agree_on_the_workflow_fields() {
         let checked = agree_on_every_one_field_change(WORKFLOW);
@@ -2292,7 +2292,7 @@ name = "guest"
         })
     }
 
-    // ---- requests, predictions and specs without a command (ADR 0015) ----
+    // ---- requests, predictions and specs without a command (ADR s8f8) ----
 
     const BASE: &str =
         "spec = 1\nmeasurement = \"m\"\ncommand = [\"bench\"]\ntimeout = \"5s\"\nrepeat = 1\n";
@@ -2532,7 +2532,7 @@ name = "guest"
         assert!(!validator.is_valid(&value), "the schema refuses it too");
     }
 
-    // ---- concurrent copies (ADR 0024) ----
+    // ---- concurrent copies (ADR 4fuu) ----
 
     #[test]
     fn copies_are_read_and_recorded_as_a_condition_of_every_cell() {
@@ -2641,7 +2641,7 @@ name = "guest"
         assert!(Spec::parse(&without).is_ok(), "only a fact without copies");
     }
 
-    // ---- observations read from a command's JSON (ADR 0025) ----
+    // ---- observations read from a command's JSON (ADR z86k) ----
 
     const OBSERVE: &str = "[[observe]]\nname = \"peak\"\npointer = \"/memory/peak\"\nunit = \"MiB\"\nbetter = \"lower\"\n\n[[observe]]\nname = \"rate\"\npointer = \"/rate\"\nunit = \"tok/s\"\nbetter = \"higher\"\n\n[[observe]]\nname = \"size\"\npointer = \"/size\"\nunit = \"bytes\"\n\n[[observe]]\nname = \"ok\"\npointer = \"/ok\"\nkind = \"flag\"\n\n[[observe]]\nname = \"engine\"\npointer = \"/engine/name\"\nkind = \"text\"\n";
 
@@ -2999,7 +2999,7 @@ image = ["small"]
         }
     }
 
-    // ---- a command whose output is not read (ADR 0032) ----
+    // ---- a command whose output is not read (ADR anhs) ----
 
     #[test]
     fn output_none_is_read_and_reads_no_output() {
@@ -3028,7 +3028,7 @@ image = ["small"]
         assert!(validator.is_valid(&value), "the schema refuses {alone}");
     }
 
-    // ---- many runs from one command (ADR 0030) ----
+    // ---- many runs from one command (ADR jmnq) ----
 
     #[test]
     fn output_is_one_by_default_and_lines_when_the_spec_says_so() {
@@ -3108,7 +3108,7 @@ model = ["small", "large"]
         }
     }
 
-    // ---- the workflow of ADR 0026 ----
+    // ---- the workflow of ADR yufv ----
 
     #[test]
     fn cells_are_a_parameter_with_their_own_command_env_prepare_and_conditions() {

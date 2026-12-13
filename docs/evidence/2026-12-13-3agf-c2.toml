@@ -1,0 +1,7 @@
+adr = "3agf"
+date = 2026-12-13
+title = "A wrong measurement or observation is refused with the names that exist"
+claims = ["c2"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook/src/overview.rs::a_wrong_name_is_refused_with_the_names_that_exist"
+verdict = "pass"

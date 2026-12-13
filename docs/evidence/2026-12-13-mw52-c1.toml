@@ -1,0 +1,7 @@
+adr = "mw52"
+date = 2026-12-13
+title = "Renaming a workspace keeps its ledgerbook data under the new name"
+claims = ["c1"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook-cli/tests/cli.rs::a_workspace_renamed_with_workroom_keeps_ledgerbooks_data"
+verdict = "pass"

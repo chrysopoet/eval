@@ -1,0 +1,7 @@
+adr = "s8f8"
+date = 2026-12-13
+title = "A predicted number is converted to the memory unit of what it predicts"
+claims = ["c2"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook-runner/src/lib.rs::a_predicted_number_is_converted_to_the_memory_unit_of_what_it_predicts"
+verdict = "pass"

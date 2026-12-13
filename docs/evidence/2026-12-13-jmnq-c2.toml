@@ -1,0 +1,7 @@
+adr = "jmnq"
+date = 2026-12-13
+title = "Each line is recorded as it is read, so an interrupted command keeps its earlier runs"
+claims = ["c2"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook-runner/src/lib.rs::each_line_is_recorded_as_a_run_as_soon_as_it_is_read"
+verdict = "pass"

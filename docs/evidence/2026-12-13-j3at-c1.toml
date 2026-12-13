@@ -1,0 +1,7 @@
+adr = "j3at"
+date = 2026-12-13
+title = "list shows the newest 1,000 runs by default and says what it left out"
+claims = ["c1"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook-cli/tests/cli.rs::list_shows_the_newest_1000_by_default_and_says_what_it_left_out"
+verdict = "pass"

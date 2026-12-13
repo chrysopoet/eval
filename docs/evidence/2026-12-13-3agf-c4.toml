@@ -1,0 +1,7 @@
+adr = "3agf"
+date = 2026-12-13
+title = "A batch id is its UTC start and four digits of its seed"
+claims = ["c4"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook/src/workflow.rs::a_batch_id_is_its_start_in_utc_and_four_digits_of_its_seed"
+verdict = "pass"

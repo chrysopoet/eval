@@ -1,0 +1,7 @@
+adr = "ezbt"
+date = 2026-12-13
+title = "The all-runs choice reads every run, as before"
+claims = ["c2"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook/src/summary.rs::all_runs_read_gives_what_it_gave_before"
+verdict = "pass"

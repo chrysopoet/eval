@@ -1,4 +1,4 @@
-//! The rules of a measurement's workflow that every caller must answer the same (ADR 0026): which
+//! The rules of a measurement's workflow that every caller must answer the same (ADR yufv): which
 //! batch is the last, what a report says of each group, whether a group drifted, and in which order
 //! a spec's runs go.
 
@@ -21,7 +21,7 @@ pub struct Batch {
 
 /// A new batch, started at `now_ms` (milliseconds since 1970). `entropy` is any number the caller
 /// reads from its system, such as the clock's nanoseconds and its process id, so two batches
-/// started in one millisecond differ; the same inputs give the same batch (ADR 0027).
+/// started in one millisecond differ; the same inputs give the same batch (ADR 3agf).
 pub fn new_batch(now_ms: i64, entropy: u64) -> Batch {
     let seed = (now_ms as u64)
         .wrapping_mul(6_364_136_223_846_793_005)
@@ -128,7 +128,7 @@ pub struct ReportRow {
     pub drift_percent: Option<f64>,
 }
 
-/// The rows of a report of one observation (ADR 0026): one per group, with the spread `summary`
+/// The rows of a report of one observation (ADR yufv): one per group, with the spread `summary`
 /// gives, and, when `baseline` names a group, each group's difference from it in percent and the
 /// overlap verdict `compare` gives. A baseline that is not a group is [`SummaryError::NoFigures`]
 /// when it is there without numbers; the caller checks that it exists.
@@ -167,7 +167,7 @@ pub fn report(
         .collect())
 }
 
-/// The fewest numbers a group needs for a drift verdict (ADR 0028). Two halves of `h` numbers that
+/// The fewest numbers a group needs for a drift verdict (ADR qwvm). Two halves of `h` numbers that
 /// did not change fail to overlap by chance in 2 of every C(2h, h) orders: 33% for halves of two,
 /// 10% of three, 2.9% of four. Eight is the first size under 5%.
 pub const DRIFT_MIN_NUMBERS: usize = 8;
@@ -182,8 +182,8 @@ pub struct Drift {
     pub percent: Option<f64>,
 }
 
-/// How the numbers of `observation` in the group `key` moved while they were recorded (ADR 0026,
-/// ADR 0028): with at least [`DRIFT_MIN_NUMBERS`], ordered by when they were recorded, whether the
+/// How the numbers of `observation` in the group `key` moved while they were recorded (ADR yufv,
+/// ADR qwvm): with at least [`DRIFT_MIN_NUMBERS`], ordered by when they were recorded, whether the
 /// earlier and the later half do not overlap (the rule `compare` uses for two groups), and by how
 /// much the median moved. `None` with fewer: too few to tell.
 pub fn drift(runs: &[Run], key: &str, observation: &str, which: Runs) -> Option<Drift> {
@@ -229,10 +229,10 @@ fn failed(run: &Run) -> bool {
         .any(|o| o.name == "passed" && o.value == Value::Flag(false))
 }
 
-/// The order in which a spec runs its cells (ADR 0026).
+/// The order in which a spec runs its cells (ADR yufv).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Order {
-    /// Every run of a cell, then the next cell: the order before ADR 0026.
+    /// Every run of a cell, then the next cell: the order before ADR yufv.
     Cells,
     /// Round after round, each round every cell once, in grid order.
     Interleaved,
@@ -424,7 +424,7 @@ mod tests {
         assert!(drift(&climbing, "g", "t", Runs::Passed).is_some());
     }
 
-    /// The reason for [`DRIFT_MIN_NUMBERS`] (ADR 0028): of every order of eight different numbers,
+    /// The reason for [`DRIFT_MIN_NUMBERS`] (ADR qwvm): of every order of eight different numbers,
     /// as unchanged runs give them, exactly 2 in C(8, 4) = 70 are flagged.
     #[test]
     fn unchanged_runs_are_flagged_by_chance_in_2_of_70_orders_at_eight() {

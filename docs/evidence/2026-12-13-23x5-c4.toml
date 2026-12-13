@@ -1,0 +1,7 @@
+adr = "23x5"
+date = 2026-12-13
+title = "A run whose command did not pass makes no HTTP request"
+claims = ["c4"]
+commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+run = "test crates/ledgerbook-runner/src/lib.rs::a_request_is_made_only_after_a_command_that_passes"
+verdict = "pass"
