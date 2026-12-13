@@ -1,4 +1,4 @@
-//! Properties of the line reader (ADR jmnq), a parser of another program's output: any bytes, in
+//! Properties of the line reader (ADR dz8c), a parser of another program's output: any bytes, in
 //! any pieces, never make it panic; each line is handed once and whole, wherever the pieces split
 //! it; and its limits hold. The values are the same on every run.
 

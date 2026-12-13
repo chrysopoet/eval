@@ -1,7 +1,0 @@
-adr = "dz8c"
-date = 2026-12-13
-title = "Output that is not a run exits 1 with command_output_invalid and stores nothing"
-claims = ["c4"]
-commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
-run = "test crates/ledgerbook-cli/tests/cli.rs::run_refuses_output_that_is_not_a_run_and_stores_nothing"
-verdict = "pass"

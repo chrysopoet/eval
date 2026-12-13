@@ -1,7 +1,0 @@
-adr = "srxx"
-date = 2026-12-13
-title = "The runner waits until the ready URL answers 2xx before the command runs"
-claims = ["c2"]
-commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
-run = "test crates/ledgerbook-runner/src/lib.rs::the_runner_waits_until_the_ready_url_answers"
-verdict = "pass"

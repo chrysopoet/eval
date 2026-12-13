@@ -1,7 +1,0 @@
-adr = "j2u3"
-date = 2026-12-13
-title = "body_file with a body, or without POST, is refused"
-claims = ["c4"]
-commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
-run = "test crates/ledgerbook-spec/src/lib.rs::a_body_file_with_a_body_or_without_post_is_refused"
-verdict = "pass"

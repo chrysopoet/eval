@@ -1,7 +1,0 @@
-adr = "srxx"
-date = 2026-12-13
-title = "Ctrl-C stops the command and the service and exits 130"
-claims = ["c4"]
-commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
-run = "test crates/ledgerbook-cli/tests/cli.rs::ctrl_c_stops_the_command_and_the_service_and_exits_130"
-verdict = "pass"

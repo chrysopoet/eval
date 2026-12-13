@@ -1,5 +1,5 @@
 //! Where the store of a project is: in ledgerbook's folder of the project's workspace, which workroom
-//! gives (ADR kvmu).
+//! gives (ADR tgwx).
 
 use std::path::{Path, PathBuf};
 

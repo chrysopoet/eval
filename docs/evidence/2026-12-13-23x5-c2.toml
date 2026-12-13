@@ -1,7 +1,0 @@
-adr = "23x5"
-date = 2026-12-13
-title = "A passing run's GET records http_first_byte and http_total"
-claims = ["c2"]
-commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
-run = "test crates/ledgerbook-runner/src/lib.rs::a_passing_run_with_a_url_records_the_request_times"
-verdict = "pass"

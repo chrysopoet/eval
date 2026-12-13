@@ -21,7 +21,7 @@ pub struct Batch {
 
 /// A new batch, started at `now_ms` (milliseconds since 1970). `entropy` is any number the caller
 /// reads from its system, such as the clock's nanoseconds and its process id, so two batches
-/// started in one millisecond differ; the same inputs give the same batch (ADR 3agf).
+/// started in one millisecond differ; the same inputs give the same batch (ADR yufv).
 pub fn new_batch(now_ms: i64, entropy: u64) -> Batch {
     let seed = (now_ms as u64)
         .wrapping_mul(6_364_136_223_846_793_005)
@@ -167,7 +167,7 @@ pub fn report(
         .collect())
 }
 
-/// The fewest numbers a group needs for a drift verdict (ADR qwvm). Two halves of `h` numbers that
+/// The fewest numbers a group needs for a drift verdict (ADR yufv). Two halves of `h` numbers that
 /// did not change fail to overlap by chance in 2 of every C(2h, h) orders: 33% for halves of two,
 /// 10% of three, 2.9% of four. Eight is the first size under 5%.
 pub const DRIFT_MIN_NUMBERS: usize = 8;
@@ -183,7 +183,7 @@ pub struct Drift {
 }
 
 /// How the numbers of `observation` in the group `key` moved while they were recorded (ADR yufv,
-/// ADR qwvm): with at least [`DRIFT_MIN_NUMBERS`], ordered by when they were recorded, whether the
+/// ADR yufv): with at least [`DRIFT_MIN_NUMBERS`], ordered by when they were recorded, whether the
 /// earlier and the later half do not overlap (the rule `compare` uses for two groups), and by how
 /// much the median moved. `None` with fewer: too few to tell.
 pub fn drift(runs: &[Run], key: &str, observation: &str, which: Runs) -> Option<Drift> {
@@ -424,7 +424,7 @@ mod tests {
         assert!(drift(&climbing, "g", "t", Runs::Passed).is_some());
     }
 
-    /// The reason for [`DRIFT_MIN_NUMBERS`] (ADR qwvm): of every order of eight different numbers,
+    /// The reason for [`DRIFT_MIN_NUMBERS`] (ADR yufv): of every order of eight different numbers,
     /// as unchanged runs give them, exactly 2 in C(8, 4) = 70 are flagged.
     #[test]
     fn unchanged_runs_are_flagged_by_chance_in_2_of_70_orders_at_eight() {

@@ -1,7 +1,0 @@
-adr = "9fre"
-date = 2026-12-13
-title = "The TLS request offers X25519MLKEM768 first, in a full handshake without a retry"
-claims = ["c1"]
-commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
-run = "test crates/ledgerbook-http/src/lib.rs::a_tls_request_offers_the_post_quantum_hybrid_key_exchange_first"
-verdict = "pass"

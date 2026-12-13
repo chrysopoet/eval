@@ -1,7 +1,0 @@
-adr = "gv7s"
-date = 2026-12-13
-title = "A run passes only when an entry's equals value is found; a mismatch names the pointer, found value and required value"
-claims = ["c1"]
-commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
-run = "test crates/ledgerbook-runner/src/lib.rs::a_run_whose_equals_value_differs_is_not_passed_and_says_what_it_must_be"
-verdict = "pass"

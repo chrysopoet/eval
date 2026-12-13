@@ -1,7 +1,0 @@
-adr = "tgwx"
-date = 2026-12-13
-title = "Data lives under the home directory's workspace folder, not in the workspace"
-claims = ["c1"]
-commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
-run = "test crates/ledgerbook-cli/tests/cli.rs::a_workspace_stores_its_data_in_the_home_directory_under_its_name"
-verdict = "pass"

@@ -1,7 +1,0 @@
-adr = "qwvm"
-date = 2026-12-13
-title = "Drift is judged only from at least eight numbers; fewer give no verdict"
-claims = ["c1"]
-commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
-run = "test crates/ledgerbook/src/workflow.rs::too_few_numbers_give_no_drift_verdict"
-verdict = "pass"

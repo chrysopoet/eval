@@ -1,7 +1,0 @@
-adr = "4fuu"
-date = 2026-12-13
-title = "A failing copy fails the run, and the others are still combined"
-claims = ["c3"]
-commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
-run = "test crates/ledgerbook-runner/src/lib.rs::a_copy_that_fails_fails_the_run_and_the_others_are_still_combined"
-verdict = "pass"

@@ -1,7 +1,0 @@
-adr = "dz8c"
-date = 2026-12-13
-title = "A failed command exits 1 with command_failed and stores nothing"
-claims = ["c3"]
-commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
-run = "test crates/ledgerbook-cli/tests/cli.rs::run_stores_nothing_when_the_command_fails_and_exits_1"
-verdict = "pass"

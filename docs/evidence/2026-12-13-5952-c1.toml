@@ -1,7 +1,0 @@
-adr = "5952"
-date = 2026-12-13
-title = "A predicted value's error is in percent of the predicted number, and the signed error keeps its sign"
-claims = ["c1"]
-commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
-run = "test crates/ledgerbook/src/summary.rs::the_error_is_in_percent_of_the_predicted_number_and_the_signed_error_keeps_its_sign"
-verdict = "pass"

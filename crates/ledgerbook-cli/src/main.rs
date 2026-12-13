@@ -404,7 +404,7 @@ fn parse_failure(error: clap::Error, as_json: bool) -> ExitCode {
 }
 
 /// clap's message as one line: every line before its `Usage:` and its hints, joined, so the
-/// argument it names is kept (ADR 3agf).
+/// argument it names is kept (ADR yufv).
 fn usage_message(rendered: &str) -> String {
     let lines: Vec<&str> = rendered
         .lines()
@@ -677,7 +677,7 @@ fn no_such_group<'a>(key: &str, groups: impl Iterator<Item = &'a GroupSummary>) 
 }
 
 /// Why an answer is empty: a name the store does not hold is an error, with the names it does
-/// (the core's check); otherwise the filters left no run, which standard error says (ADR 3agf).
+/// (the core's check); otherwise the filters left no run, which standard error says (ADR yufv).
 fn explain_empty(
     store: &impl RunStore,
     filter: &FilterArgs,
@@ -924,7 +924,7 @@ fn runner_error(error: RunnerError) -> CliError {
 const READY_POLL: Duration = Duration::from_millis(100);
 
 /// A flag that is set when the user interrupts with Ctrl-C (or the process is asked to end). The
-/// commands that start programs watch it, stop what they started, and exit 130 (ADR srxx).
+/// commands that start programs watch it, stop what they started, and exit 130 (ADR 23x5).
 fn interrupt_flag() -> Arc<AtomicBool> {
     let flag = Arc::new(AtomicBool::new(false));
     let set = flag.clone();

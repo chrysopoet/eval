@@ -1,4 +1,4 @@
-//! The HTTP adapter of ledgerbook (ADR 23x5, ADR s8f8): one request, a GET or a POST with its body,
+//! The HTTP adapter of ledgerbook (ADR 23x5): one request, a GET or a POST with its body,
 //! timed, made with `ureq`. It implements the [`HttpClient`] port of `ledgerbook-runner`.
 
 // Every public item is documented: a product that depends on ledgerbook reads this API in rustdoc.
@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use ledgerbook_runner::{HttpClient, HttpReply, Method, Request};
 
 /// Requests URLs over the network, with the environment's proxy settings. TLS offers the
-/// post-quantum hybrid key exchange X25519MLKEM768 first (ADR 9fre).
+/// post-quantum hybrid key exchange X25519MLKEM768 first (ADR 23x5).
 pub struct System;
 
 impl HttpClient for System {

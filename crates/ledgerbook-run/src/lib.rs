@@ -1,9 +1,9 @@
-//! The command adapter of ledgerbook (ADR dz8c, ADR h4c4). A measurement is a command that prints one
+//! The command adapter of ledgerbook (ADR dz8c, ADR 23x5). A measurement is a command that prints one
 //! run as JSON on standard output. [`measure`] runs the command through sequester's
 //! [`Program`] port, reads the run and adds the program as the condition `command`. It records
 //! nothing itself. Starting, waiting for and stopping programs is sequester's.
 //!
-//! A command may also print many runs, one JSON document on each line (ADR jmnq). [`LineReader`]
+//! A command may also print many runs, one JSON document on each line (ADR dz8c). [`LineReader`]
 //! splits its output into lines as the output comes, within the limits it is given.
 
 // Every public item is documented: a product that depends on ledgerbook reads this API in rustdoc.
@@ -95,7 +95,7 @@ pub fn read_run(stdout: &[u8], recorded_at_ms: i64) -> Result<RunData, JsonError
     run_data_from_json(text, recorded_at_ms)
 }
 
-/// Why the lines of a command's output stopped being read (ADR jmnq).
+/// Why the lines of a command's output stopped being read (ADR dz8c).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LineLimit {
     /// The output had more non-empty lines than the limit; the ones up to it were read.
@@ -127,7 +127,7 @@ impl fmt::Display for LineLimit {
     }
 }
 
-/// Splits a command's standard output into lines as it comes (ADR jmnq). A line ends with `\n`,
+/// Splits a command's standard output into lines as it comes (ADR dz8c). A line ends with `\n`,
 /// and a `\r` before it is left out; the last line needs no newline. Each non-empty line is handed
 /// with its number, from 1, counting empty lines, so the number is the line's place in the output.
 /// A line of only spaces and tabs is empty. Past either limit the reader stops: it hands nothing
@@ -292,7 +292,7 @@ pub fn measure(
     }
     let mut data = read_run(&execution.stdout, recorded_at_ms).map_err(MeasureError::Output)?;
     // Only the program is recorded: its arguments may hold a secret, and what is recorded is stored
-    // and shown (ADR t8dy). A spec's command is recorded in full, by the runner.
+    // and shown (ADR tgwx). A spec's command is recorded in full, by the runner.
     data.conditions
         .entry("command".to_string())
         .or_insert_with(|| argv[0].to_string_lossy().into_owned());

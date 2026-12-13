@@ -1,7 +1,0 @@
-adr = "anhs"
-date = 2026-12-13
-title = "output = \"none\" with a non-zero exit does not pass and names the exit code"
-claims = ["c2"]
-commit = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
-run = "test crates/ledgerbook-runner/src/lib.rs::with_output_none_a_command_that_exits_1_does_not_pass_and_names_its_exit_code"
-verdict = "pass"

@@ -43,7 +43,7 @@ const SCHEMA: &str = "
 
 const COLUMNS: &str = "id, measurement, grp, recorded_at_ms, conditions, observations, raw";
 
-/// A file that ledgerbook creates is readable by its owner only (ADR t8dy), on systems that have
+/// A file that ledgerbook creates is readable by its owner only (ADR tgwx), on systems that have
 /// such a mode. A file that already existed keeps its mode: it is not ledgerbook's to change.
 #[cfg(unix)]
 fn make_private(path: &Path) -> Result<(), StoreError> {
@@ -234,7 +234,7 @@ impl RunStore for SqliteStore {
         Ok(runs)
     }
 
-    /// Reads the rows one at a time, so only the run being visited is held (ADR 3agf). With a
+    /// Reads the rows one at a time, so only the run being visited is held (ADR yufv). With a
     /// limit, the newest runs are wanted, oldest first, so they are read through `list`.
     fn scan(&self, filter: &Filter, visit: &mut dyn FnMut(&Run)) -> Result<(), StoreError> {
         if filter.limit.is_some() {
@@ -431,7 +431,7 @@ mod tests {
         std::fs::metadata(path).unwrap().permissions().mode() & 0o777
     }
 
-    /// A store file that ledgerbook creates is for its owner only (ADR t8dy).
+    /// A store file that ledgerbook creates is for its owner only (ADR tgwx).
     #[cfg(unix)]
     #[test]
     fn a_new_store_file_is_readable_by_its_owner_only() {

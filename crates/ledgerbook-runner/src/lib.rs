@@ -1,4 +1,4 @@
-//! The runner of ledgerbook (ADR um53, 0007, 0008, 0015). It runs every cell of a spec through the
+//! The runner of ledgerbook (ADR dz8c, ADR 23x5). It runs every cell of a spec through the
 //! [`Program`] port, reads the run each command prints, and records it through the [`RunStore`]
 //! port. A run that fails is recorded too, with `passed` false, so a grid that fails is visible in
 //! the store.
@@ -14,14 +14,14 @@
 //! The spec sets the measurement, the group and the conditions. A run's output may add observations
 //! and conditions; the spec's values win over the output's conditions, and an output may not use the
 //! names of the runner's own observations or of the spec's predictions. With `[[observe]]` entries
-//! the output is read as any JSON document, and each entry records one value (ADR z86k).
+//! the output is read as any JSON document, and each entry records one value (ADR dz8c).
 //!
 //! With `copies`, each run starts that many copies of the command at once, each on a thread of its
 //! own, released together, and records one run for them: the time until the last ended, the spread
 //! of the copies' times, how many passed, and the median, the largest and the sum of each number
-//! every passing copy gave in one unit (ADR 4fuu).
+//! every passing copy gave in one unit (ADR dz8c).
 //!
-//! ADR jmnq: with `output = "lines"`, the command prints a run on each line, one JSON document on
+//! ADR dz8c: with `output = "lines"`, the command prints a run on each line, one JSON document on
 //! each, and each line is recorded as a run of its own as soon as sequester hands it over, so a
 //! command that is stopped keeps the runs it printed. An execution that fails adds one run that did
 //! not pass. Such runs have no `wall_time` or `peak_memory`, which belong to the process.
@@ -91,10 +91,10 @@ impl Request {
     }
 }
 
-/// The largest body file the runner reads: 64 MiB (ADR j2u3).
+/// The largest body file the runner reads: 64 MiB (ADR 23x5).
 pub const MAX_BODY_FILE: u64 = 64 * 1_048_576;
 
-/// The condition that records the path of the request's body file (ADR j2u3).
+/// The condition that records the path of the request's body file (ADR 23x5).
 const HTTP_BODY_FILE: &str = "http_body_file";
 
 /// The observation names the runner records itself.
@@ -128,7 +128,7 @@ pub struct Recorded {
     pub unit: Option<&'static str>,
     /// Which way a number is better, `lower` or `higher`, and `none` for a flag.
     pub better: &'static str,
-    /// Whether it is recorded by a spec with `copies`, by one without, or by both (ADR 4fuu).
+    /// Whether it is recorded by a spec with `copies`, by one without, or by both (ADR dz8c).
     pub copies: CopiesRule,
     /// When the runner records it, for people.
     pub when: &'static str,
@@ -149,7 +149,7 @@ impl Recorded {
 }
 
 /// Whether an observation the runner records is recorded by a spec with `copies`, by one without,
-/// or by both (ADR 4fuu).
+/// or by both (ADR dz8c).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CopiesRule {
     /// By a spec with `copies` and by one without.
@@ -321,7 +321,7 @@ pub const RECORDED: &[Recorded] = &[
     },
 ];
 
-/// How the numbers of the copies are combined (ADR 4fuu). For each number observation that every
+/// How the numbers of the copies are combined (ADR dz8c). For each number observation that every
 /// copy that passed gave, in one unit and with one direction, a run with copies records one
 /// observation per row: the observation's name followed by the row's suffix, in that unit and with
 /// that direction. The table is what `ledgerbook schema` lists, and a test keeps it equal to what a
@@ -576,7 +576,7 @@ struct Attempt {
     elapsed: Option<Duration>,
     /// The largest resident memory of the command, in bytes.
     peak_memory: Option<u64>,
-    /// The command's sampled process-tree footprint, in bytes, on macOS (ledgerbook ADR ydht).
+    /// The command's sampled process-tree footprint, in bytes, on macOS (ledgerbook ADR 23x5).
     tree_peak_footprint: Option<u64>,
     /// The time the service took to answer, when it was started for this run.
     service_ready: Option<Duration>,
@@ -592,7 +592,7 @@ struct Attempt {
     /// With copies, what the runner recorded of them, whether the run passed or not.
     copies: Option<Copied>,
     /// The time the run is recorded with, when it is not the time it is recorded: a line's (ADR
-    /// 0030).
+    /// dz8c).
     recorded_at_ms: Option<i64>,
 }
 
@@ -809,7 +809,7 @@ impl Runner<'_> {
         )
     }
 
-    /// Records one attempt and reports it, as the run of `line` when it is one (ADR jmnq).
+    /// Records one attempt and reports it, as the run of `line` when it is one (ADR dz8c).
     fn keep_as(
         &self,
         spec: &Spec,
@@ -850,7 +850,7 @@ impl Runner<'_> {
         })
     }
 
-    /// One execution of a command that prints a run on each line (ADR jmnq): its `prepare`, the
+    /// One execution of a command that prints a run on each line (ADR dz8c): its `prepare`, the
     /// command, its `cleanup`. With `keep`, each line is recorded as a run as soon as sequester hands
     /// it over, and one more run that did not pass is recorded when the execution failed, went past
     /// a limit, printed no line, or its prepare or cleanup failed. Without `keep`, a warm-up,
@@ -946,7 +946,7 @@ impl Runner<'_> {
     }
 
     /// Records one line of a command that prints a run on each line, as the run it is or as a run
-    /// that did not pass, naming the line (ADR jmnq).
+    /// that did not pass, naming the line (ADR dz8c).
     fn keep_line(
         &self,
         spec: &Spec,
@@ -1315,7 +1315,7 @@ impl Runner<'_> {
     }
 
     /// Starts `copies` copies of the command, each on a thread of its own, releases them together,
-    /// and waits until every one has ended or been stopped at the spec's time limit (ADR 4fuu). A copy
+    /// and waits until every one has ended or been stopped at the spec's time limit (ADR dz8c). A copy
     /// that cannot be started stops the spec, as a command does; an interruption stops it too.
     fn copies(
         &self,
@@ -1508,7 +1508,7 @@ struct Copied {
 /// runner records of them.
 type Copies = (Duration, Result<Option<Printed>, String>, Copied);
 
-/// Reads each copy as a command is read, and combines what they gave into one run (ADR 4fuu).
+/// Reads each copy as a command is read, and combines what they gave into one run (ADR dz8c).
 fn combine(spec: &Spec, executions: &[Execution], wall: Duration) -> Copies {
     let count = executions.len();
     let mut passing = Vec::new();
@@ -1643,7 +1643,7 @@ fn read_output(spec: &Spec, stdout: &[u8], now_ms: i64) -> Result<Printed, Strin
 
 /// The error of a command that could not be run to its end.
 /// A start of the spec's command, whose standard output is discarded when the spec does not read
-/// it (ADR anhs).
+/// it (ADR dz8c).
 fn for_output(spec: &Spec, start: Start) -> Start {
     if spec.reads_output() {
         start
@@ -1943,7 +1943,7 @@ mod tests {
 
     #[derive(Default)]
     struct Scripted {
-        /// The tree footprint every command reports, when a test gives one (ADR ydht).
+        /// The tree footprint every command reports, when a test gives one (ADR 23x5).
         tree_footprint: Option<u64>,
         replies: Mutex<VecDeque<Reply>>,
         calls: Mutex<Vec<(Vec<String>, Option<Duration>)>>,
@@ -2483,7 +2483,7 @@ mod tests {
         assert_eq!(http.0.get(), 5, "five attempts passed, so five requests");
     }
 
-    // ---- services (ADR srxx) ----
+    // ---- services (ADR 23x5) ----
 
     const SERVICE: &str = "[service]\ncommand = [\"srv\", \"{model}\"]\nready = \"http://example.test/health\"\nready_timeout = \"5m\"\n";
 
@@ -2878,7 +2878,7 @@ mod tests {
         assert!(RECORDED.iter().all(|r| !r.when.is_empty()));
     }
 
-    // ---- predictions, a service's memory and a spec without a command (ADR s8f8) ----
+    // ---- predictions, a service's memory and a spec without a command (ADR 23x5) ----
 
     const PREDICTOR: &str = "[[prediction]]\nname = \"estimate\"\nof = \"service_peak_memory\"\ncommand = [\"predict\", \"{model}\"]\nvalue = \"/total\"\nunit = \"MiB\"\n";
 
@@ -3378,7 +3378,7 @@ mod tests {
         assert_eq!(in_plain, expected_plain);
     }
 
-    // ---- a service's footprint and a body read from a file (ADR j2u3) ----
+    // ---- a service's footprint and a body read from a file (ADR 23x5) ----
 
     #[test]
     fn the_footprint_of_a_service_is_recorded_with_a_run_lifetime_when_the_port_gives_it() {
@@ -3552,7 +3552,7 @@ mod tests {
         assert!(recorded.iter().all(|run| run.passed));
     }
 
-    // ---- concurrent copies (ADR 4fuu) and observations read from JSON (ADR z86k) ----
+    // ---- concurrent copies and observations read from JSON (ADR dz8c) ----
 
     /// A spec with one cell, no warm-up and one recorded run of `copies` copies.
     fn copies_spec(copies: u32, extra: &str) -> Spec {
@@ -3946,7 +3946,7 @@ mod tests {
         );
     }
 
-    // ---- a command whose output is not read (ADR anhs) ----
+    // ---- a command whose output is not read (ADR dz8c) ----
 
     #[test]
     fn with_output_none_a_command_that_prints_nothing_or_text_passes_with_what_the_runner_records()
@@ -4375,7 +4375,7 @@ mod tests {
         assert!(matches!(error, RunnerError::SetupFailed(_)), "{error}");
     }
 
-    // ---- many runs from one command (ADR jmnq) ----
+    // ---- many runs from one command (ADR dz8c) ----
 
     /// How a printing command ends.
     #[derive(Clone, Copy)]
