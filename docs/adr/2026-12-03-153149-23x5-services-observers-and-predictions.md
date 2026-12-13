@@ -9,7 +9,7 @@
 - **A service left running by a command is a fault.** The runner read a command's output through a pipe, and a service that inherited the pipe made the read wait as long as the service lived. Nothing stopped the service after the spec, and the next run started another.
 - **A program that predicts a value must check its predictions against what was measured,** such as a memory estimate against the memory a run used. The command prints its run before the service stops, so it cannot know the service's memory, and a predictor prints its own JSON, not a run.
 - **Starting, timing and stopping processes is needed by more than ledgerbook.** The platform code, with its `unsafe`, is best written and tested once. A supervisor of its own, [sequester](https://github.com/chrysopoet/sequester), has it, and [ADR bdbx](2026-12-03-095415-bdbx-ledgerbook-product.md) says ledgerbook does not keep a copy.
-- **ledgerbook makes TLS connections** in one place, the HTTP adapter. The chrysopoet organisation's ADR 0002 decides that every TLS connection uses the post-quantum hybrid key exchange X25519MLKEM768 through `rustls` with its `aws-lc-rs` provider, and that a test checks the group a connection negotiates. Traffic recorded today could otherwise be decrypted by a future quantum computer.
+- **ledgerbook makes TLS connections** in one place, the HTTP adapter. The chrysopoet organisation's ADR gmyg decides that every TLS connection uses the post-quantum hybrid key exchange X25519MLKEM768 through `rustls` with its `aws-lc-rs` provider, and that a test checks the group a connection negotiates. Traffic recorded today could otherwise be decrypted by a future quantum computer.
 
 ## Decision
 

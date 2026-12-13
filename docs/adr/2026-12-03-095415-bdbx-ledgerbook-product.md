@@ -20,7 +20,7 @@ Other products are meant to use ledgerbook, and `weighhouse` is planned to run o
 
 **Stage:** incubating (2026-12-03).
 
-- **Name and language:** `ledgerbook`, in Rust. Crates follow organisation ADR 0001.
+- **Name and language:** `ledgerbook`, in Rust. Crates follow organisation ADR kftc.
 - **What it is:** a store, a runner and a reader for measurements. It records every result with its conditions, runs measurements from declarative specs, and summarises them with their spread.
 - **It stands alone** because nothing in it depends on models or engines. Its domain is measurements.
 - **The product owns its types.** A program that uses it adapts to them through a port in its own core.
@@ -70,7 +70,7 @@ One file holds every run. The core defines the `RunStore` port (`insert`, `get`,
 
 The layers are separate components, so the runner can move to another product without changing the store. Under organisation 0004-architecture.md:
 
-- **Each layer is its own component** with its own crate, named under organisation ADR 0001.
+- **Each layer is its own component** with its own crate, named under organisation ADR kftc.
 - **The store is the core.** It defines the domain types (measurement, kind, run, observation, condition) and the port it needs for persistence. No other layer reaches into its internals.
 - **Layers talk through ports only.** The runner produces domain types and hands them to the record port. It never writes storage directly. The command adapter and observers return domain types, not runner types.
 - **No layer depends on a higher one.** The store depends on nothing in ledgerbook. Record depends on the store. Spec and runner depend on the record port, the adapter and the observers.
