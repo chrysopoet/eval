@@ -610,10 +610,150 @@ pub fn summarise_all(
         .collect()
 }
 
+/// Whether every run read passed, for `summary --require-passed` (ADR j3at).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PassedCheck {
+    /// How many runs were read.
+    pub runs: usize,
+    /// How many of them failed: they have the observation `passed`, and it is false.
+    pub failed: usize,
+    /// Whether it holds: at least one run was read, and none failed.
+    pub met: bool,
+}
+
+/// Checks that every run read passed. A run with no `passed` observation has no notion of failing
+/// and counts as passed, as for [`Runs::Passed`]. No run read does not hold it, so a filter that
+/// matches nothing never passes a check.
+pub fn check_passed(runs: &[Run]) -> PassedCheck {
+    let failed = runs.iter().filter(|run| failed(run)).count();
+    PassedCheck {
+        runs: runs.len(),
+        failed,
+        met: !runs.is_empty() && failed == 0,
+    }
+}
+
+/// Whether the runs read gave one value of an observation, for `summary --require-one-value`
+/// (ADR j3at).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OneValueCheck {
+    /// The observation.
+    pub observation: String,
+    /// How many runs read carry it.
+    pub runs: usize,
+    /// How many distinct values they gave: a number with its unit, a flag, a text or a prediction.
+    pub values: usize,
+    /// Whether it holds: at least one run carries it, and every one gave the same value.
+    pub met: bool,
+}
+
+/// Checks that every run read that carries `observation` gave the same value, across every group:
+/// the same digest from every install, say. `which` says whether runs that failed are read, as for
+/// [`summarise`].
+pub fn check_one_value(runs: &[Run], observation: &str, which: Runs) -> OneValueCheck {
+    let mut distinct: Vec<&Value> = Vec::new();
+    let mut carried = 0;
+    let read = runs
+        .iter()
+        .filter(|run| which == Runs::All || observation == PASSED || !failed(run));
+    for value in read.flat_map(|run| {
+        run.data
+            .observations
+            .iter()
+            .filter(|o| o.name == observation)
+            .map(|o| &o.value)
+    }) {
+        carried += 1;
+        if !distinct.contains(&value) {
+            distinct.push(value);
+        }
+    }
+    OneValueCheck {
+        observation: observation.to_string(),
+        runs: carried,
+        values: distinct.len(),
+        met: distinct.len() == 1,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::domain::{Observation, RunData, RunId};
+
+    fn run_of(passed: Option<bool>, digest: Option<&str>) -> Run {
+        let mut observations = Vec::new();
+        if let Some(flag) = passed {
+            observations.push(Observation {
+                name: PASSED.into(),
+                value: Value::Flag(flag),
+            });
+        }
+        if let Some(text) = digest {
+            observations.push(Observation {
+                name: "digest".into(),
+                value: Value::Text(text.into()),
+            });
+        }
+        Run {
+            id: RunId(1),
+            data: RunData {
+                measurement: "m".into(),
+                group: None,
+                recorded_at_ms: 0,
+                conditions: Default::default(),
+                observations,
+                raw: None,
+            },
+        }
+    }
+
+    #[test]
+    fn every_run_read_passed_holds_only_when_some_run_was_read_and_none_failed() {
+        let ok = [run_of(Some(true), None), run_of(None, None)];
+        assert_eq!(
+            check_passed(&ok),
+            PassedCheck {
+                runs: 2,
+                failed: 0,
+                met: true
+            }
+        );
+        let one_failed = [run_of(Some(true), None), run_of(Some(false), None)];
+        assert_eq!(
+            check_passed(&one_failed),
+            PassedCheck {
+                runs: 2,
+                failed: 1,
+                met: false
+            }
+        );
+        assert!(!check_passed(&[]).met, "no run read never passes a check");
+    }
+
+    #[test]
+    fn one_value_holds_when_every_run_read_gave_the_same_value() {
+        let same = [run_of(Some(true), Some("a")), run_of(Some(true), Some("a"))];
+        let check = check_one_value(&same, "digest", Runs::Passed);
+        assert_eq!((check.runs, check.values, check.met), (2, 1, true));
+        let two = [run_of(Some(true), Some("a")), run_of(Some(true), Some("b"))];
+        assert!(!check_one_value(&two, "digest", Runs::Passed).met);
+        assert!(
+            !check_one_value(&same, "absent", Runs::Passed).met,
+            "no value is not one value"
+        );
+    }
+
+    #[test]
+    fn one_value_leaves_out_failed_runs_unless_every_run_is_read() {
+        let runs = [
+            run_of(Some(true), Some("a")),
+            run_of(Some(false), Some("b")),
+        ];
+        assert!(check_one_value(&runs, "digest", Runs::Passed).met);
+        let all = check_one_value(&runs, "digest", Runs::All);
+        assert_eq!((all.values, all.met), (2, false));
+    }
 
     #[test]
     fn the_verdict_names_the_better_side_or_the_larger_share_and_otherwise_none() {

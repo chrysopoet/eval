@@ -73,6 +73,9 @@ pub enum CliError {
     /// `compare --require-better` found that the verdict did not name the group asked for (ADR
     /// j3at). It carries the comparison, which is still printed.
     VerdictNotMet(Box<Unmet>),
+    /// `summary --require-passed` or `--require-one-value` found that what it required did not
+    /// hold (ADR j3at). It carries the summary, which is still printed.
+    RequirementNotMet(Box<crate::output::Answer>),
 }
 
 /// A required verdict that did not hold: the group that was to be better, and the whole
@@ -118,7 +121,7 @@ impl CliError {
             | Self::NoSuchJob(_)
             | Self::NoFigures(..) => 2,
             // Not a wrong request and not a failure outside it: the measurement says no (ADR j3at).
-            Self::VerdictNotMet(_) => 3,
+            Self::VerdictNotMet(_) | Self::RequirementNotMet(_) => 3,
         }
     }
 }
@@ -160,6 +163,7 @@ error_codes! {
     CliError::NoBatch => "no_batch", CliError::NoBatch;
     CliError::NoSuchJob(_) => "no_such_job", CliError::NoSuchJob("x".into());
     CliError::VerdictNotMet(_) => "verdict_not_met", CliError::VerdictNotMet(Box::new(Unmet { group: "x".into(), answer: crate::output::Answer { text: String::new(), json: serde_json::Value::Null } }));
+    CliError::RequirementNotMet(_) => "requirement_not_met", CliError::RequirementNotMet(Box::new(crate::output::Answer { text: String::new(), json: serde_json::Value::Null }));
     CliError::Measure(MeasureError::Interrupted) => "interrupted", CliError::Measure(MeasureError::Interrupted);
     CliError::Measure(MeasureError::NoCommand) => "no_command", CliError::Measure(MeasureError::NoCommand);
     CliError::Measure(MeasureError::NotStarted(_)) => "command_not_started", CliError::Measure(MeasureError::NotStarted(sequester::Error::Machine(io::Error::other("x"))));
@@ -227,6 +231,10 @@ impl fmt::Display for CliError {
                 f,
                 "the required verdict did not hold: the comparison does not name '{}' as better",
                 unmet.group
+            ),
+            Self::RequirementNotMet(_) => write!(
+                f,
+                "what the summary was required to show did not hold; its `required` lines say which"
             ),
             Self::NoFigures(name, 0) => {
                 write!(f, "group '{name}' has no figures of that observation")

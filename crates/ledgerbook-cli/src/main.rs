@@ -146,6 +146,15 @@ enum Command {
         /// left out of every observation but `passed`, and each group says how many (`not_passed`).
         #[arg(long)]
         include_failed: bool,
+        /// Exit 3 unless at least one run is read and none failed (`passed` false). A run with no
+        /// `passed` observation counts as passed. The summary is printed either way.
+        #[arg(long)]
+        require_passed: bool,
+        /// Exit 3 unless every run read that carries this observation gave the same value, across
+        /// every group, and at least one does: the same digest from every install, say. Runs that
+        /// failed are left out unless --include-failed. The summary is printed either way.
+        #[arg(long, value_name = "OBSERVATION")]
+        require_one_value: Option<String>,
     },
     /// A table of one observation, one row per group, against a baseline.
     ///
@@ -340,12 +349,17 @@ fn main() -> ExitCode {
             (0, exit)
         }
         Err(error) => {
-            // A required verdict that did not hold still has its comparison to show (ADR j3at).
-            if let CliError::VerdictNotMet(unmet) = &error {
+            // A required verdict or summary that did not hold still has its answer to show (ADR j3at).
+            let unmet_answer = match &error {
+                CliError::VerdictNotMet(unmet) => Some(&unmet.answer),
+                CliError::RequirementNotMet(answer) => Some(answer.as_ref()),
+                _ => None,
+            };
+            if let Some(answer) = unmet_answer {
                 let shown = if as_json {
-                    output::json_text(&unmet.answer.json)
+                    output::json_text(&answer.json)
                 } else {
-                    unmet.answer.text.clone()
+                    answer.text.clone()
                 };
                 if write_out(&shown) != ExitCode::SUCCESS {
                     return ExitCode::from(EXIT_OUTPUT_CLOSED);
@@ -609,6 +623,8 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             observation,
             filter,
             include_failed,
+            require_passed,
+            require_one_value,
         } => {
             let store = open()?;
             let filter = FilterArgs::from(filter);
@@ -621,10 +637,26 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             if summaries.iter().all(|(_, groups)| groups.is_empty()) {
                 explain_empty(&store, &filter, observation.as_deref())?;
             }
-            Ok(output::summary(
+            let mut answer = output::summary(
                 filter.measurement.as_deref().unwrap_or_default(),
                 &summaries,
-            ))
+            );
+            if let Some(name) = &require_one_value {
+                let measurement = filter.measurement.as_deref().unwrap_or_default();
+                ledgerbook::overview::check_names(&store, measurement, Some(name))?;
+            }
+            let passed = require_passed.then(|| summary::check_passed(&runs));
+            let one_value = require_one_value
+                .as_deref()
+                .map(|name| summary::check_one_value(&runs, name, which));
+            output::summary_required(&mut answer, passed.as_ref(), one_value.as_ref());
+            let met =
+                passed.as_ref().is_none_or(|c| c.met) && one_value.as_ref().is_none_or(|c| c.met);
+            if met {
+                Ok(answer)
+            } else {
+                Err(CliError::RequirementNotMet(Box::new(answer)))
+            }
         }
         Command::Compare {
             observation,

@@ -100,3 +100,33 @@ check = "test crates/ledgerbook-cli/tests/cli.rs::for_flags_the_group_with_the_l
 id = "c20"
 text = "A program reads which side a verdict names through the library, for predictions and for flags"
 check = "test crates/ledgerbook-consumer/tests/consumer.rs::predictions_are_summarised_and_compared_through_the_library"
+
+[[claim]]
+id = "c21"
+text = "Every run read passed holds only when some run was read and none failed"
+check = "test crates/ledgerbook/src/summary.rs::every_run_read_passed_holds_only_when_some_run_was_read_and_none_failed"
+
+[[claim]]
+id = "c22"
+text = "One value holds when every run read gave the same value, failed runs left out unless every run is read"
+check = "test crates/ledgerbook/src/summary.rs::one_value_leaves_out_failed_runs_unless_every_run_is_read"
+
+[[claim]]
+id = "c23"
+text = "summary --require-passed exits 0 only when none failed, prints the summary either way, and exits 3 with requirement_not_met"
+check = "test crates/ledgerbook-cli/tests/cli.rs::summary_requiring_every_run_passed_exits_0_only_when_none_failed_and_prints_the_summary_either_way"
+
+[[claim]]
+id = "c24"
+text = "summary --require-one-value exits 0 only when every run read, across groups, gave the same value"
+check = "test crates/ledgerbook-cli/tests/cli.rs::summary_requiring_one_value_exits_0_only_when_every_run_gave_the_same_value"
+
+[[claim]]
+id = "c25"
+text = "A required observation the measurement lacks is unknown_observation"
+check = "test crates/ledgerbook-cli/tests/cli.rs::summary_requiring_one_value_of_an_observation_the_measurement_lacks_is_refused_by_its_code"
+
+[[claim]]
+id = "c26"
+text = "A program checks through the library that every run passed and gave one value"
+check = "test crates/ledgerbook-consumer/tests/consumer.rs::a_program_checks_through_the_library_that_every_run_passed_and_gave_one_digest"

@@ -13,7 +13,8 @@ use std::time::Duration;
 use ledgerbook::domain::{Observation, RunData, Value};
 use ledgerbook::store::{record, Filter, RunStore};
 use ledgerbook::summary::{
-    compare_groups, compare_numbers, summarise, GroupComparison, Runs, Side,
+    check_one_value, check_passed, compare_groups, compare_numbers, summarise, GroupComparison,
+    Runs, Side,
 };
 use ledgerbook_run::machine_conditions;
 use ledgerbook_runner::Runner;
@@ -180,6 +181,40 @@ fn predictions_are_summarised_and_compared_through_the_library() {
         panic!("predictions compare by their spreads");
     };
     assert_eq!(compared.better, Some(Side::B), "new is closer");
+}
+
+#[test]
+fn a_program_checks_through_the_library_that_every_run_passed_and_gave_one_digest() {
+    let machine = Machine::new("required");
+    let mut store = SqliteStore::open(&machine.project.join("install.db")).expect("open the store");
+    for (passed, digest) in [(true, "f078"), (true, "f078"), (false, "dead")] {
+        let run = RunData {
+            measurement: "install".into(),
+            group: Some("x86_64".into()),
+            recorded_at_ms: 1_700_000_000_000,
+            conditions: Default::default(),
+            observations: vec![
+                Observation {
+                    name: "passed".into(),
+                    value: Value::Flag(passed),
+                },
+                Observation {
+                    name: "digest".into(),
+                    value: Value::Text(digest.into()),
+                },
+            ],
+            raw: None,
+        };
+        record(&mut store, run).expect("record the run");
+    }
+    let runs = store.list(&Filter::default()).expect("list the runs");
+    let passed = check_passed(&runs);
+    assert_eq!((passed.runs, passed.failed, passed.met), (3, 1, false));
+    assert!(
+        check_one_value(&runs, "digest", Runs::Passed).met,
+        "the runs that passed gave one digest; the failed one is left out"
+    );
+    assert!(!check_one_value(&runs, "digest", Runs::All).met);
 }
 
 /// Answers 200 to every request on a local port, for a service's ready URL and a request to it.

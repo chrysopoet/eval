@@ -33,10 +33,11 @@ pub fn document() -> Json {
                     "runs": { "type": "array", "items": { "$ref": "#/$defs/run" } },
                     "truncated": { "type": "boolean", "description": "True when more runs matched than are listed: the oldest were left out. Pass --limit or --all." },
                 } },
-            "summary": { "type": "object", "required": ["measurement", "summaries"], "additionalProperties": false,
-                "description": "One entry per observation: the one --observation names, or every observation of the measurement's runs but text, in the order they first appear.",
+            "summary": { "type": "object", "required": ["measurement", "summaries", "required"], "additionalProperties": false,
+                "description": "One entry per observation: the one --observation names, or every observation of the measurement's runs, text included, in the order they first appear.",
                 "properties": {
                     "measurement": { "type": "string" },
+                    "required": required_summary(),
                     "summaries": { "type": "array", "items": { "type": "object", "required": ["observation", "groups"], "additionalProperties": false,
                         "properties": {
                             "observation": { "type": "string" },
@@ -107,6 +108,34 @@ fn required_verdict() -> Json {
         "properties": {
             "group": { "type": "string", "description": "The group that was to be better: for numbers and predictions the better side, for flags the side with the larger share of true." },
             "met": { "type": "boolean", "description": "Whether the verdict named that group. When false the exit code is 3." }
+        }
+    })
+}
+
+/// The `required` field of a summary (ADR j3at): what --require-passed and --require-one-value
+/// found, or null when neither was given.
+fn required_summary() -> Json {
+    json!({
+        "type": ["object", "null"],
+        "description": "What --require-passed and --require-one-value found: null when neither was given. When either is not met the exit code is 3.",
+        "required": ["passed", "one_value"],
+        "additionalProperties": false,
+        "properties": {
+            "passed": { "type": ["object", "null"], "description": "--require-passed: null when not given.",
+                "required": ["met", "runs", "failed"], "additionalProperties": false,
+                "properties": {
+                    "met": { "type": "boolean", "description": "Whether at least one run was read and none failed." },
+                    "runs": { "type": "integer", "minimum": 0, "description": "The runs read." },
+                    "failed": { "type": "integer", "minimum": 0, "description": "The runs read whose passed is false." }
+                } },
+            "one_value": { "type": ["object", "null"], "description": "--require-one-value: null when not given.",
+                "required": ["observation", "met", "runs", "values"], "additionalProperties": false,
+                "properties": {
+                    "observation": { "type": "string" },
+                    "met": { "type": "boolean", "description": "Whether at least one run carries it and every one gave the same value." },
+                    "runs": { "type": "integer", "minimum": 0, "description": "The runs read that carry it." },
+                    "values": { "type": "integer", "minimum": 0, "description": "The distinct values they gave." }
+                } }
         }
     })
 }
