@@ -67,9 +67,10 @@ The store only grows: a run is never overwritten, and a single run is removed on
 ### A required verdict
 
 - **`compare --require-better GROUP` turns the verdict into an exit code.** `GROUP` is the group of `--a` or of `--b`; any other name is a usage error (exit 2) and nothing is judged. The requirement holds when the verdict names that group: for numbers and predictions the better side, when the ranges do not overlap and the observation has a direction; for flags the side with the larger share of true, when p is at most 0.05. A verdict within the noise, or one that names no side, does not hold it.
-- **The comparison is printed either way,** on standard output, with one more line, `required: GROUP is better: met` or `not met`. The JSON has `required`: null when the flag is not given, else `{"group", "met"}`.
+- **`compare --require-not-worse GROUP` holds unless the verdict names the other group as better.** `GROUP` is chosen as for `--require-better`, and the two flags together are a usage error. A group that is better, or within the noise, or whose verdict names no side, is not worse. It is the check that a change made nothing slower: a measured bound that cannot hold a rule of the form "better".
+- **The comparison is printed either way,** on standard output, with one more line, `required: GROUP is better: met` or `required: GROUP is not worse: not met`. The JSON has `required`: null when neither flag is given, else `{"group", "rule", "met"}`, with `rule` `better` or `not_worse`.
 - **When it does not hold the exit code is 3,** the one product-specific code of ledgerbook: the request was right and nothing outside it failed, the measurement said no. Standard error has the error, `verdict_not_met`, in the usual form. Exit 2 stays for a request that is wrong, and 1 for a failure outside it.
-- **The rule is the library's.** `GroupComparison::favoured` gives the side the verdict names, or none, so a program that reads two groups and a command that exits on them agree. The command only maps the group's name to a side.
+- **The rule is the library's.** `GroupComparison::favoured` gives the side the verdict names, or none, and `GroupComparison::not_worse` says whether it names the other side; a program that reads two groups and a command that exits on them agree. The command only maps the group's name to a side.
 - **A claim is then a plain command check,** such as `command ledgerbook compare --measurement M --observation wall_time --a world --b docker --require-better world`.
 
 ### Required facts of a summary

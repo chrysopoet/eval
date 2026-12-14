@@ -130,3 +130,9 @@ check = "test crates/ledgerbook-cli/tests/cli.rs::summary_requiring_one_value_of
 id = "c26"
 text = "A program checks through the library that every run passed and gave one value"
 check = "test crates/ledgerbook-consumer/tests/consumer.rs::a_program_checks_through_the_library_that_every_run_passed_and_gave_one_digest"
+
+[[claim]]
+id = "c27"
+text = "compare --require-not-worse exits 0 for a group that is better or within the noise and 3 for one the other group beats, says its rule in the JSON, and refuses to be given with --require-better"
+check = "test crates/ledgerbook-cli/tests/cli.rs::a_group_that_is_better_or_within_the_noise_is_not_worse_and_only_a_worse_one_exits_3"
+

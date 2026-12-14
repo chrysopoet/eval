@@ -102,12 +102,13 @@ pub fn document() -> Json {
 fn required_verdict() -> Json {
     json!({
         "type": ["object", "null"],
-        "description": "What --require-better asked for: null when it was not given.",
-        "required": ["group", "met"],
+        "description": "What --require-better or --require-not-worse asked for: null when neither was given.",
+        "required": ["group", "rule", "met"],
         "additionalProperties": false,
         "properties": {
-            "group": { "type": "string", "description": "The group that was to be better: for numbers and predictions the better side, for flags the side with the larger share of true." },
-            "met": { "type": "boolean", "description": "Whether the verdict named that group. When false the exit code is 3." }
+            "group": { "type": "string", "description": "The group the rule is about: for better, the one the verdict was to name (for numbers and predictions the better side, for flags the side with the larger share of true); for not_worse, the one the verdict must not name the other side better than." },
+            "rule": { "enum": ["better", "not_worse"], "description": "What was required: the verdict names the group as better, or does not name the other group as better." },
+            "met": { "type": "boolean", "description": "Whether the verdict held the rule. When false the exit code is 3." }
         }
     })
 }

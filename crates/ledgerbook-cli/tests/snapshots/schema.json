@@ -1854,19 +1854,27 @@
         },
         "required": {
           "additionalProperties": false,
-          "description": "What --require-better asked for: null when it was not given.",
+          "description": "What --require-better or --require-not-worse asked for: null when neither was given.",
           "properties": {
             "group": {
-              "description": "The group that was to be better: for numbers and predictions the better side, for flags the side with the larger share of true.",
+              "description": "The group the rule is about: for better, the one the verdict was to name (for numbers and predictions the better side, for flags the side with the larger share of true); for not_worse, the one the verdict must not name the other side better than.",
               "type": "string"
             },
             "met": {
-              "description": "Whether the verdict named that group. When false the exit code is 3.",
+              "description": "Whether the verdict held the rule. When false the exit code is 3.",
               "type": "boolean"
+            },
+            "rule": {
+              "description": "What was required: the verdict names the group as better, or does not name the other group as better.",
+              "enum": [
+                "better",
+                "not_worse"
+              ]
             }
           },
           "required": [
             "group",
+            "rule",
             "met"
           ],
           "type": [

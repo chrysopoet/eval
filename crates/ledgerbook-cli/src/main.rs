@@ -254,6 +254,11 @@ enum Command {
         /// way; a verdict within the noise is not met.
         #[arg(long, value_name = "GROUP")]
         require_better: Option<String>,
+        /// Exit 3 only when the verdict names the other group, of --a and --b, as better: this
+        /// group may be better or within the noise. For a check that a change made nothing worse.
+        /// The comparison is printed either way.
+        #[arg(long, value_name = "GROUP", conflicts_with = "require_better")]
+        require_not_worse: Option<String>,
     },
 }
 
@@ -665,11 +670,17 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             filter,
             include_failed,
             require_better,
+            require_not_worse,
         } => {
-            if let Some(group) = &require_better {
+            let (rule, wanted) = match (require_better, require_not_worse) {
+                (Some(group), _) => (output::Rule::Better, Some(group)),
+                (None, group) => (output::Rule::NotWorse, group),
+            };
+            if let Some(group) = &wanted {
                 if group != &a && group != &b {
                     return Err(CliError::Usage(format!(
-                        "--require-better names '{group}', which is neither --a '{a}' nor --b '{b}'"
+                        "--{} names '{group}', which is neither --a '{a}' nor --b '{b}'",
+                        rule.flag()
                     )));
                 }
             }
@@ -686,12 +697,15 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             let compared = summary::compare_groups(&observation, group_a, group_b)
                 .map_err(|error| not_comparable(error, group_a, group_b))?;
             let mut answer = output::comparison(&observation, group_a, group_b, &compared);
-            let Some(group) = require_better else {
+            let Some(group) = wanted else {
                 return Ok(answer);
             };
             let side = if group == a { Side::A } else { Side::B };
-            let met = compared.favoured() == Some(side);
-            output::required(&mut answer, &group, met);
+            let met = match rule {
+                output::Rule::Better => compared.favoured() == Some(side),
+                output::Rule::NotWorse => compared.not_worse(side),
+            };
+            output::required(&mut answer, rule, &group, met);
             if met {
                 Ok(answer)
             } else {
