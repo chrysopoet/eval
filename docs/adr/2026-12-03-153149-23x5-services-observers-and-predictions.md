@@ -6,7 +6,7 @@
 
 - **Memory is the common question.** The operating system reports a command's own peak, not a sample taken while it runs, so a short spike is not missed. Memory that matters is often not the command's: an inference server holds it, and keeps it in GPU buffers on Apple silicon, where resident memory shows little of it. An engine started by a helper or a sandbox hides it in a process the service started.
 - **A request needs a service.** An HTTP timing measures a URL the spec names, and the runner makes the request. An inference server holds its full memory only after it has answered a request, and that request is a POST with a body, sometimes of tens of thousands of tokens.
-- **A service left running by a command is a fault.** The runner read a command's output through a pipe, and a service that inherited the pipe made the read wait as long as the service lived. Nothing stopped the service after the spec, and the next run started another.
+- **A process left running by a command is a fault.** A process that inherits the pipe of a command's output makes a read of it wait as long as the process lives, and a service that nothing stops is still running when the next run starts another.
 - **A program that predicts a value must check its predictions against what was measured,** such as a memory estimate against the memory a run used. The command prints its run before the service stops, so it cannot know the service's memory, and a predictor prints its own JSON, not a run.
 - **Starting, timing and stopping processes is needed by more than ledgerbook.** The platform code, with its `unsafe`, is best written and tested once. A supervisor of its own, [sequester](https://github.com/chrysopoet/sequester), has it, and [ADR bdbx](2026-12-03-095415-bdbx-ledgerbook-product.md) says ledgerbook does not keep a copy.
 - **ledgerbook makes TLS connections** in one place, the HTTP adapter. The chrysopoet organisation's ADR gmyg decides that every TLS connection uses the post-quantum hybrid key exchange X25519MLKEM768 through `rustls` with its `aws-lc-rs` provider, and that a test checks the group a connection negotiates. Traffic recorded today could otherwise be decrypted by a future quantum computer.
@@ -18,7 +18,7 @@
 - **The `Program` port is sequester's.** `ledgerbook-run` and `ledgerbook-runner` use the port, its types and its errors from the `sequester` crate. The system adapter is `sequester-process`, which the command and `ledgerbook-consumer` compose. They are path dependencies while both products are developed side by side, as for workroom, and the dependency test of the command lists them. `ledgerbook-run` has no `unsafe` code.
 - **The runner waits for a service with sequester's `wait_ready`.** Its probe is a GET of the spec's `ready` URL that answers 2xx, each request limited to the time left and to 2 seconds.
 - **What only ledgerbook needs stays in `ledgerbook-run`:** `measure`, reading a run from a command's output, the machine's conditions, the command line a spec records, and `MeasureError`.
-- **Errors carry sequester's.** `MeasureError::NotStarted`, `RunnerError::NotStarted` and `RunnerError::ServiceNotStarted` hold a sequester error, and an interruption is matched by its variant, not by an error kind. The command's error codes and exit codes do not change.
+- **Errors carry sequester's.** `MeasureError::NotStarted`, `RunnerError::NotStarted` and `RunnerError::ServiceNotStarted` hold a sequester error, and an interruption is matched by its variant, not by an error kind.
 - **ledgerbook depends on sequester and never on a sandbox,** so it can be published once sequester is.
 
 ### Every process ends with its run
@@ -70,7 +70,7 @@ lifetime = "cell"                               # "cell" (default) or "run"
 - **Recorded:** each run has the condition `service` (the command line), and, with `lifetime = "run"`, the observation `service_ready` (ms, lower is better): the time from starting the service until it answered. A `cell` service has no such observation, since its start belongs to no single run.
 - **A service whose program cannot be started** stops the spec with exit 1, `service_not_started`. Runs recorded before it stay.
 - **A service that exits before it is ready, or is not ready in time:** the runs it was for are recorded as not passed, with only `passed` (false), since no command ran. The reason goes to standard error, and the spec goes on to the next cell. A model that cannot load is a result.
-- **A spec may have no `command` when it has a `[service]`.** The run is then the service, its request and its predictions: the runner starts the service, waits until it is ready, sends the `http` request, stops the service and records the run. `passed` is true when the service was ready and the request, if any, answered 2xx. A spec without a service still needs a command.
+- **A spec may have no `command` when it has a `[service]`.** The run is then the service, its request and its predictions: the runner starts the service, waits until it is ready, sends the `http` request, stops the service and records the run. `passed` is true when the service was ready and the request, if any, answered 2xx. A spec without a service needs a `command`, at its top or in every `[[cell]]` ([ADR yufv](2026-12-06-150927-yufv-measurement-workflow-and-discovery.md)).
 - **Interruption.** Ctrl-C and SIGTERM stop the run cleanly: the command's group is stopped, the runner stops the service and returns, and the command exits 130 with the error `interrupted`. Runs already recorded stay. `ledgerbook run` and `spec run` handle it.
 - **Errors:** `service_not_started` (exit 1), `interrupted` (exit 130), `spec_invalid` (exit 2) for a malformed `[service]`.
 
@@ -112,22 +112,21 @@ A spec may have `[[prediction]]` tables. Each runs a predictor before the run an
 **Positive**
 - A spec can measure a server: start it, wait until it is ready, send a request of any size, run a command against it, stop it. Cold-load time is a recorded observation.
 - Memory is exact on each supported system, including the memory a server holds in GPU buffers and the memory of an engine started by a helper or a sandbox, with no script of its own.
-- The hang is gone, with or without a time limit. No run leaves a process behind, including on Ctrl-C.
+- No read waits on a process a command left running, with or without a time limit. No run leaves a process behind, including on Ctrl-C.
 - A predictor of a server's memory is checked with one spec, and several predictors can be checked against the same measured value in the same run.
 - The process code, with its platform calls and `unsafe`, is written and tested once, in sequester. A process failure is matched by its identity, not by an `io::ErrorKind`.
-- An HTTP observer's TLS traffic is protected against harvest-now, decrypt-later, and `ring` leaves the shipped build.
+- An HTTP observer's TLS traffic is protected against harvest-now, decrypt-later, and `ring` is not in the shipped build.
 
 **Negative**
 - ledgerbook depends on sequester, which must be public before ledgerbook is, and the check across repositories must reach its repository, as it reaches workroom's.
-- The Windows code is compiled and tested only by the Windows CI job. The Unix tests for process groups, services and interruption have no Windows twin yet.
+- The Windows code is built, linted and tested under Wine in a container; its behaviour on Windows is not verified.
 - A process that is killed outright (SIGKILL of ledgerbook itself) cannot clean up. Its service keeps running.
 - The footprint exists on macOS only, and the group figure differs between macOS and the other systems, so a comparison across systems compares different things. A measurement that predicts a footprint cannot run on Linux or Windows.
-- `tree_peak_footprint` is a lower bound, and a run recorded before it existed may already have a `peak_memory` that includes the processes below the command, so a comparison with an earlier run needs that stated.
+- `tree_peak_footprint` is a lower bound. A run without it may have a `peak_memory` that includes the processes below the command, so a comparison of the two needs that stated.
 - The peaks cover the service's whole life, loading included: the memory it needed, not the memory it held at the end. A process that peaked and ended before the stop is missed by the group figures. The footprint counts memory a server keeps for reuse after freeing it.
 - A service that starts the process holding the memory as a child is measured wrong by `service_peak_memory`; the group figures or the spec's own start of that process cover it.
-- A spec that used `http = "URL"` must be rewritten as a table. This breaks the spec format, which is allowed while the product is not public (organisation 0006-compatibility.md).
 - `ureq` does not report the time to the first byte directly; the runner times the call until the headers are read.
-- `aws-lc-sys` replaces `ring` in the build: it needs `cmake` and a C compiler on each system that builds ledgerbook. The first message of a TLS handshake is about 1.2 KB larger, which an observer's `first_byte` time can include.
+- `aws-lc-sys` is in the build in place of `ring`: it needs `cmake` and a C compiler on each system that builds ledgerbook. The first message of a TLS handshake is about 1.2 KB larger, which an observer's `first_byte` time can include.
 - The checks of one spec are in two crates, and a caller that uses only `ledgerbook-spec` gets the format's checks without the runner's.
 
 ## Alternatives considered

@@ -1,6 +1,5 @@
 area = "data"
 needs = ["bdbx", "dz8c"]
-amends = ["bdbx", "dz8c"]
 
 [[claim]]
 id = "c1"
@@ -20,16 +19,6 @@ check = "test crates/ledgerbook-cli/tests/cli.rs::db_still_overrides_the_workspa
 [[claim]]
 id = "c4"
 text = "Renaming a workspace keeps its ledgerbook data under the new name"
-check = "test crates/ledgerbook-cli/tests/cli.rs::a_workspace_renamed_with_workroom_keeps_ledgerbooks_data"
-
-[[claim]]
-id = "c5"
-text = "Without a workspace, a command names workroom init and creates nothing"
-check = "test crates/ledgerbook-cli/tests/cli.rs::without_a_workspace_commands_say_to_run_workroom_init_and_create_nothing"
-
-[[claim]]
-id = "c6"
-text = "A workspace renamed by workroom keeps ledgerbook's data"
 check = "test crates/ledgerbook-cli/tests/cli.rs::a_workspace_renamed_with_workroom_keeps_ledgerbooks_data"
 
 [[claim]]

@@ -94,7 +94,43 @@ MiB is the first choice; it changes with evidence.
 id = "pair-runs-by-condition"
 horizon = "later"
 title = "Pair the runs of two groups by a named condition"
-adr = ["dz8c"]
+adr = ["j3at"]
 design = '''
 Runs that are not independent could be compared by pairing them on a named condition. Needs the condition named and a different test.
+'''
+
+[[item]]
+id = "windows-process-tests"
+horizon = "later"
+title = "Windows twins of the process tests"
+adr = ["23x5"]
+design = '''
+The Unix tests for process groups, services and interruption have no Windows twin.
+'''
+
+[[item]]
+id = "condition-filter-in-store"
+horizon = "later"
+title = "Filter conditions in the store"
+adr = ["bdbx"]
+design = '''
+Conditions are matched in Rust, so filtering on them loads the runs into memory. Index or filter them in the store when the data needs it.
+'''
+
+[[item]]
+id = "record-reads-lines"
+horizon = "later"
+title = "`record` reads JSON Lines"
+adr = ["dz8c"]
+design = '''
+`record` could read many runs as JSON Lines, as a spec with `output = "lines"` does. It fits ADR dz8c; it is built when a result already in hand needs it.
+'''
+
+[[item]]
+id = "difference-interval"
+horizon = "later"
+title = "An interval for the difference of two pass rates"
+adr = ["j3at"]
+design = '''
+An interval for the difference (Wilson, Newcombe) gives its size, which Fisher's exact test does not. The counts and rates are shown, and the verdict stays one answer.
 '''

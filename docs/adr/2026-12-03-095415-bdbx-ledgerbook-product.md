@@ -12,7 +12,7 @@ Measurements are a large part of the work on chrysopoet. Today each is a standal
 
 organisation 0007-product-development.md says new functionality is a product that other programs use through a port. A measurement store and runner have value on their own, and their interface is narrow: define, run, record, compare.
 
-Other products are meant to use ledgerbook, and `weighhouse` is planned to run on its runner and store. The product principles say a product must be usable by another without a shim, and that a command is an adapter that holds no logic another caller would need.
+Other products are meant to use ledgerbook, through its runner and store. The product principles say a product must be usable by another without a shim, and that a command is an adapter that holds no logic another caller would need.
 
 ## Decision
 
@@ -28,17 +28,17 @@ Other products are meant to use ledgerbook, and `weighhouse` is planned to run o
 
 ### Layers
 
-Built in this order. Each layer works without the ones after it.
+Each layer works without the ones above it.
 
 1. **Record.** `ledgerbook record` takes one result as JSON on stdin or from a file: the measurement, an optional group, its observations (kind, value and unit) and its conditions. The operating system, the architecture, the ledgerbook version and the timestamp are filled in automatically. Anything else that can change the result, such as the engine and its version, is given by the caller as a condition (`--condition KEY=VALUE`), because ledgerbook cannot know what ran. Any script can record without its own storage code.
 2. **Command adapter.** A measurement is a command plus how to read its output.
 3. **Spec.** A declarative file names the command, a grid of parameters, the number of repetitions and warm-up runs, and which observers read which values. The runner executes every grid cell, repeats it, records each run with its conditions, and reports the spread. The spec is what a measurement is; scripts are only needed for what a spec cannot say.
 
-The built-in observers cover the common cases with no code: wall time, time to first output, peak resident memory, HTTP timings, token counts, and pass or fail from an exit code. Layers 2 and 3 are decided in [ADR dz8c](2026-12-03-153149-dz8c-spec-and-runner.md), and the observers in [ADR 23x5](2026-12-03-153149-23x5-services-observers-and-predictions.md).
+The runner's observers cover the common cases with no code: wall time, pass or fail, peak memory, the memory of a service and the timings of an HTTP request. Layers 2 and 3 are decided in [ADR dz8c](2026-12-03-153149-dz8c-spec-and-runner.md), and the observers in [ADR 23x5](2026-12-03-153149-23x5-services-observers-and-predictions.md).
 
 ### Different kinds
 
-- A measurement has a **kind** that says what its values mean. The first kinds: number with a unit, pass or fail, text, and predicted against measured. A new kind is added without changing the others.
+- A measurement has a **kind** that says what its values mean: number with a unit, pass or fail, text, or predicted against measured. A new kind is added without changing the others.
 - A kind declares how it is summarised and compared, and which direction is better, so tools need no per-measurement code.
 - The original payload is kept next to the normalised values, so a new kind never loses data.
 
@@ -53,7 +53,7 @@ The built-in observers cover the common cases with no code: wall time, time to f
 
 - A run is never overwritten and never updated. It records when it ran and its conditions: the machine, and whatever the caller or the spec adds. A run made from a spec also records the spec and its version.
 - A single run is removed only by an explicit, confirmed command ([ADR yufv](2026-12-06-150927-yufv-measurement-workflow-and-discovery.md)).
-- Charts and reports read the store. How they are drawn is not decided here.
+- Reports read the store ([ADR yufv](2026-12-06-150927-yufv-measurement-workflow-and-discovery.md)).
 
 ### Storage: SQLite behind the store port
 
@@ -88,7 +88,7 @@ The crates of the core:
 | `ledgerbook-testkit` | in-memory store, fixtures, the store contract | `ledgerbook` |
 | `ledgerbook-cli` | the `ledgerbook` binary | the crates above and the layers it calls |
 
-The spec, runner, process and HTTP crates are listed in the ADRs that decide them.
+The spec, runner, command-adapter and HTTP crates are listed in the ADRs that decide them.
 
 ### Reusable logic lives in libraries
 
@@ -122,13 +122,13 @@ Set before the work, as organisation 0007-product-development.md requires. The c
 - One file, no server, and it works the same on macOS, Linux and Windows (SQLite is bundled). A new storage engine is one adapter that passes the same contract.
 - A refused newer file protects data written by a later version.
 - A dependent product finds the store of its project and runs a spec with one set of libraries, and the command stays an adapter. A change that takes something away from the libraries fails a test.
-- `weighhouse` stays small: its tasks, its port and its metrics. It gains the runner without writing one.
+- A product that measures a workload stays small: its tasks, its port and its metrics. It gains the runner without writing one.
 
 **Negative**
 - A larger product to build and keep, next to the main work.
 - The runner needs care around process control, timeouts and resource limits, which must be tested.
-- Existing scripts need a way in, until they are replaced or ported.
-- Filtering on conditions loads runs into memory. That is a known limit to revisit.
+- An existing script must print or record a run in ledgerbook's form, or be replaced by a spec.
+- Filtering on conditions loads runs into memory.
 - The schema is part of the format. Changing it needs a version bump and a migration.
 - Two more crates to keep, and a consumer test that is updated when the way to use the libraries changes.
 - Workloads that need more than a command, such as a multi-step agent session, must fit through the command and the service of the spec, or the product composes the library. A gap in the spec format is fixed in ledgerbook by its own ADR.
@@ -142,7 +142,7 @@ Set before the work, as organisation 0007-product-development.md requires. The c
 - **Workload code in ledgerbook behind a plugin.** Rejected: ledgerbook would know about models and agents, which its domain excludes.
 - **MLflow, Weights & Biases, Bencher, Datasette.** They fit training runs or benchmarks of code, not mixed kinds and noise recorded the same way for every kind. Not adopted. They may still read exported data.
 - **JSON Lines files.** Comparing and filtering grow harder over time, and appends from two processes need locking. Rejected.
-- **DuckDB or Parquet.** A heavier dependency for a store this size. Rejected for now; the port allows adding it later.
+- **DuckDB or Parquet.** A heavier dependency for a store this size. Rejected; another store is one adapter of the port.
 - **A server database.** A single-user measurement log does not need a process to run and manage. Rejected.
 - **Leave the logic in the command, and let products shell out to it.** Needs the command installed, parses text for what a call would return, and costs a process for each use. Rejected.
-- **A facade crate that composes the runner with the real adapters.** The composition is the application's choice (which adapters, which clock). The consumer test shows it in about twenty lines. Rejected for now.
+- **A facade crate that composes the runner with the real adapters.** The composition is the application's choice (which adapters, which clock). The consumer test shows it in about twenty lines. Rejected.
