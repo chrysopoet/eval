@@ -3515,6 +3515,79 @@ fn compare_requiring(store: &Store, a: &str, b: &str, required: &str, json: bool
     store.run(&args, "")
 }
 
+fn compare_not_worse(store: &Store, a: &str, b: &str, required: &str, json: bool) -> Output {
+    let mut args = vec![];
+    if json {
+        args.push("--json");
+    }
+    args.extend([
+        "compare",
+        "--measurement",
+        "cold-load",
+        "--observation",
+        "prompt_ms",
+        "--a",
+        a,
+        "--b",
+        b,
+        "--require-not-worse",
+        required,
+    ]);
+    store.run(&args, "")
+}
+
+#[test]
+fn a_group_that_is_better_or_within_the_noise_is_not_worse_and_only_a_worse_one_exits_3() {
+    let store = store_for_required("require-not-worse");
+    // Better, in either position.
+    for (a, b) in [("fast", "slow"), ("slow", "fast")] {
+        let out = compare_not_worse(&store, a, b, "fast", false);
+        assert_eq!(code(&out), Some(0), "{out:?}");
+        assert!(stdout(&out).contains("required: fast is not worse: met"));
+    }
+    // Within the noise is not worse.
+    let out = compare_not_worse(&store, "fast", "near", "near", false);
+    assert_eq!(code(&out), Some(0), "{out:?}");
+    // The other side better: the comparison is printed, then exit 3 with the verdict's code.
+    let out = compare_not_worse(&store, "fast", "slow", "slow", true);
+    assert_eq!(code(&out), Some(3), "{out:?}");
+    let answer: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    assert_eq!(answer["required"]["rule"], "not_worse");
+    assert_eq!(answer["required"]["met"], false);
+    let error: serde_json::Value = serde_json::from_slice(&out.stderr).expect("JSON");
+    assert_eq!(error["error"]["code"], "verdict_not_met");
+    // The rule is `better` for --require-better.
+    let out = compare_requiring(&store, "fast", "slow", "fast", true);
+    let answer: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    assert_eq!(answer["required"]["rule"], "better");
+}
+
+#[test]
+fn the_two_requirements_together_or_a_group_that_is_not_compared_are_usage_errors() {
+    let store = store_for_required("require-not-worse-usage");
+    let out = store.run(
+        &[
+            "compare",
+            "--measurement",
+            "cold-load",
+            "--observation",
+            "prompt_ms",
+            "--a",
+            "fast",
+            "--b",
+            "slow",
+            "--require-better",
+            "fast",
+            "--require-not-worse",
+            "fast",
+        ],
+        "",
+    );
+    assert_eq!(code(&out), Some(2), "{out:?}");
+    let out = compare_not_worse(&store, "fast", "slow", "other", false);
+    assert_eq!(code(&out), Some(2), "{out:?}");
+}
+
 #[test]
 fn a_required_verdict_that_holds_exits_0_and_says_so() {
     let store = store_for_required("require-met");

@@ -70,7 +70,7 @@ pub enum CliError {
     NoBatch,
     /// `status` was asked about a job that is not there.
     NoSuchJob(String),
-    /// `compare --require-better` found that the verdict did not name the group asked for (ADR
+    /// `compare --require-better` or `--require-not-worse` found that the verdict did not hold (ADR
     /// j3at). It carries the comparison, which is still printed.
     VerdictNotMet(Box<Unmet>),
     /// `summary --require-passed` or `--require-one-value` found that what it required did not
@@ -229,7 +229,7 @@ impl fmt::Display for CliError {
             Self::NoSuchJob(id) => write!(f, "no job '{id}'; `ledgerbook status` lists them"),
             Self::VerdictNotMet(unmet) => write!(
                 f,
-                "the required verdict did not hold: the comparison does not name '{}' as better",
+                "the required verdict did not hold for group '{}'; the comparison's `required` line says which rule",
                 unmet.group
             ),
             Self::RequirementNotMet(_) => write!(

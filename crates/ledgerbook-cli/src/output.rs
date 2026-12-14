@@ -256,15 +256,43 @@ pub fn comparison(
     Answer { text, json }
 }
 
+/// What a comparison may be required to show of a group (ADR j3at).
+#[derive(Clone, Copy)]
+pub enum Rule {
+    /// The verdict names the group as better.
+    Better,
+    /// The verdict does not name the other group as better.
+    NotWorse,
+}
+
+impl Rule {
+    /// The flag that asks for it.
+    pub fn flag(self) -> &'static str {
+        match self {
+            Rule::Better => "require-better",
+            Rule::NotWorse => "require-not-worse",
+        }
+    }
+
+    /// The name in the JSON and the words of the text line.
+    fn name(self) -> (&'static str, &'static str) {
+        match self {
+            Rule::Better => ("better", "is better"),
+            Rule::NotWorse => ("not_worse", "is not worse"),
+        }
+    }
+}
+
 /// Adds to a comparison the verdict that was required of it (ADR j3at): in the text, a line, and
-/// in the JSON, `required` with the group and whether the verdict named it.
-pub fn required(answer: &mut Answer, group: &str, met: bool) {
+/// in the JSON, `required` with the group, the rule and whether the verdict held it.
+pub fn required(answer: &mut Answer, rule: Rule, group: &str, met: bool) {
+    let (name, words) = rule.name();
     let _ = writeln!(
         answer.text,
-        "required: {group} is better: {}",
+        "required: {group} {words}: {}",
         if met { "met" } else { "not met" }
     );
-    answer.json["required"] = json!({ "group": group, "met": met });
+    answer.json["required"] = json!({ "group": group, "rule": name, "met": met });
 }
 
 /// Two groups of numbers or predictions: the difference of medians, and whether the spreads overlap.

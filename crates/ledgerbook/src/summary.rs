@@ -204,6 +204,16 @@ impl GroupComparison {
             GroupComparison::Flags(compared) => compared.larger,
         }
     }
+
+    /// Whether the verdict does not name the other side as better: `side` is the better one, or
+    /// the groups are within the noise, or the verdict names none. The one rule for a check that
+    /// a change made nothing worse.
+    pub fn not_worse(&self, side: Side) -> bool {
+        match self.favoured() {
+            None => true,
+            Some(favoured) => favoured == side,
+        }
+    }
 }
 
 /// The p-value of Fisher's exact test, two-sided, for `true_a` of `runs_a` against `true_b` of
@@ -770,6 +780,10 @@ mod tests {
         assert_eq!(spread_of(Some(Side::A)).favoured(), Some(Side::A));
         assert_eq!(spread_of(Some(Side::B)).favoured(), Some(Side::B));
         assert_eq!(spread_of(None).favoured(), None, "within the noise");
+        // Not worse: the side itself is better, or nothing is named; only the other side better fails.
+        assert!(spread_of(Some(Side::A)).not_worse(Side::A));
+        assert!(!spread_of(Some(Side::A)).not_worse(Side::B));
+        assert!(spread_of(None).not_worse(Side::A) && spread_of(None).not_worse(Side::B));
         let flags = |larger: Option<Side>| {
             let summary = || FlagSummary {
                 passed: 1,
