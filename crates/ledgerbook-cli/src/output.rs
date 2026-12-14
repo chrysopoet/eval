@@ -15,6 +15,7 @@ use ledgerbook_spec::Output;
 use serde_json::{json, Value as Json};
 
 /// A command's answer, in both forms. `main` prints one of them.
+#[derive(Debug)]
 pub struct Answer {
     pub text: String,
     pub json: Json,
@@ -209,10 +210,22 @@ pub fn comparison(
         GroupComparison::Flags(compared) => flag_comparison(&mut text, compared, key),
     };
     let mut json = json;
+    json["required"] = Json::Null;
     json["observation"] = json!(observation);
     json["a"] = group_json(a);
     json["b"] = group_json(b);
     Answer { text, json }
+}
+
+/// Adds to a comparison the verdict that was required of it (ADR j3at): in the text, a line, and
+/// in the JSON, `required` with the group and whether the verdict named it.
+pub fn required(answer: &mut Answer, group: &str, met: bool) {
+    let _ = writeln!(
+        answer.text,
+        "required: {group} is better: {}",
+        if met { "met" } else { "not met" }
+    );
+    answer.json["required"] = json!({ "group": group, "met": met });
 }
 
 /// Two groups of numbers or predictions: the difference of medians, and whether the spreads overlap.

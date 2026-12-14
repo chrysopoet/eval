@@ -65,3 +65,38 @@ check = "test crates/ledgerbook/src/summary.rs::text_is_counted_largest_first_th
 id = "c13"
 text = "Text and a number in one group are mixed kinds"
 check = "test crates/ledgerbook/src/summary.rs::text_and_a_number_in_one_group_are_mixed_kinds"
+
+[[claim]]
+id = "c14"
+text = "The verdict names a side for numbers, predictions and flags, and none within the noise"
+check = "test crates/ledgerbook/src/summary.rs::the_verdict_names_the_better_side_or_the_larger_share_and_otherwise_none"
+
+[[claim]]
+id = "c15"
+text = "A required verdict that holds exits 0 and the comparison says so"
+check = "test crates/ledgerbook-cli/tests/cli.rs::a_required_verdict_that_holds_exits_0_and_says_so"
+
+[[claim]]
+id = "c16"
+text = "A required verdict that does not hold prints the comparison, then exits 3 with the code verdict_not_met, and a verdict within the noise does not hold it"
+check = "test crates/ledgerbook-cli/tests/cli.rs::a_required_verdict_that_fails_prints_the_comparison_then_exits_3_with_its_code"
+
+[[claim]]
+id = "c17"
+text = "A required group that is neither --a nor --b is a usage error and nothing is judged"
+check = "test crates/ledgerbook-cli/tests/cli.rs::a_required_group_that_is_neither_a_nor_b_is_a_usage_error_and_nothing_is_judged"
+
+[[claim]]
+id = "c18"
+text = "Without a requirement the answer's required field is null and the exit code is 0 whatever the verdict"
+check = "test crates/ledgerbook-cli/tests/cli.rs::compare_without_a_requirement_says_none_in_json_and_exits_0_whatever_the_verdict"
+
+[[claim]]
+id = "c19"
+text = "For flags the group with the larger share of true is the better one"
+check = "test crates/ledgerbook-cli/tests/cli.rs::for_flags_the_group_with_the_larger_share_of_true_is_the_better_one"
+
+[[claim]]
+id = "c20"
+text = "A program reads which side a verdict names through the library, for predictions and for flags"
+check = "test crates/ledgerbook-consumer/tests/consumer.rs::predictions_are_summarised_and_compared_through_the_library"

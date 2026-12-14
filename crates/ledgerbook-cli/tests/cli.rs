@@ -3453,3 +3453,147 @@ fn summary_counts_the_values_of_a_text_observation_in_each_group() {
     assert_eq!(code(&compared), Some(2));
     assert_eq!(json_of(&stderr(&compared))["error"]["code"], "not_numeric");
 }
+
+// ---------------------------------------------------------------------------------------------
+// `compare --require-better`: the verdict as an exit code (ADR j3at)
+
+/// `fast` (1 to 3 ms) and `slow` (10 to 12 ms) apart, and `near` (2.5 to 4.5 ms) overlapping `fast`.
+fn store_for_required(name: &str) -> Store {
+    let store = Store::new(name);
+    for value in [1.0, 2.0, 3.0] {
+        store.record_ms("cold-load", "fast", value);
+    }
+    for value in [10.0, 11.0, 12.0] {
+        store.record_ms("cold-load", "slow", value);
+    }
+    for value in [2.5, 3.5, 4.5] {
+        store.record_ms("cold-load", "near", value);
+    }
+    store
+}
+
+fn compare_requiring(store: &Store, a: &str, b: &str, required: &str, json: bool) -> Output {
+    let mut args = vec![];
+    if json {
+        args.push("--json");
+    }
+    args.extend([
+        "compare",
+        "--measurement",
+        "cold-load",
+        "--observation",
+        "prompt_ms",
+        "--a",
+        a,
+        "--b",
+        b,
+        "--require-better",
+        required,
+    ]);
+    store.run(&args, "")
+}
+
+#[test]
+fn a_required_verdict_that_holds_exits_0_and_says_so() {
+    let store = store_for_required("require-met");
+    for (a, b) in [("fast", "slow"), ("slow", "fast")] {
+        let out = compare_requiring(&store, a, b, "fast", false);
+        let text = stdout(&out);
+        assert_eq!(code(&out), Some(0), "{out:?}");
+        assert!(text.contains("required: fast is better: met"), "{text}");
+    }
+}
+
+#[test]
+fn a_required_verdict_that_fails_prints_the_comparison_then_exits_3_with_its_code() {
+    let store = store_for_required("require-unmet");
+    // The other group is the better one.
+    let out = compare_requiring(&store, "fast", "slow", "slow", false);
+    assert_eq!(code(&out), Some(3), "{out:?}");
+    let text = stdout(&out);
+    assert!(
+        text.contains("verdict: fast is better"),
+        "the comparison is still printed: {text}"
+    );
+    assert!(text.contains("required: slow is better: not met"), "{text}");
+    assert!(String::from_utf8_lossy(&out.stderr).starts_with("ledgerbook: "));
+
+    // Within the noise is not better.
+    let out = compare_requiring(&store, "fast", "near", "fast", false);
+    assert_eq!(code(&out), Some(3), "{out:?}");
+
+    // With --json the answer is on standard output and the error, with its code, on standard error.
+    let out = compare_requiring(&store, "fast", "slow", "slow", true);
+    assert_eq!(code(&out), Some(3));
+    let answer: serde_json::Value =
+        serde_json::from_slice(&out.stdout).expect("the answer is JSON");
+    assert_eq!(answer["required"]["group"], "slow");
+    assert_eq!(answer["required"]["met"], false);
+    let error: serde_json::Value = serde_json::from_slice(&out.stderr).expect("the error is JSON");
+    assert_eq!(error["error"]["code"], "verdict_not_met");
+}
+
+#[test]
+fn a_required_group_that_is_neither_a_nor_b_is_a_usage_error_and_nothing_is_judged() {
+    let store = store_for_required("require-usage");
+    let out = compare_requiring(&store, "fast", "slow", "near", false);
+    assert_eq!(code(&out), Some(2), "{out:?}");
+    assert!(
+        stdout(&out).is_empty(),
+        "no comparison for a request that is wrong"
+    );
+}
+
+#[test]
+fn compare_without_a_requirement_says_none_in_json_and_exits_0_whatever_the_verdict() {
+    let store = store_for_required("require-none");
+    let out = store.run(
+        &[
+            "--json",
+            "compare",
+            "--measurement",
+            "cold-load",
+            "--observation",
+            "prompt_ms",
+            "--a",
+            "fast",
+            "--b",
+            "near",
+        ],
+        "",
+    );
+    assert_eq!(code(&out), Some(0));
+    let answer: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(answer["required"].is_null(), "{answer}");
+}
+
+#[test]
+fn for_flags_the_group_with_the_larger_share_of_true_is_the_better_one() {
+    let store = Store::new("require-flags");
+    for _ in 0..10 {
+        store.record_flag("always", true);
+    }
+    for i in 0..10 {
+        store.record_flag("rarely", i < 2);
+    }
+    let compare = |required: &str| {
+        store.run(
+            &[
+                "compare",
+                "--measurement",
+                "m",
+                "--observation",
+                "ok",
+                "--a",
+                "always",
+                "--b",
+                "rarely",
+                "--require-better",
+                required,
+            ],
+            "",
+        )
+    };
+    assert_eq!(code(&compare("always")), Some(0));
+    assert_eq!(code(&compare("rarely")), Some(3));
+}

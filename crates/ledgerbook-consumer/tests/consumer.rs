@@ -171,6 +171,11 @@ fn predictions_are_summarised_and_compared_through_the_library() {
     assert_eq!(new.error.max, 2.0, "the largest error is 2%");
     assert!(new.signed_error.min > 0.0, "the predictions ran low");
     let compared = compare_groups("memory", &groups[1], &groups[0]).expect("the groups compare");
+    assert_eq!(
+        compared.favoured(),
+        Some(Side::B),
+        "a program asks which side the verdict names, whatever the kind of the groups"
+    );
     let GroupComparison::Spread(compared) = compared else {
         panic!("predictions compare by their spreads");
     };
@@ -506,6 +511,11 @@ fn a_tool_that_prints_a_run_on_each_line_is_recorded_one_run_per_line() {
     let keys: Vec<&str> = groups.iter().map(|g| g.key.as_str()).collect();
     assert_eq!(keys, ["bad", "good", "stuck"]);
     let compared = compare_groups("passed", &groups[1], &groups[0]).expect("flags compare");
+    assert_eq!(
+        compared.favoured(),
+        None,
+        "3 of 3 against 2 of 3 is within the noise"
+    );
     let GroupComparison::Flags(compared) = compared else {
         panic!("flags compare by their counts");
     };

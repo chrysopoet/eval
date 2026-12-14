@@ -44,7 +44,7 @@ pub fn document() -> Json {
                         } } },
                 } },
             "measurement_list": measurement_list(),
-            "compare": { "type": "object", "required": ["observation", "a", "b", "kind", "difference", "within_spread", "better", "signed_difference", "rate_a", "rate_b", "p_value", "larger"],
+            "compare": { "type": "object", "required": ["observation", "a", "b", "kind", "difference", "within_spread", "better", "signed_difference", "rate_a", "rate_b", "p_value", "larger", "required"],
                 "additionalProperties": false,
                 "description": "Numbers and predictions are compared by their spreads; flags by their counts, with Fisher's exact test, two-sided, which takes each run as independent (ADR dz8c). The fields of the other kind are null.",
                 "properties": {
@@ -60,6 +60,7 @@ pub fn document() -> Json {
                     "rate_b": { "type": ["number", "null"], "description": "For flags: the same for b." },
                     "p_value": { "type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "For flags: the chance, if both groups shared one rate, of a split as uneven as this one or more, by Fisher's exact test, two-sided." },
                     "larger": { "type": ["string", "null"], "description": "For flags: the group with the larger share of true when p_value is at most 0.05; null when it is above, within the noise." },
+                    "required": required_verdict(),
                 } },
             "report": { "type": "object", "required": ["observation", "baseline", "rows"], "additionalProperties": false,
                 "description": "One row per group (ADR yufv): the group's summary as summary gives it, and against the baseline the difference of medians in percent of the baseline's median and whether the spreads overlap; null for the baseline, without a baseline, or without numbers. drifted: whether the earlier and later halves of the group's numbers, by time, do not overlap; null with fewer than eight numbers, too few to tell. drift_percent: the later half's median minus the earlier half's, in percent of the earlier median; null when drifted is, or the earlier median is 0.",
@@ -93,6 +94,20 @@ pub fn document() -> Json {
             "spec_run": { "$ref": "#/$defs/spec_run" },
             "error": { "$ref": "#/$defs/error" },
         },
+    })
+}
+
+/// The `required` field of a comparison (ADR j3at): what `--require-better` asked for, or null.
+fn required_verdict() -> Json {
+    json!({
+        "type": ["object", "null"],
+        "description": "What --require-better asked for: null when it was not given.",
+        "required": ["group", "met"],
+        "additionalProperties": false,
+        "properties": {
+            "group": { "type": "string", "description": "The group that was to be better: for numbers and predictions the better side, for flags the side with the larger share of true." },
+            "met": { "type": "boolean", "description": "Whether the verdict named that group. When false the exit code is 3." }
+        }
     })
 }
 

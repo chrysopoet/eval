@@ -10,6 +10,7 @@ The store only grows: a run is never overwritten, and a single run is removed on
 - **Failed runs.** A spec records a run that fails, with `passed` false, so that a pass rate can be measured. A failed run keeps what was measured before it failed (wall time, memory, the predictions paired with them), so it skews every observation of its group, not only `passed`.
 - **Pass rates.** A pass rate is a count of passes out of a count of runs, and its noise depends on that count. For numbers, a difference is noise when the groups' ranges overlap, which does not fit a flag.
 - **Text.** A spec records text with `[[observe]]` and `kind = "text"`, such as how a probe ended. A measurement has to know, for each group, how many runs gave each text. Counting values per group is what a table tool does for a column of categories, and ledgerbook already keeps the groups, the batches and which runs passed.
+- **A check needs an exit code.** A claim of an ADR is checked by a command, and a command's answer is its exit code. `compare` gives its verdict as text and JSON and exits 0 whatever it is, so a claim that one group is better than another would need a script that parses its output.
 - **Who decides.** The principles say logic another caller would need belongs in the library, and that the command is an adapter. A library's errors say what happened and carry no flag.
 
 ## Decision
@@ -63,9 +64,17 @@ The store only grows: a run is never overwritten, and a single run is removed on
 - **There is no minimum number of runs.** The test is exact for any count. A group of three cannot reach p below 0.05 against another of three, and the verdict says so correctly.
 - **The rule is the library's.** `--json` gives `kind`, the counts, the rates, the difference and `p_value`, described by `schema` and snapshot-tested. No dependency is added: the test needs the logarithms of factorials, a few lines of code.
 
+### A required verdict
+
+- **`compare --require-better GROUP` turns the verdict into an exit code.** `GROUP` is the group of `--a` or of `--b`; any other name is a usage error (exit 2) and nothing is judged. The requirement holds when the verdict names that group: for numbers and predictions the better side, when the ranges do not overlap and the observation has a direction; for flags the side with the larger share of true, when p is at most 0.05. A verdict within the noise, or one that names no side, does not hold it.
+- **The comparison is printed either way,** on standard output, with one more line, `required: GROUP is better: met` or `not met`. The JSON has `required`: null when the flag is not given, else `{"group", "met"}`.
+- **When it does not hold the exit code is 3,** the one product-specific code of ledgerbook: the request was right and nothing outside it failed, the measurement said no. Standard error has the error, `verdict_not_met`, in the usual form. Exit 2 stays for a request that is wrong, and 1 for a failure outside it.
+- **The rule is the library's.** `GroupComparison::favoured` gives the side the verdict names, or none, so a program that reads two groups and a command that exits on them agree. The command only maps the group's name to a side.
+- **A claim is then a plain command check,** such as `command ledgerbook compare --measurement M --observation wall_time --a world --b docker --require-better world`.
+
 ### The interface
 
-The `--json` output of `summary`, `compare` and `report`, and the `schema` document, carry `not_passed`, `texts`, the error codes and the flag comparison. The schema document is snapshot-tested.
+The `--json` output of `summary`, `compare` and `report`, and the `schema` document, carry `not_passed`, `texts`, `required`, the error codes and the flag comparison. The schema document is snapshot-tested.
 
 ## Consequences
 
@@ -75,8 +84,10 @@ The `--json` output of `summary`, `compare` and `report`, and the `schema` docum
 - A predictor's accuracy is read back with `summary`, and two versions of a predictor are compared with `compare`, with the noise stated.
 - A pass rate is compared with its counts and its chance, not by eye. A measurement that records how a run ended reads its outcomes with `summary`, without a script.
 - The error names the cause, for every caller of the library, and the command holds no rule that another caller would need.
+- A claim that one group is better than another is checked by a command with no script, and so a tool that records the results of checks can run it.
 
 **Negative**
+- A script that treats any non-zero exit as a failure of the tool itself sees exit 3 for a verdict that did not hold; the code and the answer on standard output say which it was.
 - A script that reads `list --json` gets at most 1,000 runs. It must read `truncated`, or pass `--all`. `--all` on a large store can use gigabytes.
 - A summary of a group with failures reports fewer values than runs, which must be read with `not_passed`. The numbers of failed runs can only be seen with `--include-failed` or `show`.
 - A value predicted as 0 cannot be summarised.
@@ -95,3 +106,4 @@ The `--json` output of `summary`, `compare` and `report`, and the `schema` docum
 - **A flag for the threshold:** any number is arbitrary, and the p-value is printed for the reader to judge. Rejected.
 - **Leave text out, and count with `list --json`,** the script the tools principle rules out. **A separate command, such as `ledgerbook count`:** two commands for one job. **Show only the most frequent value:** a measurement asks whether every run ended the same way. Rejected.
 - **Let `compare` judge two groups of texts,** for example with a chi-squared test. Rejected: no measurement asks for it.
+- **Make `compare` exit non-zero whenever the groups are not better,** without a flag. Every comparison made to look would fail the script that runs it. **A threshold flag** (`--max-p`, `--min-difference`): any number is arbitrary, and the verdict already has its rule. **`--require-better` taking `a` or `b`** instead of a group's name: a script would have to know the order of its own flags. **A script in each product that reads the JSON:** the work a tool can do, repeated and untested in each. Rejected.
