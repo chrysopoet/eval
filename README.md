@@ -4,7 +4,7 @@ Measure a command, keep every run with its conditions, and compare the results w
 
 Part of the [chrysopoet](https://github.com/chrysopoet) family.
 
-Stage: incubating (the interface may still change).
+Stage: incubating.
 
 ## Why ledgerbook
 
