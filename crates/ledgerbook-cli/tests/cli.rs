@@ -828,15 +828,37 @@ const SHELL: &str = "cmd";
 #[cfg(windows)]
 const SHELL_FLAG: &str = "/C";
 
-/// A shell command that prints `text` on standard output.
-#[cfg(unix)]
-fn printing(text: &str) -> String {
-    format!("printf '%s' '{text}'")
+/// A script that prints `text` on standard output, kept as long as the value.
+///
+/// The text is in a file, not an argument: on Windows a quote in an argument reaches `cmd` escaped
+/// as `\"`, which `echo` prints as it is.
+struct Printing {
+    _dir: tempfile::TempDir,
+    script: PathBuf,
 }
 
-#[cfg(windows)]
-fn printing(text: &str) -> String {
-    format!("echo {text}")
+impl Printing {
+    fn new(text: &str) -> Self {
+        let dir = tempfile::tempdir().expect("make a folder for the script");
+        let script = write_script(dir.path(), "print", text, 0);
+        Printing { _dir: dir, script }
+    }
+
+    /// `before`, then the command line that runs the script with the platform's shell.
+    fn after<'a>(&'a self, before: &[&'a str]) -> Vec<&'a str> {
+        let mut args = before.to_vec();
+        args.extend(script_command(&self.script));
+        args
+    }
+}
+
+/// The command line that runs `script` with the platform's shell.
+fn script_command(script: &std::path::Path) -> Vec<&str> {
+    let path = script.to_str().expect("a script path in UTF-8");
+    #[cfg(unix)]
+    return vec!["sh", path];
+    #[cfg(windows)]
+    return vec!["cmd", "/C", path];
 }
 
 /// A shell command that exits with `code`.
@@ -855,7 +877,8 @@ const COLD_LOAD: &str = r#"{"measurement":"cold-load","group":"devstral","observ
 #[test]
 fn run_records_the_run_its_command_prints_with_the_command_line() {
     let store = Store::new("run-records");
-    let output = store.run(&["run", "--", SHELL, SHELL_FLAG, &printing(COLD_LOAD)], "");
+    let printing = Printing::new(COLD_LOAD);
+    let output = store.run(&printing.after(&["run", "--"]), "");
     assert_eq!(
         code(&output),
         Some(0),
@@ -893,17 +916,8 @@ fn run_stores_nothing_when_the_command_fails_and_exits_1() {
 #[test]
 fn run_refuses_output_that_is_not_a_run_and_stores_nothing() {
     let store = Store::new("run-bad-output");
-    let output = store.run(
-        &[
-            "--json",
-            "run",
-            "--",
-            SHELL,
-            SHELL_FLAG,
-            &printing("took 8944 ms"),
-        ],
-        "",
-    );
+    let printing = Printing::new("took 8944 ms");
+    let output = store.run(&printing.after(&["--json", "run", "--"]), "");
     assert_eq!(code(&output), Some(1));
     assert!(
         stderr(&output).contains("command_output_invalid"),
@@ -1010,17 +1024,8 @@ fn every_json_output_matches_its_schema() {
         &run_text("cold-load", "devstral", 8944.0),
     );
     assert_matches(&document, "record", &stdout(&recorded));
-    let ran = store.run(
-        &[
-            "--json",
-            "run",
-            "--",
-            SHELL,
-            SHELL_FLAG,
-            &printing(&run_text("cold-load", "devstral", 8900.0)),
-        ],
-        "",
-    );
+    let printing = Printing::new(&run_text("cold-load", "devstral", 8900.0));
+    let ran = store.run(&printing.after(&["--json", "run", "--"]), "");
     assert_eq!(code(&ran), Some(0), "{}", stderr(&ran));
     assert_matches(&document, "run", &stdout(&ran));
     let shown = store.run(&["--json", "show", &id], "");
@@ -1111,12 +1116,18 @@ fn write_script(dir: &std::path::Path, name: &str, printed: &str, exit_code: i32
     file
 }
 
+/// The command line that runs `script` with the platform's shell, as a TOML array.
+fn spec_command(script: &std::path::Path) -> String {
+    let quoted: Vec<String> = script_command(script)
+        .iter()
+        .map(|arg| format!("'{arg}'"))
+        .collect();
+    format!("[{}]", quoted.join(", "))
+}
+
 /// A spec file for a script, with a two-value grid and two runs per cell after one warm-up.
 fn write_spec(dir: &std::path::Path, name: &str, script: &std::path::Path, extra: &str) -> PathBuf {
-    #[cfg(unix)]
-    let command = format!("['sh', '{}']", script.display());
-    #[cfg(windows)]
-    let command = format!("['cmd', '/C', '{}']", script.display());
+    let command = spec_command(script);
     let text = format!(
         "spec = 1\nmeasurement = \"cold-load\"\ncommand = {command}\ntimeout = \"1m\"\nrepeat = 2\nwarmup = 1\n{extra}\n[grid]\nmodel = [\"devstral\", \"qwen\"]\n"
     );
@@ -1566,7 +1577,13 @@ fn a_spec_with_a_url_records_request_times_and_peak_memory() {
         &format!("http = {{ url = \"{url}\" }}"),
     );
     let output = store.run(&["--json", "spec", "run", spec.to_str().unwrap()], "");
-    assert_eq!(code(&output), Some(0), "{}", stderr(&output));
+    assert_eq!(
+        code(&output),
+        Some(0),
+        "{}{}",
+        stderr(&output),
+        stdout(&output)
+    );
     let value: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
     assert_eq!(value["passed"], serde_json::json!(4), "{}", stdout(&output));
     let total = store.run(
@@ -3038,10 +3055,14 @@ fn measurement_list_says_what_the_store_holds() {
 fn measurement_list_names_the_last_batch_of_a_spec_run() {
     let store = Store::new("measurement-list-batch");
     let dir = tempfile::tempdir().unwrap();
+    let script = write_script(dir.path(), "echo", r#"{"x": 1}"#, 0);
     let spec = dir.path().join("spec.toml");
     std::fs::write(
         &spec,
-        "spec = 1\nmeasurement = \"echo\"\ncommand = [\"sh\", \"-c\", \"echo '{{\\\"x\\\": 1}}'\"]\ntimeout = \"10s\"\nrepeat = 1\n\n[[observe]]\nname = \"x\"\npointer = \"/x\"\nunit = \"count\"\n",
+        format!(
+            "spec = 1\nmeasurement = \"echo\"\ncommand = {}\ntimeout = \"10s\"\nrepeat = 1\n\n[[observe]]\nname = \"x\"\npointer = \"/x\"\nunit = \"count\"\n",
+            spec_command(&script)
+        ),
     )
     .unwrap();
     let ran = store.run(&["--json", "spec", "run", spec.to_str().unwrap()], "");

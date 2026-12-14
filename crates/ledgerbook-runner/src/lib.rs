@@ -3457,8 +3457,8 @@ mod tests {
     /// A spec whose request is a POST of the file `body-{model}.json` in `dir`.
     fn body_file_spec(dir: &std::path::Path) -> Spec {
         spec(&format!(
-            "[http]\nurl = \"http://example.test/v1\"\nmethod = \"POST\"\nbody_file = \"{}/body-{{model}}.json\"\n",
-            dir.display()
+            "[http]\nurl = \"http://example.test/v1\"\nmethod = \"POST\"\nbody_file = '{}'\n",
+            dir.join("body-{model}.json").display()
         ))
     }
 
@@ -4351,7 +4351,7 @@ mod tests {
         runner.spec_dir = None;
         let cwd_file = dir.path().join("runner.bin");
         let spec_text = format!(
-            "spec = 1\nmeasurement = \"build\"\ncommand = [\"bench\", \"{{model}}\"]\ntimeout = \"10m\"\nrepeat = 2\nconditions_from = {{ kernel = [\"uname\", \"-r\"] }}\ndigests = {{ runner = \"{}\" }}\n[grid]\nmodel = [\"a\", \"b\"]\n",
+            "spec = 1\nmeasurement = \"build\"\ncommand = [\"bench\", \"{{model}}\"]\ntimeout = \"10m\"\nrepeat = 2\nconditions_from = {{ kernel = [\"uname\", \"-r\"] }}\ndigests = {{ runner = '{}' }}\n[grid]\nmodel = [\"a\", \"b\"]\n",
             cwd_file.display()
         );
         let _ = spec;
