@@ -667,6 +667,7 @@ fn every_data_command_prints_json_with_a_fixed_shape() {
         summary,
         serde_json::json!({
             "measurement": "cold-load",
+            "required": null,
             "summaries": [{
                 "observation": "prompt_ms",
                 "groups": [
@@ -3617,4 +3618,150 @@ fn for_flags_the_group_with_the_larger_share_of_true_is_the_better_one() {
     };
     assert_eq!(code(&compare("always")), Some(0));
     assert_eq!(code(&compare("rarely")), Some(3));
+}
+
+#[test]
+fn summary_requiring_every_run_passed_exits_0_only_when_none_failed_and_prints_the_summary_either_way(
+) {
+    let store = Store::new("require-passed");
+    store.record_with_passed("good", 1.0, true);
+    store.record_with_passed("good", 2.0, true);
+    store.record_with_passed("bad", 3.0, false);
+    let document = schema_document();
+
+    let met = store.run(
+        &[
+            "--json",
+            "summary",
+            "--measurement",
+            "m",
+            "--group",
+            "good",
+            "--require-passed",
+        ],
+        "",
+    );
+    assert_eq!(code(&met), Some(0), "{}", stderr(&met));
+    assert_matches(&document, "summary", &stdout(&met));
+    let answer: serde_json::Value = serde_json::from_slice(&met.stdout).unwrap();
+    assert_eq!(
+        answer["required"]["passed"],
+        serde_json::json!({"met": true, "runs": 2, "failed": 0})
+    );
+    assert_eq!(answer["required"]["one_value"], serde_json::Value::Null);
+
+    let unmet = store.run(
+        &[
+            "--json",
+            "summary",
+            "--measurement",
+            "m",
+            "--require-passed",
+        ],
+        "",
+    );
+    assert_eq!(code(&unmet), Some(3), "{unmet:?}");
+    assert_matches(&document, "summary", &stdout(&unmet));
+    let answer: serde_json::Value = serde_json::from_slice(&unmet.stdout).unwrap();
+    assert_eq!(answer["required"]["passed"]["failed"], 1);
+    assert_eq!(answer["required"]["passed"]["met"], false);
+    let error: serde_json::Value =
+        serde_json::from_slice(&unmet.stderr).expect("the error is JSON");
+    assert_eq!(error["error"]["code"], "requirement_not_met");
+
+    let text = store.run(&["summary", "--measurement", "m", "--require-passed"], "");
+    assert_eq!(code(&text), Some(3));
+    assert!(
+        stdout(&text).contains("prompt_ms"),
+        "the summary is still printed: {}",
+        stdout(&text)
+    );
+    assert!(
+        stdout(&text).contains("required: every run passed: not met (1 of 3 runs failed)"),
+        "{}",
+        stdout(&text)
+    );
+}
+
+#[test]
+fn summary_requiring_one_value_exits_0_only_when_every_run_gave_the_same_value() {
+    let store = Store::new("require-one-value");
+    for outcome in ["same", "same"] {
+        record_outcome(&store, "one", outcome);
+    }
+    record_outcome(&store, "two", "other");
+    let document = schema_document();
+
+    let met = store.run(
+        &[
+            "--json",
+            "summary",
+            "--measurement",
+            "probe",
+            "--group",
+            "one",
+            "--require-one-value",
+            "outcome",
+        ],
+        "",
+    );
+    assert_eq!(code(&met), Some(0), "{}", stderr(&met));
+    assert_matches(&document, "summary", &stdout(&met));
+    let answer: serde_json::Value = serde_json::from_slice(&met.stdout).unwrap();
+    assert_eq!(
+        answer["required"]["one_value"],
+        serde_json::json!({"observation": "outcome", "met": true, "runs": 2, "values": 1})
+    );
+
+    // Across every group read, not per group.
+    let unmet = store.run(
+        &[
+            "summary",
+            "--measurement",
+            "probe",
+            "--require-one-value",
+            "outcome",
+        ],
+        "",
+    );
+    assert_eq!(code(&unmet), Some(3), "{unmet:?}");
+    assert!(
+        stdout(&unmet).contains("required: one value of outcome: not met (2 values in 3 runs)"),
+        "{}",
+        stdout(&unmet)
+    );
+}
+
+#[test]
+fn summary_requiring_one_value_of_an_observation_the_measurement_lacks_is_refused_by_its_code() {
+    let store = Store::new("require-one-value-unknown");
+    record_outcome(&store, "one", "same");
+    let out = store.run(
+        &[
+            "--json",
+            "summary",
+            "--measurement",
+            "probe",
+            "--require-one-value",
+            "digest",
+        ],
+        "",
+    );
+    assert_eq!(code(&out), Some(2), "{out:?}");
+    let error: serde_json::Value = serde_json::from_slice(&out.stderr).expect("the error is JSON");
+    assert_eq!(error["error"]["code"], "unknown_observation");
+}
+
+#[test]
+fn summary_without_a_requirement_says_none_in_json() {
+    let store = Store::new("require-nothing");
+    store.record_with_passed("bad", 3.0, false);
+    let out = store.run(&["--json", "summary", "--measurement", "m"], "");
+    assert_eq!(
+        code(&out),
+        Some(0),
+        "a failed run alone does not fail a summary"
+    );
+    let answer: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(answer["required"], serde_json::Value::Null);
 }

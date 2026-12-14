@@ -10,7 +10,7 @@ The store only grows: a run is never overwritten, and a single run is removed on
 - **Failed runs.** A spec records a run that fails, with `passed` false, so that a pass rate can be measured. A failed run keeps what was measured before it failed (wall time, memory, the predictions paired with them), so it skews every observation of its group, not only `passed`.
 - **Pass rates.** A pass rate is a count of passes out of a count of runs, and its noise depends on that count. For numbers, a difference is noise when the groups' ranges overlap, which does not fit a flag.
 - **Text.** A spec records text with `[[observe]]` and `kind = "text"`, such as how a probe ended. A measurement has to know, for each group, how many runs gave each text. Counting values per group is what a table tool does for a column of categories, and ledgerbook already keeps the groups, the batches and which runs passed.
-- **A check needs an exit code.** A claim of an ADR is checked by a command, and a command's answer is its exit code. `compare` gives its verdict as text and JSON and exits 0 whatever it is, so a claim that one group is better than another would need a script that parses its output.
+- **A check needs an exit code.** A claim of an ADR is checked by a command, and a command's answer is its exit code. `compare` gives its verdict as text and JSON and exits 0 whatever it is, so a claim that one group is better than another would need a script that parses its output. `summary` exits 0 whatever it reads, so a claim that every run passed, or that every install gave one digest, would need one too.
 - **Who decides.** The principles say logic another caller would need belongs in the library, and that the command is an adapter. A library's errors say what happened and carry no flag.
 
 ## Decision
@@ -72,9 +72,18 @@ The store only grows: a run is never overwritten, and a single run is removed on
 - **The rule is the library's.** `GroupComparison::favoured` gives the side the verdict names, or none, so a program that reads two groups and a command that exits on them agree. The command only maps the group's name to a side.
 - **A claim is then a plain command check,** such as `command ledgerbook compare --measurement M --observation wall_time --a world --b docker --require-better world`.
 
+### Required facts of a summary
+
+- **`summary --require-passed` exits 3 unless at least one run is read and none failed.** A run fails as above: it has `passed` and it is false; a run with no `passed` counts as passed. The runs are the ones the filters match, whatever `--include-failed` says, so a failed run is never hidden from the check. No run read does not hold it, so a filter that matches nothing never passes a check.
+- **`summary --require-one-value OBSERVATION` exits 3 unless every run read that carries it gave the same value, across every group, and at least one does,** such as one digest from every install. A value is the whole value: a number with its unit, a flag, a text or a prediction. Failed runs are left out unless `--include-failed`, as for every observation. A name the measurement does not have is `unknown_observation`, exit 2, as for `--observation`.
+- **The summary is printed either way,** with a line for each requirement, such as `required: every run passed: not met (1 of 10 runs failed)`. The JSON has `required`: null when neither flag is given, else `{"passed", "one_value"}`, each null when not asked for, else what was found and `met`.
+- **When either does not hold the exit code is 3,** with the error `requirement_not_met`: the measurement said no, as for a verdict.
+- **The rules are the library's:** `check_passed` and `check_one_value` give `PassedCheck` and `OneValueCheck`, so a program and the command agree. The command only passes the runs and prints.
+- **A claim that every run of a measurement passed is then a plain command check,** such as `command ledgerbook summary --measurement M --require-passed`.
+
 ### The interface
 
-The `--json` output of `summary`, `compare` and `report`, and the `schema` document, carry `not_passed`, `texts`, `required`, the error codes and the flag comparison. The schema document is snapshot-tested.
+The `--json` output of `summary`, `compare` and `report`, and the `schema` document, carry `not_passed`, `texts`, the `required` of a comparison and of a summary, the error codes and the flag comparison. The schema document is snapshot-tested.
 
 ## Consequences
 
@@ -85,6 +94,7 @@ The `--json` output of `summary`, `compare` and `report`, and the `schema` docum
 - A pass rate is compared with its counts and its chance, not by eye. A measurement that records how a run ended reads its outcomes with `summary`, without a script.
 - The error names the cause, for every caller of the library, and the command holds no rule that another caller would need.
 - A claim that one group is better than another is checked by a command with no script, and so a tool that records the results of checks can run it.
+- A claim that every run passed, or that every run gave one value, is checked by a command with no script either.
 
 **Negative**
 - A script that treats any non-zero exit as a failure of the tool itself sees exit 3 for a verdict that did not hold; the code and the answer on standard output say which it was.
@@ -107,3 +117,4 @@ The `--json` output of `summary`, `compare` and `report`, and the `schema` docum
 - **Leave text out, and count with `list --json`,** the script the tools principle rules out. **A separate command, such as `ledgerbook count`:** two commands for one job. **Show only the most frequent value:** a measurement asks whether every run ended the same way. Rejected.
 - **Let `compare` judge two groups of texts,** for example with a chi-squared test. Rejected: no measurement asks for it.
 - **Make `compare` exit non-zero whenever the groups are not better,** without a flag. Every comparison made to look would fail the script that runs it. **A threshold flag** (`--max-p`, `--min-difference`): any number is arbitrary, and the verdict already has its rule. **`--require-better` taking `a` or `b`** instead of a group's name: a script would have to know the order of its own flags. **A script in each product that reads the JSON:** the work a tool can do, repeated and untested in each. Rejected.
+- **For a required summary: a script that pipes `summary --json` into `jq`,** as claims did before: the rule is repeated in each claim, untested, and reads the JSON's layout. **One flag, `--require`, with a small expression language:** a second query language to learn and test, for two checks. **A minimum number of runs** (`--require-runs N`): no claim has needed one; at least one run is required. **Per group rather than across groups for one value:** a check of one group filters with `--group`, and a digest that must match across groups could not be checked. Rejected.

@@ -121,6 +121,45 @@ pub fn summary(measurement: &str, summaries: &[(String, Vec<GroupSummary>)]) -> 
     }
 }
 
+/// What `summary --require-passed` and `--require-one-value` found (ADR j3at): a line for each in
+/// the text, and `required` in the JSON, null when neither was asked for.
+pub fn summary_required(
+    answer: &mut Answer,
+    passed: Option<&ledgerbook::summary::PassedCheck>,
+    one_value: Option<&ledgerbook::summary::OneValueCheck>,
+) {
+    let word = |met: bool| if met { "met" } else { "not met" };
+    if let Some(c) = passed {
+        let _ = writeln!(
+            answer.text,
+            "required: every run passed: {} ({} of {} runs failed)",
+            word(c.met),
+            c.failed,
+            c.runs
+        );
+    }
+    if let Some(c) = one_value {
+        let _ = writeln!(
+            answer.text,
+            "required: one value of {}: {} ({} values in {} runs)",
+            c.observation,
+            word(c.met),
+            c.values,
+            c.runs
+        );
+    }
+    answer.json["required"] = if passed.is_none() && one_value.is_none() {
+        Json::Null
+    } else {
+        json!({
+            "passed": passed.map(|c| json!({ "met": c.met, "runs": c.runs, "failed": c.failed })),
+            "one_value": one_value.map(|c| json!({
+                "observation": c.observation, "met": c.met, "runs": c.runs, "values": c.values,
+            })),
+        })
+    };
+}
+
 /// What the store holds, one entry per measurement (ADR yufv).
 pub fn measurements(all: &[MeasurementOverview]) -> Answer {
     let mut text = String::new();

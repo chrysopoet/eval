@@ -45,6 +45,7 @@
                 "no_batch",
                 "no_such_job",
                 "verdict_not_met",
+                "requirement_not_met",
                 "interrupted",
                 "no_command",
                 "command_not_started",
@@ -2186,10 +2187,86 @@
     },
     "summary": {
       "additionalProperties": false,
-      "description": "One entry per observation: the one --observation names, or every observation of the measurement's runs but text, in the order they first appear.",
+      "description": "One entry per observation: the one --observation names, or every observation of the measurement's runs, text included, in the order they first appear.",
       "properties": {
         "measurement": {
           "type": "string"
+        },
+        "required": {
+          "additionalProperties": false,
+          "description": "What --require-passed and --require-one-value found: null when neither was given. When either is not met the exit code is 3.",
+          "properties": {
+            "one_value": {
+              "additionalProperties": false,
+              "description": "--require-one-value: null when not given.",
+              "properties": {
+                "met": {
+                  "description": "Whether at least one run carries it and every one gave the same value.",
+                  "type": "boolean"
+                },
+                "observation": {
+                  "type": "string"
+                },
+                "runs": {
+                  "description": "The runs read that carry it.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "values": {
+                  "description": "The distinct values they gave.",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "observation",
+                "met",
+                "runs",
+                "values"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "passed": {
+              "additionalProperties": false,
+              "description": "--require-passed: null when not given.",
+              "properties": {
+                "failed": {
+                  "description": "The runs read whose passed is false.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "met": {
+                  "description": "Whether at least one run was read and none failed.",
+                  "type": "boolean"
+                },
+                "runs": {
+                  "description": "The runs read.",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "met",
+                "runs",
+                "failed"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "passed",
+            "one_value"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "summaries": {
           "items": {
@@ -2216,7 +2293,8 @@
       },
       "required": [
         "measurement",
-        "summaries"
+        "summaries",
+        "required"
       ],
       "type": "object"
     },
