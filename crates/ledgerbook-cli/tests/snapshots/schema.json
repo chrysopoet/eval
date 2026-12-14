@@ -1694,7 +1694,7 @@
         "kind": "number",
         "name": "peak_memory",
         "os": null,
-        "recorded": "Whenever the command ran, without copies: the largest resident memory it used. On macOS the kernel's figure also covers the processes the command waited for (sequester ADR k6dh). Not with copies, since one process's memory does not stand for the copies, nor with output lines, since it does not stand for one run.",
+        "recorded": "Whenever the command ran, without copies, when sequester gives the figure: the largest resident memory it used. On macOS the kernel's figure also covers the processes the command waited for (sequester ADR k6dh). Not with copies, since one process's memory does not stand for the copies, nor with output lines, since it does not stand for one run.",
         "unit": "MiB"
       },
       {
@@ -1730,7 +1730,7 @@
         "kind": "number",
         "name": "service_peak_memory",
         "os": null,
-        "recorded": "When the spec's service has lifetime run, whether the run passed or not: the largest resident memory of the service's own process, from its start until it was stopped. A process the service starts is not counted.",
+        "recorded": "When the spec's service has lifetime run, whether the run passed or not, when sequester gives the figure: the largest resident memory of the service's own process, from its start until it was stopped. A process the service starts is not counted.",
         "unit": "MiB"
       },
       {
