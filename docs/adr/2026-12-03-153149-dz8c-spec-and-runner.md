@@ -14,7 +14,7 @@ Tools that already print JSON of their own, and tools that run many cases in one
 
 - **Output is JSON.** The command prints one run on standard output, in the form `record` takes ([ADR bdbx](2026-12-03-095415-bdbx-ledgerbook-product.md) layer 1). The adapter reads it with the same parser as `record`. There is one way to describe an observation, not two.
 - **Command shape:** `ledgerbook run [--condition KEY=VALUE]... -- COMMAND [ARGS]...`. The command is started directly, with no shell, so its arguments are exactly those given.
-- **Its own crate:** `ledgerbook-run`, the command adapter. It depends on `ledgerbook` and `ledgerbook-json`. The CLI calls it; it does not depend on the CLI. Programs are started through a `Program` port, so tests use a fake that can fail on demand (not started, exits with an error, prints bad output).
+- **Its own crate:** `ledgerbook-run`, the command adapter. It depends on `ledgerbook` and `ledgerbook-json`. The CLI calls it; it does not depend on the CLI. Programs are started through sequester's `Program` port ([ADR 23x5](2026-12-03-153149-23x5-services-observers-and-predictions.md)), so tests use a fake that can fail on demand (not started, exits with an error, prints bad output).
 - **Conditions:** the condition `command` is the program only, never its arguments ([ADR tgwx](2026-12-03-102438-tgwx-workspaces-and-private-data.md)). Conditions from the output override it, then `--condition` flags override both.
 - **Standard error of the command** goes to ledgerbook's standard error. Standard input is empty.
 - **Nothing is recorded on failure.** The store is opened only after the command succeeds, so a failed run leaves no partial data.
@@ -28,7 +28,7 @@ A spec is a TOML file. Example:
 ```toml
 spec = 1                       # the format version; required
 measurement = "cold-load"      # required; a name
-command = ["./bench.sh", "--model", "{model}", "--context", "{context}"]   # required; argv, no shell
+command = ["./bench.sh", "--model", "{model}", "--context", "{context}"]   # argv, no shell; required unless a [service] or every [[cell]] has one
 timeout = "10m"                # required, per run: ms, s, m or h
 repeat = 5                     # runs per grid cell, at least 1; required
 warmup = 1                     # runs per cell that are run but not recorded; default 0
@@ -42,7 +42,7 @@ context = [4096, 8192]
 
 - **Placeholders.** `{name}` in an argument, or in `group`, is replaced by the cell's value. A name that is not in `[grid]` is refused. A literal brace is written `{{` or `}}`.
 - **Grid.** The cartesian product of the parameter lists, in the order the lists are given. Parameters are visited in name order. Values may be strings, integers, floats or booleans. A grid over 1000 cells is refused, so a typo cannot start days of work.
-- **Conditions.** Each grid parameter is recorded as a condition with its name and value, next to the static `conditions`. A name in both is refused. The machine conditions (operating system, architecture, ledgerbook version) are added as they are for `record`.
+- **Conditions.** Each grid parameter is recorded as a condition with its name and value, next to the static `conditions`. A name in both is refused. The machine conditions (operating system, architecture, ledgerbook version) are added as they are for `record`, with the further machine and source conditions of [ADR yufv](2026-12-06-150927-yufv-measurement-workflow-and-discovery.md).
 - **Command line.** `command` is started directly, with no shell, as in `run`.
 - **Spec identity.** Each run records the condition `spec_sha256` (the SHA-256 of the spec file's bytes) and `spec_version`. A changed spec is never mistaken for the old one.
 - **Time limit.** Every run has the spec's `timeout`. A run that exceeds it is stopped and recorded as failed.
@@ -50,16 +50,16 @@ context = [4096, 8192]
 
 ### The runner
 
-For each cell, in grid order: run `warmup` times and record nothing, then run `repeat` times, each run recorded as it finishes, so an interruption keeps the runs finished so far.
+For each cell, in the order the spec's `order` gives (cell by cell by default, [ADR yufv](2026-12-06-150927-yufv-measurement-workflow-and-discovery.md)): run `warmup` times and record nothing, then run `repeat` times, each run recorded as it finishes, so an interruption keeps the runs finished so far.
 
-**Every recorded run carries two observations from the runner:**
+**Every recorded run carries these observations from the runner,** beside the memory and request figures of [ADR 23x5](2026-12-03-153149-23x5-services-observers-and-predictions.md):
 - `wall_time`: number, `ms`, lower is better, the time from start to exit.
 - `passed`: flag, true when the command exited with 0 within the time limit and its output was read as the spec says.
 
 - **A failed run is still recorded,** with `passed` false and `wall_time` set (exit code not 0, a time limit, output that cannot be read). Its observations from the output are absent. The reason goes to standard error. A spec exists to count failures, so this differs from `ledgerbook run`, which records nothing on failure.
 - **A run that cannot be started at all** (the program is not found) stops the spec with exit 1. Nothing is recorded for that run, and the runs recorded before it stay.
 - **Groups.** A run's group is `group` with its placeholders filled in, or, without `group`, the cell's grid values joined by `_` in name order. A group must be a valid name, so a grid whose values make an invalid default group is refused before anything runs, and the error asks for `group`.
-- **Conditions of a run,** in order of precedence: the output's conditions, the machine's, the spec's `conditions` and the grid values, then `command`, `spec_sha256` and `spec_version`, which the runner sets. The output's measurement and group are ignored: the spec names them.
+- **Conditions of a run,** in order of precedence: the output's conditions, the machine's, the spec's `conditions` and the grid values, then `command`, `spec_sha256` and `spec_version`, which the runner sets. The runner also sets the conditions of [ADR 23x5](2026-12-03-153149-23x5-services-observers-and-predictions.md) and [ADR yufv](2026-12-06-150927-yufv-measurement-workflow-and-discovery.md), such as `service`, `batch` and `order`. The output's measurement and group are ignored: the spec names them.
 - **Exit status.** `spec run` exits 0 when every cell has run to its end, even when runs did not pass: the counts in its output say how many did. A command that cannot start exits 1. A spec error exits 2.
 - **Crates.** `ledgerbook-spec` parses and validates a spec, expands the grid and fills placeholders, depends on `ledgerbook` only, and is pure, so tests need no process or store. `ledgerbook-runner` runs the cells through the `Program` port and records through the `RunStore` port; nothing in it depends on the CLI. The CLI adds `ledgerbook spec check FILE` (validates and lists the cells, runs nothing) and `ledgerbook spec run FILE`.
 
@@ -104,7 +104,7 @@ Without `[[observe]]`, `"lines"` or `"none"`, nothing changes: the command print
   - `passed`: true only when every copy passed.
   - For each number observation that every copy that passed gave, with one unit among them: `NAME_median`, `NAME_max` and `NAME_sum`, in that unit, with the direction the copies gave. A copy's text, flag and predicted observations are not recorded, nor a number that some copies left out or gave in another unit, so a run never mixes what the copies measured differently.
 - **`copies` is a condition** of every run of a spec that names it, so N = 1 against N = 4 is one `compare` of two groups.
-- **A spec with `copies` refuses** a `service`, `http` and `prediction` with `spec_invalid`: each would need its own rule for several copies, and no measurement needs one yet.
+- **A spec with `copies` refuses** a `service`, `http` and `prediction` with `spec_invalid`: each would need its own rule for several copies, and no measurement needs one.
 - **`peak_memory` is not recorded with `copies`,** since one process's memory does not stand for the copies. `schema` lists each observation and says whether it is recorded with `copies`, without it, or both.
 - **The memory of a copy** is the figure its own command prints, where it is held. Only the copy knows the memory of the helpers it started and has already waited for.
 
@@ -151,13 +151,12 @@ Each has its own code. Exit 1 is for a program the measurement depends on that f
 - **A shell string as the command.** Quoting differs between systems. Rejected.
 - **Keep the time as a condition,** or **a flag on `record` only.** A time in conditions makes every run's conditions differ, and an import of many lines would start `record` once per line. Rejected.
 - **A wrapper script per tool,** or **a shell wrapper that prints a run.** One script to keep and test for each tool, with the tool's names copied into it, and a shell's start in every run. Rejected.
-- **A query language** (jq, JSONPath) for `[[observe]]`. A pointer names one field exactly, which is all a measurement needs. A computed value is the measured program's to print. Rejected for now.
+- **A query language** (jq, JSONPath) for `[[observe]]`. A pointer names one field exactly, which is all a measurement needs. A computed value is the measured program's to print. Rejected.
 - **Both a run and `[[observe]]` from the same output.** Two ways to read one output. Rejected.
-- **A separate `[[expect]]` table, or a pass condition as an expression** (`/status == 0`). It would repeat the pointer and the kind of an entry, or add a small language to keep, test and document. Rejected for now; an expression can come by a new ADR.
+- **A separate `[[expect]]` table, or a pass condition as an expression** (`/status == 0`). It would repeat the pointer and the kind of an entry, or add a small language to keep, test and document. Rejected.
 - **An empty output as a run with no observations, under `"one"`.** A command that should print a run and prints nothing would pass silently. Rejected. **The name `"ignored"`** for `"none"`: the other values name what the output holds. Rejected.
 - **One run for each tool start, by a grid over the case and the repeat.** It starts the tool, and loads its model, once for each run. Rejected.
 - **The tool records its runs through ledgerbook's libraries.** The tool would own the group, the conditions and the batch, which the spec owns. Rejected for this.
-- **`record` reads lines as well.** Compatible with this decision. Left for when a result already in hand needs it.
 - **A shell loop in the command** (`sh -c '… & … wait'`). It is the measurement loop the principles forbid, and its timing is the shell's. Rejected.
 - **The runner reads the copies' process groups, or samples their memory.** It reads only the processes still running at the end, and a copy has reaped its helpers by then; sampling misses a peak between samples. Rejected.
 - **One run per copy.** The repetition that copies shared would be lost, and `compare` would read N runs of one moment as N independent runs. Rejected.

@@ -1,6 +1,5 @@
 area = "interfaces"
 needs = ["bdbx", "dz8c", "j3at"]
-amends = ["bdbx", "dz8c"]
 
 [[claim]]
 id = "c1"

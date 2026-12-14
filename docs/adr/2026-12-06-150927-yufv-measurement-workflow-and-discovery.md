@@ -2,18 +2,18 @@
 
 ## Context
 
-A product measured some fifty questions with ledgerbook in one day, and every one needed work around it, in a dozen shell wrappers and twenty-three specs:
+A product that measured some fifty questions with ledgerbook in one day needed work around it for every one, in a dozen shell wrappers and twenty-three specs. Without the decisions below, a measurement meets these problems:
 
-1. **Setup inside the timing.** Copying a project, copying images, starting a container and evaluating a package set landed in `wall_time`, and wrappers timed the part that mattered themselves.
-2. **Tables by hand.** Medians, ranges and "57% slower" were copied into documents by hand, and two of them came out wrong.
-3. **Runs mixed across sittings.** `summary` merged the runs of one group name from different days and setups, and the latest batch was picked out by parsing `list --json`.
-4. **Drift.** A spec runs cell by cell, so every run of the baseline came before every run of the other cells, and a machine that changed under the measurement looked like a difference.
-5. **Conditions typed by hand.** Every spec repeated the machine, the build and the image, and the build was not recorded.
-6. **Variants by template.** Specs were made from one by regular expressions, and a variable for one variant was passed through `env` wrappers.
-7. **Runs that cannot be taken back.** Runs recorded from a mistake in a spec could neither be marked nor removed.
-8. **Waiting.** Long specs were started with `nohup` and watched with polling loops.
+1. **Setup inside the timing.** Copying a project, copying images, starting a container or evaluating a package set lands in `wall_time`, unless a wrapper times the part that matters itself.
+2. **Tables by hand.** Medians, ranges and "57% slower" are copied into documents by hand, and two of them came out wrong.
+3. **Runs mixed across sittings.** `summary` merges the runs of one group name from different days and setups, and the latest batch is picked out by parsing `list --json`.
+4. **Drift.** Cell by cell, every run of the baseline comes before every run of the other cells, so a machine that changes under the measurement looks like a difference.
+5. **Conditions typed by hand.** Every spec repeats the machine, the build and the image, and the build is not recorded.
+6. **Variants by template.** Specs are made from one by regular expressions, and a variable for one variant is passed through `env` wrappers.
+7. **Runs that cannot be taken back.** Runs recorded from a mistake in a spec can be neither marked nor removed.
+8. **Waiting.** Long specs are started with `nohup` and watched with polling loops.
 
-People and AI models use ledgerbook through the whole project, and an agent often comes to a workspace whose runs it did not record. A review against the principles found that nothing says what a store holds, that a wrong name looks like an empty answer (`summary --measurement slepy` prints that no runs carry the observation and exits 0, so an agent takes it as "no data"), that a usage error loses the missing argument, that a batch cannot be found from `measurement list`, and that a drift flag fired by chance on unchanged runs.
+People and AI models use ledgerbook through the whole project, and an agent often comes to a workspace whose runs it did not record. It must learn from ledgerbook what a store holds. A wrong name must not look like an empty answer (`summary --measurement slepy` printing that no runs carry the observation, with exit 0, is taken by an agent as "no data"). A usage error must name the missing argument, a batch must be found from `measurement list`, and a drift flag must not fire by chance on unchanged runs.
 
 The tool hyperfine has `--setup`, `--prepare`, `--conclude` and `--cleanup`, none of them timed, and a reference command with a percent change. It does not interleave or shuffle runs, keeps nothing between invocations and records no conditions. MLflow lists experiments and the metric names of their runs. None of them refuses a misspelled metric with the names that exist.
 
@@ -91,7 +91,7 @@ The tool hyperfine has `--setup`, `--prepare`, `--conclude` and `--cleanup`, non
 
 - **`input` holds one schema per kind of input:** `input.run`, read by `record` and printed by the command of `run`, and `input.spec`, read by `spec check` and `spec run`. Each is complete in itself.
 - **`observations` stays at the top level.** It is the list of names a caller passes back, which the general principle 0005 asks the schema to list.
-- **`outputs` gains `measurement_list`,** and the error's `known`. The `summary` JSON and the schema's `input` changed shape, which is allowed before stage 4 by organisation 0006-compatibility.md.
+- **`outputs` has `measurement_list`,** and the error shape has `known`.
 
 ### Where the logic is
 
@@ -108,25 +108,25 @@ The core (`ledgerbook`) has the report's rows, the drift rule, the batch rule an
 
 **Negative**
 - The spec format grows by many fields, each one more thing to learn; the schema lists them all.
-- A run can now be removed, so the store is no longer only appended to. Removal is explicit and confirmed.
+- A run can be removed, so the store is not only appended to. Removal is explicit and confirmed.
 - A background job is a process ledgerbook leaves running, which the user stops with the system's own tools if needed.
 - The automatic conditions run `git` once per spec, and read files for digests.
 - A spec with fewer than eight runs a cell gets no drift verdict. Its report says nothing, rather than something wrong; `order = "interleaved"` still guards it against drift.
 - `measurement list` reads every run that matches, one at a time: its cost grows with the store, as `summary`'s does.
-- One more method on the store port, with a default. A script that read the old `summary` JSON or the schema's `input` must change.
+- One more method on the store port, with a default.
 - The lookup of a batch in other workspaces reads more than one store, so it runs only when the batch is not found in the current one.
 
 ## Alternatives considered
 
-- **A wrapper tool of its own** that times parts of a run. It would duplicate the runner and its record. Rejected. **Timing only part of the command** (marks printed by the command): untimed steps cover every case met, without a protocol for commands. Rejected for now.
+- **A wrapper tool of its own** that times parts of a run. It would duplicate the runner and its record. Rejected. **Timing only part of the command** (marks printed by the command): untimed steps cover every case met, without a protocol for commands. Rejected.
 - **Deleting nothing, only tags.** A tag cannot shrink a store, and a mistake should be removable. Both are kept.
 - **Batches as a column of the store.** A condition is filtered already, and needs no new schema. Rejected.
-- **Reading values from a command's text output.** Not decided: a command that prints text gets `--json` instead, which is a better interface for every caller.
-- **A threshold on the size** for drift, **a rank test between the halves** (Mann-Whitney), or **keeping four numbers and saying the chance in the text.** Any threshold is arbitrary, and the size is given for the reader to judge; a second statistical rule would sit beside the overlap rule that `compare` uses; a verdict that is wrong a third of the time is not made right by a footnote. Rejected for now.
+- **Reading values from a command's text output.** A command that prints text gets `--json` instead, which is a better interface for every caller. Rejected.
+- **A threshold on the size** for drift, **a rank test between the halves** (Mann-Whitney), or **keeping four numbers and saying the chance in the text.** Any threshold is arbitrary, and the size is given for the reader to judge; a second statistical rule would sit beside the overlap rule that `compare` uses; a verdict that is wrong a third of the time is not made right by a footnote. Rejected.
 - **`ledgerbook measurements`,** a noun alone. Commands are verbs, grouped by noun. Rejected.
-- **Aggregating the overview in SQL.** Faster, but the rules would sit in the adapter, and again in every other store. Rejected until a measurement shows the scan is slow.
+- **Aggregating the overview in SQL.** Faster, but the rules would sit in the adapter, and again in every other store. Rejected.
 - **A second `summary` shape** when `--observation` is given. One command, one shape. Rejected.
-- **Suggesting the nearest name** ("did you mean"). The list of names is short, and a caller can choose from it. Rejected for now.
+- **Suggesting the nearest name** ("did you mean"). The list of names is short, and a caller can choose from it. Rejected.
 - **Local time in text.** Rejected: UTC needs no time-zone data.
 - **Keep only the summary line of batches and tell readers to use `list --batch`,** or **put the batch in the run's observations.** A reader who does not know the ID cannot find it, and a batch is part of a run's identity, not a measured value. Rejected.
-- **Search every workspace for every lookup.** It reads every store on the machine on each miss. Rejected for the first version.
+- **Search every workspace for every lookup.** It reads every store on the machine on each miss. Rejected.

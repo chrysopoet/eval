@@ -2,7 +2,7 @@
 
 ## Context
 
-[ADR bdbx](2026-12-03-095415-bdbx-ledgerbook-product.md) says one SQLite file holds the runs, and leaves open where it lives. A file in the current directory scatters measurement data across projects, mixes it with source code, and puts it at risk of being committed. The data should be in one known place, kept apart for each project.
+[ADR bdbx](2026-12-03-095415-bdbx-ledgerbook-product.md) says one SQLite file holds the runs. A file in the current directory scatters measurement data across projects, mixes it with source code, and puts it at risk of being committed. The data should be in one known place, kept apart for each project.
 
 Almost every chrysopoet product keeps data for a project, and a project should have one workspace name in all of them. The workspace rules belong to [workroom](https://github.com/chrysopoet/workroom), which gives each product the folder where it keeps its data for a workspace.
 

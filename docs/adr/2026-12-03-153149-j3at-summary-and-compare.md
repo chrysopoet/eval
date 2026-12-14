@@ -2,9 +2,9 @@
 
 ## Context
 
-The store only grows: a run is never overwritten, and a single run is removed only by an explicit command ([ADR bdbx](2026-12-03-095415-bdbx-ledgerbook-product.md)). Principle 1 says to measure before optimizing, and principle 4 says to avoid queries over data that grows without bound. `list` read every matching run into memory before it printed any.
+The store only grows: a run is never overwritten, and a single run is removed only by an explicit command ([ADR bdbx](2026-12-03-095415-bdbx-ledgerbook-product.md)). Principle 1 says to measure before optimizing, and principle 4 says to avoid queries over data that grows without bound. A listing that reads every matching run into memory before it prints any grows with the store.
 
-`summary` and `compare` read runs and give a group's spread. They had to handle more than numbers:
+`summary` and `compare` read runs and give a group's spread. They handle more than numbers:
 
 - **Predictions.** A `predicted` observation holds a predicted number, a measured number and a unit. A program that predicts a value and measures it must read back how far its predictions are from what was measured, and a criterion such as "within 5% on 10 points" must be checkable.
 - **Failed runs.** A spec records a run that fails, with `passed` false, so that a pass rate can be measured. A failed run keeps what was measured before it failed (wall time, memory, the predictions paired with them), so it skews every observation of its group, not only `passed`.
@@ -19,7 +19,7 @@ The store only grows: a run is never overwritten, and a single run is removed on
 - **`list` shows the newest 1,000 runs that match, unless told otherwise.** `--limit N` changes the number, and `--all` lists every match. The runs shown are in time order, oldest first.
 - **A cut is never silent.** When runs are left out, the standard error says so, and with `--json` the output has `truncated: true`. `truncated` is in every listing, false when nothing was left out.
 - **The limit is the store's.** The `Filter` of the store port has a `limit`: the newest runs that match. A store reads no more runs than it returns, so the limit bounds the memory, which a cut made by the caller would not.
-- **`summary` and `compare` read every run that matches.** An exact spread needs every value, and the cost is linear in the runs that match. They are not bounded, and they are not changed until a measurement shows a cost that matters.
+- **`summary` and `compare` read every run that matches.** An exact spread needs every value, and the cost is linear in the runs that match. They are not bounded.
 - **`--all` is not bounded.** Its help says that all the runs are held in memory.
 
 ### The runs a summary reads
@@ -28,7 +28,7 @@ The store only grows: a run is never overwritten, and a single run is removed on
 - **`summary` and `compare` read only the runs that did not fail,** for every observation but `passed`. `passed` is read over every run, since counting failures is its purpose. `--include-failed` reads every run.
 - **What is left out is shown.** Each group of `summary`, and each side of `compare`, gives `not_passed`: how many of its runs were left out, always present, 0 when none. A group whose every run failed is still listed, with no figures, so it is not missing without a reason. `runs` stays the number of runs in the group, failed ones included.
 - **The choice of runs is made once, in `summarise`,** which takes it as a type. `compare_groups` takes summaries and follows the choice they were made with, so a caller that wants another choice summarises again. The command only passes the flag.
-- **What is recorded does not change.** `list` and `show` still give every run, and a failed run's numbers stay in the store.
+- **What is recorded is untouched.** `list` and `show` give every run, and a failed run's numbers stay in the store.
 
 ### Predictions are read as errors
 
@@ -65,33 +65,33 @@ The store only grows: a run is never overwritten, and a single run is removed on
 
 ### The interface
 
-The `--json` output of `summary`, `compare` and `report`, and the `schema` document, carry `not_passed`, `texts`, the error codes and the flag comparison, and the snapshot of the schema changes in the same change. These are breaking changes of what a command reports, allowed while the product is not public (organisation 0006-compatibility.md).
+The `--json` output of `summary`, `compare` and `report`, and the `schema` document, carry `not_passed`, `texts`, the error codes and the flag comparison. The schema document is snapshot-tested.
 
 ## Consequences
 
 **Positive**
 - `list` costs the same however large the store grows, and the memory of a listing is bounded unless `--all` asks for everything.
-- A failed run no longer skews the figures of its group, whatever it measured, and the reader sees how many runs were left out, so a failing measurement is not hidden.
+- A failed run does not skew the figures of its group, whatever it measured, and the reader sees how many runs were left out, so a failing measurement is not hidden.
 - A predictor's accuracy is read back with `summary`, and two versions of a predictor are compared with `compare`, with the noise stated.
 - A pass rate is compared with its counts and its chance, not by eye. A measurement that records how a run ended reads its outcomes with `summary`, without a script.
 - The error names the cause, for every caller of the library, and the command holds no rule that another caller would need.
 
 **Negative**
-- A script that reads `list --json` and expects every run now gets 1,000. It must read `truncated`, or pass `--all`. `--all` on a large store can use gigabytes.
+- A script that reads `list --json` gets at most 1,000 runs. It must read `truncated`, or pass `--all`. `--all` on a large store can use gigabytes.
 - A summary of a group with failures reports fewer values than runs, which must be read with `not_passed`. The numbers of failed runs can only be seen with `--include-failed` or `show`.
 - A value predicted as 0 cannot be summarised.
-- The test of flags treats each run as independent. Runs of one case are not: the same case, run again, tends to give the same result, so the p-value is smaller than the evidence deserves. `compare` gives the counts beside it, and the limit is stated in the command's help. A comparison that pairs runs by their case is not built.
+- The test of flags treats each run as independent. Runs of one case are not: the same case, run again, tends to give the same result, so the p-value is smaller than the evidence deserves. `compare` gives the counts beside it, and the limit is stated in the command's help.
 - A text that differs in every run, such as a path or a message, lists as many values as runs. The text output is bounded to ten values; the JSON is as large as the runs `summary` reads.
 - `ledgerbook schema` lists more error codes (`no_figures`, `not_numeric`, the prediction codes), and the library has one more variant, `NotNumeric`.
 
 ## Alternatives considered
 
-- **Stream the output of `list`.** It changes the store port and the output code, and a failure in the middle leaves a half-written result. Rejected for now. **Leave it and document the cost:** the unbounded query stays. Rejected. **A limit made by the caller after the store has read every run:** bounds the output but not the memory. Rejected.
+- **Stream the output of `list`.** It changes the store port and the output code, and a failure in the middle leaves a half-written result. Rejected. **Leave it and document the cost:** the unbounded query stays. Rejected. **A limit made by the caller after the store has read every run:** bounds the output but not the memory. Rejected.
 - **The signed error alone,** because its median is near 0 when errors cancel, so its maximum cannot be held against a limit. **The error alone,** because it cannot say whether predictions run high or low. **The error in the unit of the observation,** because it is not comparable between observations. Rejected. **Reading the stored runs with a script** is rejected by the project's tool principle.
 - **A failed run records no prediction,** which throws away what was measured and still skews wall time and memory. **Leave failed runs in and filter by hand:** `passed` is an observation, not a condition, so there is nothing to filter on. **A flag that leaves them out, off by default:** the default stays wrong. Rejected.
 - **A `Runs` parameter on `compare_groups`.** It would be ignored, and it would suggest the choice is made again. Rejected. **Keep `mixed_kinds` for a group with no figures:** it names a cause that did not happen. Rejected.
 - **Keep the check of what can be compared in the command,** or **let the library report the left-out count.** Another caller would disagree with the command, and the count needs the hint of what the person should do, which is the command's job. Rejected.
 - **A rank test (Mann-Whitney), as benchstat uses.** A pass or fail has two values, so almost every pair of results is tied. **A chi-squared test:** an approximation that fails when a count is small, and a failure count of 0 to 5 is the usual case. Rejected for flags.
-- **An interval for the difference** (Wilson, Newcombe). It gives the size of the difference, which the test does not. Left for later, since the counts and rates are shown and the verdict must be one answer. **A flag for the threshold:** any number is arbitrary, and the p-value is printed for the reader to judge. Rejected for now.
+- **A flag for the threshold:** any number is arbitrary, and the p-value is printed for the reader to judge. Rejected.
 - **Leave text out, and count with `list --json`,** the script the tools principle rules out. **A separate command, such as `ledgerbook count`:** two commands for one job. **Show only the most frequent value:** a measurement asks whether every run ended the same way. Rejected.
-- **Let `compare` judge two groups of texts,** for example with a chi-squared test. Not now: no measurement has asked for it, and it can be added by its own ADR.
+- **Let `compare` judge two groups of texts,** for example with a chi-squared test. Rejected: no measurement asks for it.
