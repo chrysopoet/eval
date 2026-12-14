@@ -19,11 +19,11 @@ date = 2026-12-14
 digest = "a3bf54f046614dea94d9ca3423b0949efff81e7b27ca522a737e4ddfea4e9119"
 
 [[approval]]
-id = "j3at"
-date = 2026-12-14
-digest = "7fad2da5b841451200a94ddcf3798becf0fe890dfa76dfedba6c76ff1ec3dbfa"
-
-[[approval]]
 id = "yufv"
 date = 2026-12-14
 digest = "ee3b9ab849ab9118082830a1b567fd97d65fd2e11504780468975ef68ac345c7"
+
+[[approval]]
+id = "j3at"
+date = 2026-12-14
+digest = "7978850e41e4c66a0f930886650ed034d78e2fb46f5bf3923789ac1932d76f22"
