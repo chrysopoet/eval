@@ -215,7 +215,7 @@ pub const RECORDED: &[Recorded] = &[
         unit: Some(MIB),
         better: "lower",
         copies: CopiesRule::Without,
-        when: "Whenever the command ran, without copies: the largest resident memory it used. On macOS the kernel's figure also covers the processes the command waited for (sequester ADR k6dh). Not with copies, since one process's memory does not stand for the copies, nor with output lines, since it does not stand for one run.",
+        when: "Whenever the command ran, without copies, when sequester gives the figure: the largest resident memory it used. On macOS the kernel's figure also covers the processes the command waited for (sequester ADR k6dh). Not with copies, since one process's memory does not stand for the copies, nor with output lines, since it does not stand for one run.",
         os: None,
         in_spec: has_command_without_copies,
     },
@@ -255,7 +255,7 @@ pub const RECORDED: &[Recorded] = &[
         unit: Some(MIB),
         better: "lower",
         copies: CopiesRule::Without,
-        when: "When the spec's service has lifetime run, whether the run passed or not: the largest resident memory of the service's own process, from its start until it was stopped. A process the service starts is not counted.",
+        when: "When the spec's service has lifetime run, whether the run passed or not, when sequester gives the figure: the largest resident memory of the service's own process, from its start until it was stopped. A process the service starts is not counted.",
         os: None,
         in_spec: has_run_service,
     },
@@ -1290,7 +1290,7 @@ impl Runner<'_> {
                     .and_then(|start| self.program.execute(&start, Some(spec.timeout)))
                     .map_err(started)?;
                 attempt.elapsed = Some(execution.elapsed);
-                attempt.peak_memory = Some(execution.peak_memory);
+                attempt.peak_memory = execution.peak_memory;
                 attempt.tree_peak_footprint = execution.tree_peak_footprint;
                 attempt.outcome = read_execution(spec, &execution).map(Some);
             }
@@ -1437,7 +1437,9 @@ impl Runner<'_> {
             observations.push(number(SERVICE_READY, ready.as_secs_f64() * 1000.0, MS));
         }
         if let Some(service) = attempt.service {
-            observations.push(number(SERVICE_PEAK_MEMORY, mib(service.peak_memory), MIB));
+            if let Some(bytes) = service.peak_memory {
+                observations.push(number(SERVICE_PEAK_MEMORY, mib(bytes), MIB));
+            }
             if let Some(bytes) = service.peak_footprint {
                 observations.push(number(SERVICE_PEAK_FOOTPRINT, mib(bytes), MIB));
             }
@@ -1882,6 +1884,8 @@ mod tests {
         Unreadable,
         /// It runs, and gives no footprint when it stops, as on a system other than macOS.
         NoFootprint,
+        /// It runs, and gives no peak memory when it stops, as when the system no longer gives it.
+        NoPeakMemory,
     }
 
     /// The peak memory every fake service reports when it is stopped: 3 MiB.
@@ -1899,6 +1903,8 @@ mod tests {
         unreadable: bool,
         /// Its footprint, as the port gives it.
         footprint: Option<u64>,
+        /// Its peak memory, as the port gives it.
+        peak_memory: Option<u64>,
     }
 
     impl Service for FakeService {
@@ -1926,7 +1932,7 @@ mod tests {
                 return Err(sequester::Error::Machine(io::Error::other("no memory")));
             }
             Ok(Stopped {
-                peak_memory: SERVICE_BYTES,
+                peak_memory: self.peak_memory,
                 peak_footprint: self.footprint,
                 group_peak_memory: None,
                 group_peak_footprint: None,
@@ -2005,7 +2011,7 @@ mod tests {
                     stderr_tail: Vec::new(),
                     code,
                     elapsed: Duration::from_millis(250),
-                    peak_memory: 2 * 1_048_576,
+                    peak_memory: Some(2 * 1_048_576),
                     tree_peak_footprint: None,
                     timed_out,
                 }),
@@ -2014,7 +2020,7 @@ mod tests {
                     stderr_tail: Vec::new(),
                     code: Some(0),
                     elapsed: Duration::from_millis(millis),
-                    peak_memory: 2 * 1_048_576,
+                    peak_memory: Some(2 * 1_048_576),
                     tree_peak_footprint: None,
                     timed_out: false,
                 }),
@@ -2094,6 +2100,10 @@ mod tests {
                 footprint: match behaviour {
                     Svc::NoFootprint => None,
                     _ => Some(FOOTPRINT_BYTES),
+                },
+                peak_memory: match behaviour {
+                    Svc::NoPeakMemory => None,
+                    _ => Some(SERVICE_BYTES),
                 },
             }))
         }
@@ -3224,6 +3234,35 @@ mod tests {
             names(&store, recorded[0].id),
             ["passed", "service_peak_memory", "service_peak_footprint"]
         );
+    }
+
+    #[test]
+    fn a_service_that_gives_no_peak_memory_records_none_and_its_run_still_passes() {
+        let services = std::iter::repeat_with(|| Svc::NoPeakMemory)
+            .take(16)
+            .collect();
+        let program = Scripted::with(six_ok()).with_services(services);
+        let mut store = InMemoryStore::default();
+        let recorded = run_with_http(
+            &spec_with_service("run"),
+            &program,
+            &FixedHttp(200),
+            &mut store,
+        )
+        .unwrap();
+        assert!(!recorded.is_empty());
+        for run in &recorded {
+            assert!(run.passed);
+            let names = names(&store, run.id);
+            assert!(
+                !names.contains(&"service_peak_memory".to_string()),
+                "{names:?}"
+            );
+            assert!(
+                names.contains(&"service_peak_footprint".to_string()),
+                "{names:?}"
+            );
+        }
     }
 
     #[test]
@@ -4427,7 +4466,7 @@ mod tests {
             stderr_tail: Vec::new(),
             code,
             elapsed: Duration::from_millis(250),
-            peak_memory: 2 * 1_048_576,
+            peak_memory: Some(2 * 1_048_576),
             tree_peak_footprint: None,
             timed_out,
         }

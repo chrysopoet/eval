@@ -354,7 +354,7 @@ mod tests {
                     code: self.code,
                     elapsed: Duration::ZERO,
                     timed_out: false,
-                    peak_memory: 0,
+                    peak_memory: None,
                     tree_peak_footprint: None,
                 }),
             }
