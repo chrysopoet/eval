@@ -1,0 +1,30 @@
+commit = "7b92b0755bd7c11774a5dce8fb39c6d78dc8c9c9"
+date = 2026-12-14
+
+[[result]]
+check = "test crates/ledgerbook/src/summary.rs::the_verdict_names_the_better_side_or_the_larger_share_and_otherwise_none"
+verdict = "pass"
+
+[[result]]
+check = "test crates/ledgerbook-cli/tests/cli.rs::a_required_verdict_that_holds_exits_0_and_says_so"
+verdict = "pass"
+
+[[result]]
+check = "test crates/ledgerbook-cli/tests/cli.rs::a_required_verdict_that_fails_prints_the_comparison_then_exits_3_with_its_code"
+verdict = "pass"
+
+[[result]]
+check = "test crates/ledgerbook-cli/tests/cli.rs::a_required_group_that_is_neither_a_nor_b_is_a_usage_error_and_nothing_is_judged"
+verdict = "pass"
+
+[[result]]
+check = "test crates/ledgerbook-cli/tests/cli.rs::compare_without_a_requirement_says_none_in_json_and_exits_0_whatever_the_verdict"
+verdict = "pass"
+
+[[result]]
+check = "test crates/ledgerbook-cli/tests/cli.rs::for_flags_the_group_with_the_larger_share_of_true_is_the_better_one"
+verdict = "pass"
+
+[[result]]
+check = "test crates/ledgerbook-consumer/tests/consumer.rs::predictions_are_summarised_and_compared_through_the_library"
+verdict = "pass"
