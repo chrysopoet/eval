@@ -597,19 +597,47 @@ mod tests {
             argv(&["cmd", "/C", script])
         }
 
-        #[cfg(unix)]
-        fn print(text: &str) -> String {
-            format!("printf '%s' '{text}'")
+        /// A command line that prints `text` on standard output.
+        struct Printing {
+            argv: Vec<OsString>,
+            /// On Windows the text is in this file, removed on drop: a quote in an argument
+            /// reaches `cmd` escaped as `\"`, which `echo` prints as it is.
+            #[cfg(windows)]
+            file: std::path::PathBuf,
+        }
+
+        impl Printing {
+            #[cfg(unix)]
+            fn new(text: &str) -> Self {
+                Printing {
+                    argv: shell(&format!("printf '%s' '{text}'")),
+                }
+            }
+
+            #[cfg(windows)]
+            fn new(text: &str) -> Self {
+                let file = std::env::temp_dir()
+                    .join(format!("ledgerbook-run-test-{}.txt", std::process::id()));
+                std::fs::write(&file, text).expect("write the text to print");
+                let path = file.to_str().expect("a temporary path in UTF-8");
+                Printing {
+                    argv: argv(&["cmd", "/C", "type", path]),
+                    file,
+                }
+            }
         }
 
         #[cfg(windows)]
-        fn print(text: &str) -> String {
-            format!("echo {text}")
+        impl Drop for Printing {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.file);
+            }
         }
 
         #[test]
         fn a_command_is_run_and_its_run_is_read() {
-            let data = measure(&System::default(), &shell(&print(RUN)), 7).expect("a run");
+            let printing = Printing::new(RUN);
+            let data = measure(&System::default(), &printing.argv, 7).expect("a run");
             assert_eq!(data.measurement, "cold-load");
             assert_eq!(data.recorded_at_ms, 7);
         }
