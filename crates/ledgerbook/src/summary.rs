@@ -193,6 +193,19 @@ pub enum GroupComparison {
     Flags(FlagComparison),
 }
 
+impl GroupComparison {
+    /// The side the verdict names, or `None` when it names none: for numbers and predictions the
+    /// better side, when the spreads do not overlap and the observation has a direction; for flags
+    /// the side with the larger share of true, when the difference is not within the noise. One
+    /// rule for every caller, so a command that exits on it and a program that reads it agree.
+    pub fn favoured(&self) -> Option<Side> {
+        match self {
+            GroupComparison::Spread(compared) => compared.better,
+            GroupComparison::Flags(compared) => compared.larger,
+        }
+    }
+}
+
 /// The p-value of Fisher's exact test, two-sided, for `true_a` of `runs_a` against `true_b` of
 /// `runs_b`: the chance, if both groups share one rate, of a split of the true ones at least as
 /// uneven as this one. It is the sum of the probabilities of every table with the same margins
@@ -601,6 +614,40 @@ pub fn summarise_all(
 mod tests {
     use super::*;
     use crate::domain::{Observation, RunData, RunId};
+
+    #[test]
+    fn the_verdict_names_the_better_side_or_the_larger_share_and_otherwise_none() {
+        let spread_of = |better: Option<Side>| {
+            GroupComparison::Spread(SpreadComparison {
+                comparison: Comparison {
+                    difference: 1.0,
+                    within_spread: better.is_none(),
+                },
+                better,
+                signed_difference: None,
+            })
+        };
+        assert_eq!(spread_of(Some(Side::A)).favoured(), Some(Side::A));
+        assert_eq!(spread_of(Some(Side::B)).favoured(), Some(Side::B));
+        assert_eq!(spread_of(None).favoured(), None, "within the noise");
+        let flags = |larger: Option<Side>| {
+            let summary = || FlagSummary {
+                passed: 1,
+                total: 2,
+            };
+            GroupComparison::Flags(FlagComparison {
+                a: summary(),
+                b: summary(),
+                rate_a: 50.0,
+                rate_b: 50.0,
+                difference: 0.0,
+                p_value: 1.0,
+                larger,
+            })
+        };
+        assert_eq!(flags(Some(Side::B)).favoured(), Some(Side::B));
+        assert_eq!(flags(None).favoured(), None);
+    }
 
     #[test]
     fn spread_of_an_odd_count_takes_the_middle_value() {

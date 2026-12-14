@@ -20,7 +20,7 @@ use clap::{Args, Parser, Subcommand};
 use ledgerbook::domain::{layer_conditions, Conditions, Run, RunId};
 use ledgerbook::error::SummaryError;
 use ledgerbook::store::{record, Filter, RunStore};
-use ledgerbook::summary::{self, GroupSummary, Runs};
+use ledgerbook::summary::{self, GroupSummary, Runs, Side};
 use ledgerbook_json as json;
 use ledgerbook_run::{machine_conditions, machine_details};
 use ledgerbook_runner::{Runner, RunnerError};
@@ -239,6 +239,12 @@ enum Command {
         /// left out of every observation but `passed`, and each group says how many (`not_passed`).
         #[arg(long)]
         include_failed: bool,
+        /// Exit 3 unless the verdict names this group, one of --a and --b, as better: for numbers
+        /// and predictions the better side, when the ranges do not overlap; for flags the side
+        /// with the larger share of true, when p is at most 0.05. The comparison is printed either
+        /// way; a verdict within the noise is not met.
+        #[arg(long, value_name = "GROUP")]
+        require_better: Option<String>,
     },
 }
 
@@ -334,6 +340,17 @@ fn main() -> ExitCode {
             (0, exit)
         }
         Err(error) => {
+            // A required verdict that did not hold still has its comparison to show (ADR j3at).
+            if let CliError::VerdictNotMet(unmet) = &error {
+                let shown = if as_json {
+                    output::json_text(&unmet.answer.json)
+                } else {
+                    unmet.answer.text.clone()
+                };
+                if write_out(&shown) != ExitCode::SUCCESS {
+                    return ExitCode::from(EXIT_OUTPUT_CLOSED);
+                }
+            }
             report(&error, as_json);
             (error.exit_code(), ExitCode::from(error.exit_code()))
         }
@@ -615,7 +632,15 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             b,
             filter,
             include_failed,
+            require_better,
         } => {
+            if let Some(group) = &require_better {
+                if group != &a && group != &b {
+                    return Err(CliError::Usage(format!(
+                        "--require-better names '{group}', which is neither --a '{a}' nor --b '{b}'"
+                    )));
+                }
+            }
             let store = open()?;
             let filter = FilterArgs::from(filter);
             let runs = measurement_runs(&store, &filter)?;
@@ -628,12 +653,21 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             let group_b = find_group(&groups, &b)?;
             let compared = summary::compare_groups(&observation, group_a, group_b)
                 .map_err(|error| not_comparable(error, group_a, group_b))?;
-            Ok(output::comparison(
-                &observation,
-                group_a,
-                group_b,
-                &compared,
-            ))
+            let mut answer = output::comparison(&observation, group_a, group_b, &compared);
+            let Some(group) = require_better else {
+                return Ok(answer);
+            };
+            let side = if group == a { Side::A } else { Side::B };
+            let met = compared.favoured() == Some(side);
+            output::required(&mut answer, &group, met);
+            if met {
+                Ok(answer)
+            } else {
+                Err(CliError::VerdictNotMet(Box::new(error::Unmet {
+                    group,
+                    answer,
+                })))
+            }
         }
     }
 }

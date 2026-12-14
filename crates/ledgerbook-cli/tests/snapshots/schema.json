@@ -44,6 +44,7 @@
                 "not_confirmed",
                 "no_batch",
                 "no_such_job",
+                "verdict_not_met",
                 "interrupted",
                 "no_command",
                 "command_not_started",
@@ -1850,6 +1851,28 @@
             "null"
           ]
         },
+        "required": {
+          "additionalProperties": false,
+          "description": "What --require-better asked for: null when it was not given.",
+          "properties": {
+            "group": {
+              "description": "The group that was to be better: for numbers and predictions the better side, for flags the side with the larger share of true.",
+              "type": "string"
+            },
+            "met": {
+              "description": "Whether the verdict named that group. When false the exit code is 3.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "group",
+            "met"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "signed_difference": {
           "description": "For a predicted observation: the median of the signed error of b minus that of a. It never decides `better`. Null otherwise.",
           "type": [
@@ -1877,7 +1900,8 @@
         "rate_a",
         "rate_b",
         "p_value",
-        "larger"
+        "larger",
+        "required"
       ],
       "type": "object"
     },
