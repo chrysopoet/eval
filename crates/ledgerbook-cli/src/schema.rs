@@ -103,23 +103,24 @@ fn required_verdict() -> Json {
     json!({
         "type": ["object", "null"],
         "description": "What --require-better or --require-not-worse asked for: null when neither was given.",
-        "required": ["group", "rule", "met"],
+        "required": ["group", "rule", "met", "tolerance_percent"],
         "additionalProperties": false,
         "properties": {
             "group": { "type": "string", "description": "The group the rule is about: for better, the one the verdict was to name (for numbers and predictions the better side, for flags the side with the larger share of true); for not_worse, the one the verdict must not name the other side better than." },
             "rule": { "enum": ["better", "not_worse"], "description": "What was required: the verdict names the group as better, or does not name the other group as better." },
-            "met": { "type": "boolean", "description": "Whether the verdict held the rule. When false the exit code is 3." }
+            "met": { "type": "boolean", "description": "Whether the verdict held the rule. When false the exit code is 3." },
+            "tolerance_percent": { "type": ["number", "null"], "exclusiveMinimum": 0, "description": "--tolerance, with not_worse (ADR 2etn): the group may be worse than the other by at most this percent of the other's median. Null when not given." }
         }
     })
 }
 
-/// The `required` field of a summary (ADR j3at): what --require-passed and --require-one-value
-/// found, or null when neither was given.
+/// The `required` field of a summary: what --require-passed, --require-one-value (ADR j3at) and
+/// --require-median-at-most (ADR 2etn) found, or null when none was given.
 fn required_summary() -> Json {
     json!({
         "type": ["object", "null"],
-        "description": "What --require-passed and --require-one-value found: null when neither was given. When either is not met the exit code is 3.",
-        "required": ["passed", "one_value"],
+        "description": "What --require-passed, --require-one-value and --require-median-at-most found: null when none was given. When one is not met the exit code is 3.",
+        "required": ["passed", "one_value", "median_at_most"],
         "additionalProperties": false,
         "properties": {
             "passed": { "type": ["object", "null"], "description": "--require-passed: null when not given.",
@@ -136,6 +137,15 @@ fn required_summary() -> Json {
                     "met": { "type": "boolean", "description": "Whether at least one run carries it and every one gave the same value." },
                     "runs": { "type": "integer", "minimum": 0, "description": "The runs read that carry it." },
                     "values": { "type": "integer", "minimum": 0, "description": "The distinct values they gave." }
+                } },
+            "median_at_most": { "type": ["object", "null"], "description": "--require-median-at-most (ADR 2etn): null when not given.",
+                "required": ["observation", "bound", "met", "groups", "over"], "additionalProperties": false,
+                "properties": {
+                    "observation": { "type": "string" },
+                    "bound": { "type": "number", "description": "The bound, in the observation's unit." },
+                    "met": { "type": "boolean", "description": "Whether at least one group has numbers of it and no group's median is over the bound." },
+                    "groups": { "type": "integer", "minimum": 0, "description": "The groups read that have numbers of it." },
+                    "over": { "type": "array", "items": { "type": "string" }, "description": "The groups whose median is over the bound." }
                 } }
         }
     })

@@ -1,0 +1,29 @@
+# ADR 2etn: Checks with a bound: a median at most a number, and a tolerance for not worse
+
+## Context
+
+[ADR j3at](2026-12-03-153149-j3at-summary-and-compare.md) gave `summary` and `compare` their checks, which exit 3 when not met: `summary --require-passed` and `--require-one-value`, and `compare --require-better` and `--require-not-worse`. A product writes such a command as the check of a claim in its ADR.
+
+Two kinds of claim have no check. Found on 2026-12-14 in another product's ADRs, whose two claims had none for this reason:
+
+- **A bound on a median:** "the whole read takes a median of at most 20 ms". `summary` prints the median and checks nothing about it. `compare` needs a second group, and there is none: the bound is a number.
+- **A tolerance:** "a read within 25 % of the host". `--require-not-worse` fails on any difference outside the noise, so it is stricter than the claim, and fails where the claim holds. `--require-better` is stricter still.
+
+## Decision
+
+- **`summary --require-median-at-most OBSERVATION=NUMBER`.** Exit 3 unless at least one group read has numbers of the observation, and the median of every such group is at most the number, in the observation's unit. A group with no figures of it is not counted. The observation must be numbers: one that is flags, text or predictions is refused as `not_numeric` before anything is checked. `--group`, `--condition`, `--batch` and `--without-tag` choose the groups, as they do for the summary. Its result is in `required.median_at_most` in the JSON: the observation, the bound, the groups over it, and whether it was met.
+- **`compare --tolerance PERCENT`, with `--require-not-worse` only.** The check is still met when the verdict names the other group as better, if the group's median is worse than the other group's by at most PERCENT % of the other's median. Worse follows the observation's direction. For predictions it is the median of the errors. Flags have no median, so a tolerance on flags is refused as `no_tolerance`. A tolerance without `--require-not-worse`, or one that is not a number above 0, is a usage error. The JSON's `required` gains `tolerance_percent`, null without one.
+- **The rules are in the library,** `ledgerbook::summary`: `check_median_at_most` and `not_worse_within`. The command parses, calls them and prints, so another product that reads its measurements gets the same answer.
+
+## Consequences
+
+- A claim of a bound or a tolerance is checked by a command that runs `ledgerbook`, and its result is recorded like any check's.
+- One new error code, `no_tolerance`. The `schema` document changes: the two flags' results in `required`, and the new code. Its snapshot changes with it.
+- A bound is a median only. A bound on the largest run, or a bound below which a number must stay for "higher is better" (at least), is not offered: no claim needs one yet. Each would be a flag of its own, added the same way.
+
+## Alternatives considered
+
+- **A bound written as an expression, such as `--require 'median(walk_ticks) <= 480000'`.** One flag for every bound, but a small language to parse, document and fuzz, for two uses. Rejected.
+- **A tolerance on `--require-better` too.** "Better by at least N %" is another claim: no product makes it yet. Rejected until one does.
+- **A tolerance in the absolute unit, such as `--tolerance 5ms`.** The claims are written in percent of the other group, and a percent works for any unit. Rejected.
+- **A script that reads `--json` and compares the median.** A check outside the product, which the tools principle rules out, and one each product would write again. Rejected.

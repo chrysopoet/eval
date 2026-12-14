@@ -686,6 +686,99 @@ pub fn check_one_value(runs: &[Run], observation: &str, which: Runs) -> OneValue
     }
 }
 
+/// Whether the median of an observation is at most a bound in every group that has figures of it,
+/// for `summary --require-median-at-most` (ADR 2etn).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MedianBoundCheck {
+    /// The observation.
+    pub observation: String,
+    /// The bound, in the observation's unit.
+    pub bound: f64,
+    /// How many groups have figures of the observation.
+    pub groups: usize,
+    /// The groups whose median is over the bound, in the order of the summary.
+    pub over: Vec<String>,
+    /// Whether it holds: at least one group has figures, and none is over the bound.
+    pub met: bool,
+}
+
+/// Checks that the median of `observation` is at most `bound` in every group of `groups` that has
+/// figures of it. The groups are those [`summarise`] gives for the observation. An observation of
+/// flags, text or predictions is refused as [`SummaryError::NotNumeric`]: only numbers have a
+/// median in their unit.
+pub fn check_median_at_most(
+    groups: &[GroupSummary],
+    observation: &str,
+    bound: f64,
+) -> Result<MedianBoundCheck, SummaryError> {
+    let mut counted = 0;
+    let mut over = Vec::new();
+    for group in groups {
+        if group.flags.is_some() || group.texts.is_some() || group.predicted.is_some() {
+            return Err(SummaryError::NotNumeric(observation.to_string()));
+        }
+        if let Some(numbers) = &group.number {
+            counted += 1;
+            if numbers.spread.median > bound {
+                over.push(group.key.clone());
+            }
+        }
+    }
+    Ok(MedianBoundCheck {
+        observation: observation.to_string(),
+        bound,
+        groups: counted,
+        met: counted > 0 && over.is_empty(),
+        over,
+    })
+}
+
+/// Whether `side` is not worse than the other group by more than `tolerance_percent` of the other
+/// group's median, for `compare --require-not-worse --tolerance` (ADR 2etn). It holds whenever
+/// [`GroupComparison::not_worse`] does. When the verdict names the other group as better, it holds
+/// if `side`'s median is worse by at most the tolerance, in the observation's direction; for
+/// predictions, by the median of the errors. Flags have no median, and are refused as
+/// [`SummaryError::NoTolerance`].
+pub fn not_worse_within(
+    observation: &str,
+    a: &GroupSummary,
+    b: &GroupSummary,
+    compared: &GroupComparison,
+    side: Side,
+    tolerance_percent: f64,
+) -> Result<bool, SummaryError> {
+    if matches!(compared, GroupComparison::Flags(_)) {
+        return Err(SummaryError::NoTolerance(observation.to_string()));
+    }
+    if compared.not_worse(side) {
+        return Ok(true);
+    }
+    let (mine, other) = match side {
+        Side::A => (a, b),
+        Side::B => (b, a),
+    };
+    let median_and_direction = |group: &GroupSummary| match (&group.number, &group.predicted) {
+        (Some(numbers), _) => Some((numbers.spread.median, numbers.better)),
+        (None, Some(predicted)) => Some((predicted.error.median, Direction::LowerIsBetter)),
+        (None, None) => None,
+    };
+    let (Some((mine, direction)), Some((other, _))) =
+        (median_and_direction(mine), median_and_direction(other))
+    else {
+        return Err(SummaryError::NoFigures(observation.to_string()));
+    };
+    let worse_by = match direction {
+        Direction::LowerIsBetter => mine - other,
+        Direction::HigherIsBetter => other - mine,
+        Direction::NoPreference => return Ok(true),
+    };
+    let percent = worse_by / other.abs() * 100.0;
+    if !percent.is_finite() {
+        return Err(SummaryError::OutOfRange(observation.to_string()));
+    }
+    Ok(percent <= tolerance_percent)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1475,6 +1568,112 @@ mod tests {
         let compared = by_spread(compare_groups("prompt_ms", &a, &b).unwrap());
         assert_eq!(compared.better, Some(Side::A));
         assert_eq!(compared.signed_difference, None);
+    }
+
+    #[test]
+    fn a_median_bound_holds_only_when_every_group_with_figures_is_at_or_under_it() {
+        let runs = [
+            run_with(1, "fast", Some(true), vec![ms(10.0)]),
+            run_with(2, "fast", Some(true), vec![ms(12.0)]),
+            run_with(3, "fast", Some(true), vec![ms(14.0)]),
+            run_with(4, "slow", Some(true), vec![ms(20.0)]),
+            run_with(5, "slow", Some(true), vec![ms(22.0)]),
+            run_with(6, "slow", Some(true), vec![ms(24.0)]),
+            run_with(7, "none", Some(true), vec![]),
+        ];
+        let groups = summarise(&runs, "prompt_ms", Runs::Passed).unwrap();
+        let at = check_median_at_most(&groups, "prompt_ms", 22.0).unwrap();
+        assert_eq!(
+            (at.groups, at.met, at.over.len()),
+            (2, true, 0),
+            "the bound itself is met"
+        );
+        let under = check_median_at_most(&groups, "prompt_ms", 21.0).unwrap();
+        assert!(!under.met);
+        assert_eq!(under.over, ["slow"]);
+        let nothing = check_median_at_most(&[], "prompt_ms", 1.0).unwrap();
+        assert!(!nothing.met, "no group with figures never meets a bound");
+        let flags = summarise(&runs, PASSED, Runs::Passed).unwrap();
+        assert_eq!(
+            check_median_at_most(&flags, PASSED, 1.0),
+            Err(SummaryError::NotNumeric(PASSED.into()))
+        );
+        let predicted = [run_with(8, "p", None, vec![memory(10.0, 11.0)])];
+        let predicted = summarise(&predicted, "memory", Runs::Passed).unwrap();
+        assert_eq!(
+            check_median_at_most(&predicted, "memory", 1.0),
+            Err(SummaryError::NotNumeric("memory".into()))
+        );
+    }
+
+    #[test]
+    fn a_tolerance_allows_the_other_group_better_by_at_most_that_percent_of_its_median() {
+        let group = |runs: &[Run], name: &str, key: &str| {
+            summarise(runs, name, Runs::Passed)
+                .unwrap()
+                .into_iter()
+                .find(|g| g.key == key)
+                .unwrap()
+        };
+        // Lower is better: image is worse than host by 20 of host's 101, about 19.8 %.
+        let runs: Vec<Run> = [(1, "host", 100.0), (2, "host", 101.0), (3, "host", 102.0)]
+            .into_iter()
+            .chain([
+                (4, "image", 120.0),
+                (5, "image", 121.0),
+                (6, "image", 122.0),
+            ])
+            .map(|(id, key, value)| run_with(id, key, Some(true), vec![ms(value)]))
+            .collect();
+        let (host, image) = (
+            group(&runs, "prompt_ms", "host"),
+            group(&runs, "prompt_ms", "image"),
+        );
+        let compared = compare_groups("prompt_ms", &host, &image).unwrap();
+        assert_eq!(compared.favoured(), Some(Side::A));
+        let within = |side, tolerance| {
+            not_worse_within("prompt_ms", &host, &image, &compared, side, tolerance).unwrap()
+        };
+        assert!(within(Side::B, 25.0));
+        assert!(!within(Side::B, 15.0));
+        assert!(within(Side::A, 0.1), "the better group is never worse");
+
+        // Higher is better: slow is worse than quick by 25 of quick's 100, 25 %.
+        let speed = |value| Observation {
+            name: "speed".into(),
+            value: Value::Number {
+                value,
+                unit: "ops".into(),
+                better: Direction::HigherIsBetter,
+            },
+        };
+        let runs = [
+            run_with(1, "quick", Some(true), vec![speed(99.0)]),
+            run_with(2, "quick", Some(true), vec![speed(100.0)]),
+            run_with(3, "quick", Some(true), vec![speed(101.0)]),
+            run_with(4, "slow", Some(true), vec![speed(74.0)]),
+            run_with(5, "slow", Some(true), vec![speed(75.0)]),
+            run_with(6, "slow", Some(true), vec![speed(76.0)]),
+        ];
+        let (quick, slow) = (
+            group(&runs, "speed", "quick"),
+            group(&runs, "speed", "slow"),
+        );
+        let compared = compare_groups("speed", &quick, &slow).unwrap();
+        assert!(not_worse_within("speed", &quick, &slow, &compared, Side::B, 25.0).unwrap());
+        assert!(!not_worse_within("speed", &quick, &slow, &compared, Side::B, 24.0).unwrap());
+
+        // Flags have no median.
+        let runs = [
+            run_with(1, "x", Some(true), vec![]),
+            run_with(2, "y", Some(false), vec![]),
+        ];
+        let (x, y) = (group(&runs, PASSED, "x"), group(&runs, PASSED, "y"));
+        let compared = compare_groups(PASSED, &x, &y).unwrap();
+        assert_eq!(
+            not_worse_within(PASSED, &x, &y, &compared, Side::B, 10.0),
+            Err(SummaryError::NoTolerance(PASSED.into()))
+        );
     }
 
     /// A run of group `group` with the given observations, and a `passed` flag when `passed` is set.

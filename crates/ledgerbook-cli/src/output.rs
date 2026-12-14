@@ -121,12 +121,14 @@ pub fn summary(measurement: &str, summaries: &[(String, Vec<GroupSummary>)]) -> 
     }
 }
 
-/// What `summary --require-passed` and `--require-one-value` found (ADR j3at): a line for each in
-/// the text, and `required` in the JSON, null when neither was asked for.
+/// What `summary --require-passed`, `--require-one-value` (ADR j3at) and
+/// `--require-median-at-most` (ADR 2etn) found: a line for each in the text, and `required` in the
+/// JSON, null when none was asked for.
 pub fn summary_required(
     answer: &mut Answer,
     passed: Option<&ledgerbook::summary::PassedCheck>,
     one_value: Option<&ledgerbook::summary::OneValueCheck>,
+    median_at_most: Option<&ledgerbook::summary::MedianBoundCheck>,
 ) {
     let word = |met: bool| if met { "met" } else { "not met" };
     if let Some(c) = passed {
@@ -148,13 +150,33 @@ pub fn summary_required(
             c.runs
         );
     }
-    answer.json["required"] = if passed.is_none() && one_value.is_none() {
+    if let Some(c) = median_at_most {
+        let over = if c.over.is_empty() {
+            String::new()
+        } else {
+            format!("; over it: {}", c.over.join(", "))
+        };
+        let _ = writeln!(
+            answer.text,
+            "required: median of {} at most {}: {} ({} groups{over})",
+            c.observation,
+            number_text(c.bound),
+            word(c.met),
+            c.groups
+        );
+    }
+    answer.json["required"] = if passed.is_none() && one_value.is_none() && median_at_most.is_none()
+    {
         Json::Null
     } else {
         json!({
             "passed": passed.map(|c| json!({ "met": c.met, "runs": c.runs, "failed": c.failed })),
             "one_value": one_value.map(|c| json!({
                 "observation": c.observation, "met": c.met, "runs": c.runs, "values": c.values,
+            })),
+            "median_at_most": median_at_most.map(|c| json!({
+                "observation": c.observation, "bound": c.bound, "met": c.met,
+                "groups": c.groups, "over": c.over,
             })),
         })
     };
@@ -284,15 +306,21 @@ impl Rule {
 }
 
 /// Adds to a comparison the verdict that was required of it (ADR j3at): in the text, a line, and
-/// in the JSON, `required` with the group, the rule and whether the verdict held it.
-pub fn required(answer: &mut Answer, rule: Rule, group: &str, met: bool) {
+/// in the JSON, `required` with the group, the rule, the tolerance (ADR 2etn) and whether the
+/// verdict held it.
+pub fn required(answer: &mut Answer, rule: Rule, group: &str, met: bool, tolerance: Option<f64>) {
     let (name, words) = rule.name();
+    let within = tolerance
+        .map(|percent| format!(" within {} %", number_text(percent)))
+        .unwrap_or_default();
     let _ = writeln!(
         answer.text,
-        "required: {group} {words}: {}",
+        "required: {group} {words}{within}: {}",
         if met { "met" } else { "not met" }
     );
-    answer.json["required"] = json!({ "group": group, "rule": name, "met": met });
+    answer.json["required"] = json!({
+        "group": group, "rule": name, "met": met, "tolerance_percent": tolerance,
+    });
 }
 
 /// Two groups of numbers or predictions: the difference of medians, and whether the spreads overlap.

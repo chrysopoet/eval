@@ -116,6 +116,9 @@ pub enum SummaryError {
     NoFigures(String),
     /// The observation is carried only as text, which cannot be compared at all (ADR dz8c).
     NotNumeric(String),
+    /// A tolerance in percent of a median was asked for an observation of flags, which have no
+    /// median (ADR 2etn).
+    NoTolerance(String),
 }
 
 impl fmt::Display for SummaryError {
@@ -136,6 +139,10 @@ impl fmt::Display for SummaryError {
             Self::NotNumeric(name) => write!(
                 f,
                 "observation '{name}' is text, which cannot be compared"
+            ),
+            Self::NoTolerance(name) => write!(
+                f,
+                "observation '{name}' is flags, which have no median for a tolerance"
             ),
             Self::ZeroPrediction(name) => write!(
                 f,

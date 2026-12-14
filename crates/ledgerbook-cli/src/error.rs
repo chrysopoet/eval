@@ -152,6 +152,7 @@ error_codes! {
     CliError::UnknownMeasurement(..) => "unknown_measurement", CliError::UnknownMeasurement("x".into(), vec![]);
     CliError::UnknownObservation(..) => "unknown_observation", CliError::UnknownObservation("m".into(), "x".into(), vec![]);
     CliError::Summary(SummaryError::NotNumeric(_)) => "not_numeric", CliError::Summary(SummaryError::NotNumeric("x".into()));
+    CliError::Summary(SummaryError::NoTolerance(_)) => "no_tolerance", CliError::Summary(SummaryError::NoTolerance("x".into()));
     CliError::Spec(SpecError::Invalid(_)) => "spec_invalid", CliError::Spec(SpecError::Invalid("x".into()));
     CliError::Spec(SpecError::Placeholder(_)) => "spec_placeholder", CliError::Spec(SpecError::Placeholder("x".into()));
     CliError::Spec(SpecError::TooLarge(_)) => "spec_too_large", CliError::Spec(SpecError::TooLarge(1001));

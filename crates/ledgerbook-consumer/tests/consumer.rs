@@ -13,8 +13,8 @@ use std::time::Duration;
 use ledgerbook::domain::{Observation, RunData, Value};
 use ledgerbook::store::{record, Filter, RunStore};
 use ledgerbook::summary::{
-    check_one_value, check_passed, compare_groups, compare_numbers, summarise, GroupComparison,
-    Runs, Side,
+    check_median_at_most, check_one_value, check_passed, compare_groups, compare_numbers,
+    not_worse_within, summarise, GroupComparison, Runs, Side,
 };
 use ledgerbook_run::machine_conditions;
 use ledgerbook_runner::Runner;
@@ -215,6 +215,47 @@ fn a_program_checks_through_the_library_that_every_run_passed_and_gave_one_diges
         "the runs that passed gave one digest; the failed one is left out"
     );
     assert!(!check_one_value(&runs, "digest", Runs::All).met);
+}
+
+#[test]
+fn a_program_checks_through_the_library_a_bound_on_a_median_and_a_tolerance() {
+    let machine = Machine::new("bounded");
+    let mut store = SqliteStore::open(&machine.project.join("read.db")).expect("open the store");
+    for (group, value) in [("host", 100.0), ("host", 101.0), ("host", 102.0)]
+        .into_iter()
+        .chain([("image", 120.0), ("image", 121.0), ("image", 122.0)])
+    {
+        let run = RunData {
+            measurement: "read".into(),
+            group: Some(group.into()),
+            recorded_at_ms: 1_700_000_000_000,
+            conditions: Default::default(),
+            observations: vec![Observation {
+                name: "read_ms".into(),
+                value: Value::Number {
+                    value,
+                    unit: "ms".into(),
+                    better: ledgerbook::domain::Direction::LowerIsBetter,
+                },
+            }],
+            raw: None,
+        };
+        record(&mut store, run).expect("record the run");
+    }
+    let runs = store.list(&Filter::default()).expect("list the runs");
+    let groups = summarise(&runs, "read_ms", Runs::Passed).expect("summarise");
+    assert!(check_median_at_most(&groups, "read_ms", 121.0).unwrap().met);
+    assert_eq!(
+        check_median_at_most(&groups, "read_ms", 110.0)
+            .unwrap()
+            .over,
+        ["image"]
+    );
+    let (host, image) = (&groups[0], &groups[1]);
+    let compared = compare_groups("read_ms", host, image).expect("compare");
+    // image is worse than host by 20 of host's median of 101, about 19.8 %.
+    assert!(not_worse_within("read_ms", host, image, &compared, Side::B, 25.0).unwrap());
+    assert!(!not_worse_within("read_ms", host, image, &compared, Side::B, 15.0).unwrap());
 }
 
 /// Answers 200 to every request on a local port, for a service's ready URL and a request to it.

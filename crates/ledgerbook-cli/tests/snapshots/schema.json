@@ -34,6 +34,7 @@
                 "unknown_measurement",
                 "unknown_observation",
                 "not_numeric",
+                "no_tolerance",
                 "spec_invalid",
                 "spec_placeholder",
                 "spec_too_large",
@@ -1870,12 +1871,21 @@
                 "better",
                 "not_worse"
               ]
+            },
+            "tolerance_percent": {
+              "description": "--tolerance, with not_worse (ADR 2etn): the group may be worse than the other by at most this percent of the other's median. Null when not given.",
+              "exclusiveMinimum": 0,
+              "type": [
+                "number",
+                "null"
+              ]
             }
           },
           "required": [
             "group",
             "rule",
-            "met"
+            "met",
+            "tolerance_percent"
           ],
           "type": [
             "object",
@@ -2202,8 +2212,48 @@
         },
         "required": {
           "additionalProperties": false,
-          "description": "What --require-passed and --require-one-value found: null when neither was given. When either is not met the exit code is 3.",
+          "description": "What --require-passed, --require-one-value and --require-median-at-most found: null when none was given. When one is not met the exit code is 3.",
           "properties": {
+            "median_at_most": {
+              "additionalProperties": false,
+              "description": "--require-median-at-most (ADR 2etn): null when not given.",
+              "properties": {
+                "bound": {
+                  "description": "The bound, in the observation's unit.",
+                  "type": "number"
+                },
+                "groups": {
+                  "description": "The groups read that have numbers of it.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "met": {
+                  "description": "Whether at least one group has numbers of it and no group's median is over the bound.",
+                  "type": "boolean"
+                },
+                "observation": {
+                  "type": "string"
+                },
+                "over": {
+                  "description": "The groups whose median is over the bound.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "observation",
+                "bound",
+                "met",
+                "groups",
+                "over"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
             "one_value": {
               "additionalProperties": false,
               "description": "--require-one-value: null when not given.",
@@ -2269,7 +2319,8 @@
           },
           "required": [
             "passed",
-            "one_value"
+            "one_value",
+            "median_at_most"
           ],
           "type": [
             "object",
