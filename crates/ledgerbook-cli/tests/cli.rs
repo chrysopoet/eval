@@ -3838,3 +3838,116 @@ fn summary_without_a_requirement_says_none_in_json() {
     let answer: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(answer["required"], serde_json::Value::Null);
 }
+
+fn summary_bounded(store: &Store, extra: &[&str], bound: &str) -> Output {
+    let mut args = vec!["--json", "summary", "--measurement", "cold-load"];
+    args.extend(extra);
+    args.extend(["--require-median-at-most", bound]);
+    store.run(&args, "")
+}
+
+#[test]
+fn summary_requires_a_median_at_most_a_bound() {
+    // Medians: fast 2, near 3.5, slow 11.
+    let store = store_for_required("require-median");
+    let document = schema_document();
+
+    let met = summary_bounded(&store, &[], "prompt_ms=11");
+    assert_eq!(code(&met), Some(0), "{}", stderr(&met));
+    assert_matches(&document, "summary", &stdout(&met));
+    let answer: serde_json::Value = serde_json::from_slice(&met.stdout).unwrap();
+    assert_eq!(
+        answer["required"]["median_at_most"],
+        serde_json::json!({"observation": "prompt_ms", "bound": 11.0, "met": true, "groups": 3, "over": []})
+    );
+
+    let unmet = summary_bounded(&store, &[], "prompt_ms=10");
+    assert_eq!(code(&unmet), Some(3), "{unmet:?}");
+    assert_matches(&document, "summary", &stdout(&unmet));
+    let answer: serde_json::Value = serde_json::from_slice(&unmet.stdout).unwrap();
+    assert_eq!(
+        answer["required"]["median_at_most"]["over"],
+        serde_json::json!(["slow"])
+    );
+    let error: serde_json::Value = serde_json::from_slice(&unmet.stderr).unwrap();
+    assert_eq!(error["error"]["code"], "requirement_not_met");
+
+    // The filters choose the groups.
+    let one = summary_bounded(&store, &["--group", "fast"], "prompt_ms=2");
+    assert_eq!(code(&one), Some(0), "{}", stderr(&one));
+
+    // A bound that is not OBSERVATION=NUMBER, or an observation the store lacks, is refused.
+    for bound in ["prompt_ms", "prompt_ms=abc", "=3", "prompt_ms=inf"] {
+        let out = summary_bounded(&store, &[], bound);
+        assert_eq!(code(&out), Some(2), "{bound}: {out:?}");
+    }
+    let out = summary_bounded(&store, &[], "nothing=3");
+    assert_eq!(code(&out), Some(2), "{out:?}");
+}
+
+#[test]
+fn compare_allows_a_tolerance_with_require_not_worse() {
+    // slow (median 11) is worse than fast (median 2) by 450 % of fast's median.
+    let store = store_for_required("require-tolerance");
+    let document = schema_document();
+    let tolerant = |percent: &str| {
+        let mut args = vec!["--json"];
+        args.extend([
+            "compare",
+            "--measurement",
+            "cold-load",
+            "--observation",
+            "prompt_ms",
+            "--a",
+            "fast",
+            "--b",
+            "slow",
+            "--require-not-worse",
+            "slow",
+            "--tolerance",
+            percent,
+        ]);
+        store.run(&args, "")
+    };
+
+    let within = tolerant("460");
+    assert_eq!(code(&within), Some(0), "{}", stderr(&within));
+    assert_matches(&document, "compare", &stdout(&within));
+    let answer: serde_json::Value = serde_json::from_slice(&within.stdout).unwrap();
+    assert_eq!(answer["required"]["tolerance_percent"], 460.0);
+    assert_eq!(answer["required"]["met"], true);
+
+    let beyond = tolerant("440");
+    assert_eq!(code(&beyond), Some(3), "{beyond:?}");
+    assert_matches(&document, "compare", &stdout(&beyond));
+    let error: serde_json::Value = serde_json::from_slice(&beyond.stderr).unwrap();
+    assert_eq!(error["error"]["code"], "verdict_not_met");
+
+    // Without a tolerance the field is null.
+    let plain = compare_not_worse(&store, "fast", "near", "near", true);
+    let answer: serde_json::Value = serde_json::from_slice(&plain.stdout).unwrap();
+    assert!(answer["required"]["tolerance_percent"].is_null());
+
+    // Not above 0, or without --require-not-worse: usage errors.
+    for percent in ["0", "-5", "abc"] {
+        let out = tolerant(percent);
+        assert_eq!(code(&out), Some(2), "{percent}: {out:?}");
+    }
+    let out = store.run(
+        &[
+            "compare",
+            "--measurement",
+            "cold-load",
+            "--observation",
+            "prompt_ms",
+            "--a",
+            "fast",
+            "--b",
+            "slow",
+            "--tolerance",
+            "10",
+        ],
+        "",
+    );
+    assert_eq!(code(&out), Some(2), "{out:?}");
+}

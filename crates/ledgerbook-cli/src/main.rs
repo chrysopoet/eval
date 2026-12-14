@@ -155,6 +155,11 @@ enum Command {
         /// failed are left out unless --include-failed. The summary is printed either way.
         #[arg(long, value_name = "OBSERVATION")]
         require_one_value: Option<String>,
+        /// Exit 3 unless every group read that has numbers of this observation has a median at
+        /// most NUMBER, in the observation's unit, and at least one group has them: `walk_ms=20`.
+        /// Flags, text and predictions are refused (`not_numeric`). The summary is printed either way.
+        #[arg(long, value_name = "OBSERVATION=NUMBER", value_parser = parse_bound)]
+        require_median_at_most: Option<(String, f64)>,
     },
     /// A table of one observation, one row per group, against a baseline.
     ///
@@ -259,6 +264,11 @@ enum Command {
         /// The comparison is printed either way.
         #[arg(long, value_name = "GROUP", conflicts_with = "require_better")]
         require_not_worse: Option<String>,
+        /// With --require-not-worse only: the check is still met when the other group is better,
+        /// if this group's median is worse by at most PERCENT of the other's median, in the
+        /// observation's direction. A number above 0. Not for flags (`no_tolerance`).
+        #[arg(long, value_name = "PERCENT", requires = "require_not_worse", value_parser = parse_tolerance)]
+        tolerance: Option<f64>,
     },
 }
 
@@ -630,6 +640,7 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             include_failed,
             require_passed,
             require_one_value,
+            require_median_at_most,
         } => {
             let store = open()?;
             let filter = FilterArgs::from(filter);
@@ -646,17 +657,38 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
                 filter.measurement.as_deref().unwrap_or_default(),
                 &summaries,
             );
-            if let Some(name) = &require_one_value {
-                let measurement = filter.measurement.as_deref().unwrap_or_default();
+            let measurement = filter.measurement.as_deref().unwrap_or_default();
+            for name in [
+                require_one_value.as_deref(),
+                require_median_at_most
+                    .as_ref()
+                    .map(|(name, _)| name.as_str()),
+            ]
+            .into_iter()
+            .flatten()
+            {
                 ledgerbook::overview::check_names(&store, measurement, Some(name))?;
             }
+            let median_at_most = match &require_median_at_most {
+                Some((name, bound)) => {
+                    let groups = summary::summarise(&runs, name, which)?;
+                    Some(summary::check_median_at_most(&groups, name, *bound)?)
+                }
+                None => None,
+            };
             let passed = require_passed.then(|| summary::check_passed(&runs));
             let one_value = require_one_value
                 .as_deref()
                 .map(|name| summary::check_one_value(&runs, name, which));
-            output::summary_required(&mut answer, passed.as_ref(), one_value.as_ref());
-            let met =
-                passed.as_ref().is_none_or(|c| c.met) && one_value.as_ref().is_none_or(|c| c.met);
+            output::summary_required(
+                &mut answer,
+                passed.as_ref(),
+                one_value.as_ref(),
+                median_at_most.as_ref(),
+            );
+            let met = passed.as_ref().is_none_or(|c| c.met)
+                && one_value.as_ref().is_none_or(|c| c.met)
+                && median_at_most.as_ref().is_none_or(|c| c.met);
             if met {
                 Ok(answer)
             } else {
@@ -671,6 +703,7 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             include_failed,
             require_better,
             require_not_worse,
+            tolerance,
         } => {
             let (rule, wanted) = match (require_better, require_not_worse) {
                 (Some(group), _) => (output::Rule::Better, Some(group)),
@@ -701,11 +734,19 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
                 return Ok(answer);
             };
             let side = if group == a { Side::A } else { Side::B };
-            let met = match rule {
-                output::Rule::Better => compared.favoured() == Some(side),
-                output::Rule::NotWorse => compared.not_worse(side),
+            let met = match (rule, tolerance) {
+                (output::Rule::Better, _) => compared.favoured() == Some(side),
+                (output::Rule::NotWorse, None) => compared.not_worse(side),
+                (output::Rule::NotWorse, Some(percent)) => summary::not_worse_within(
+                    &observation,
+                    group_a,
+                    group_b,
+                    &compared,
+                    side,
+                    percent,
+                )?,
             };
-            output::required(&mut answer, rule, &group, met);
+            output::required(&mut answer, rule, &group, met, tolerance);
             if met {
                 Ok(answer)
             } else {
@@ -1014,6 +1055,31 @@ fn interrupt_flag() -> Arc<AtomicBool> {
         );
     }
     flag
+}
+
+/// `OBSERVATION=NUMBER` for `--require-median-at-most` (ADR 2etn): a name and a finite number.
+fn parse_bound(text: &str) -> Result<(String, f64), String> {
+    let (name, number) = text
+        .split_once('=')
+        .ok_or_else(|| format!("'{text}' is not OBSERVATION=NUMBER"))?;
+    if name.is_empty() {
+        return Err(format!("'{text}' names no observation"));
+    }
+    let bound: f64 = number
+        .parse()
+        .map_err(|_| format!("'{number}' is not a number"))?;
+    if !bound.is_finite() {
+        return Err(format!("'{number}' is not a finite number"));
+    }
+    Ok((name.to_string(), bound))
+}
+
+/// A percent above 0 for `--tolerance` (ADR 2etn).
+fn parse_tolerance(text: &str) -> Result<f64, String> {
+    match text.parse::<f64>() {
+        Ok(percent) if percent.is_finite() && percent > 0.0 => Ok(percent),
+        _ => Err(format!("'{text}' is not a percent above 0")),
+    }
 }
 
 fn parse_conditions(items: &[String]) -> Result<Conditions, CliError> {

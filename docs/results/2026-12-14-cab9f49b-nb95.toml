@@ -1,0 +1,18 @@
+commit = "cab9f49bc6316ce0850ace8c83a12becf6b296c7"
+date = 2026-12-14
+
+[[result]]
+check = "test crates/ledgerbook/src/summary.rs::a_median_bound_holds_only_when_every_group_with_figures_is_at_or_under_it"
+verdict = "pass"
+
+[[result]]
+check = "test crates/ledgerbook/src/summary.rs::a_tolerance_allows_the_other_group_better_by_at_most_that_percent_of_its_median"
+verdict = "pass"
+
+[[result]]
+check = "test crates/ledgerbook-cli/tests/cli.rs::summary_requires_a_median_at_most_a_bound"
+verdict = "pass"
+
+[[result]]
+check = "test crates/ledgerbook-cli/tests/cli.rs::compare_allows_a_tolerance_with_require_not_worse"
+verdict = "pass"
