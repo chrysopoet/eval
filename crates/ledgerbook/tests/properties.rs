@@ -3,7 +3,7 @@
 
 use ledgerbook::domain::{check_name, Direction, Observation, Run, RunId, Value, MAX_NAME_LEN};
 use ledgerbook::error::{SummaryError, ValidationError};
-use ledgerbook::summary::{compare, spread, summarise, Runs};
+use ledgerbook::summary::{compare, rank_test, spread, summarise, Runs};
 use ledgerbook_testkit::generate::{finite, valid_run};
 use ledgerbook_testkit::number_run;
 use ledgerbook_testkit::property;
@@ -118,14 +118,16 @@ fn the_spread_of_nothing_is_nothing() {
 }
 
 #[test]
-fn comparing_two_groups_is_antisymmetric_and_a_group_is_within_its_own_spread() {
-    let spreads = || proptest::collection::vec(finite(), 1..20).prop_map(|v| spread(&v).unwrap());
-    property((spreads(), spreads()), |(a, b)| {
-        let (ab, ba) = (compare(&a, &b), compare(&b, &a));
+fn comparing_two_groups_is_antisymmetric_and_a_group_is_within_its_own_noise() {
+    let groups = || proptest::collection::vec(finite(), 1..20);
+    property((groups(), groups()), |(a, b)| {
+        let (ab, ba) = (compare(&a, &b).unwrap(), compare(&b, &a).unwrap());
         prop_assert_eq!(ab.within_spread, ba.within_spread);
+        prop_assert_eq!(ab.p_value, ba.p_value);
         prop_assert_eq!(ab.difference, -ba.difference);
-        let same = compare(&a, &a);
+        let same = compare(&a, &a).unwrap();
         prop_assert!(same.within_spread);
+        prop_assert_eq!(same.p_value, 1.0);
         prop_assert_eq!(same.difference, 0.0);
         Ok(())
     });
@@ -170,4 +172,29 @@ fn the_errors_of_predictions_are_never_negative_and_bound_the_signed_errors() {
             Ok(())
         },
     );
+}
+
+#[test]
+fn the_rank_test_gives_a_chance_that_does_not_depend_on_the_order_of_the_numbers() {
+    let groups = || proptest::collection::vec(finite(), 1..16);
+    property((groups(), groups()), |(a, b)| {
+        let p = rank_test(&a, &b);
+        prop_assert!((0.0..=1.0).contains(&p), "{p}");
+        let (mut reversed_a, mut reversed_b) = (a.clone(), b.clone());
+        reversed_a.reverse();
+        reversed_b.reverse();
+        prop_assert_eq!(p, rank_test(&reversed_a, &reversed_b));
+        prop_assert_eq!(p, rank_test(&b, &a));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_clear_shift_of_many_numbers_is_beyond_the_noise_and_the_same_numbers_are_not() {
+    property(proptest::collection::vec(0.0..1000.0f64, 12..20), |a| {
+        let shifted: Vec<f64> = a.iter().map(|v| v + 10_000.0).collect();
+        prop_assert!(rank_test(&a, &shifted) < 0.001);
+        prop_assert_eq!(rank_test(&a, &a), 1.0);
+        Ok(())
+    });
 }

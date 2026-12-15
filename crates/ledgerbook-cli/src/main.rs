@@ -164,8 +164,8 @@ enum Command {
     /// A table of one observation, one row per group, against a baseline.
     ///
     /// Each row has the count, the median, the range and the unit, and, against --baseline, the
-    /// difference in percent and whether the spreads overlap. A group of eight numbers or more whose
-    /// earlier and later halves do not overlap is flagged as drifted, with how far its median moved.
+    /// difference in percent and whether it is within the noise (as `compare` says). A group of eight numbers or more whose
+    /// earlier and later halves differ beyond the noise is flagged as drifted, with how far its median moved.
     /// With --markdown, a Markdown table for a document.
     Report {
         /// The observation to report.
@@ -232,8 +232,10 @@ enum Command {
     },
     /// Compare two groups of one observation, and say whether the difference is noise.
     ///
-    /// Numbers and predictions are compared by their spreads: the difference is within the noise
-    /// when the ranges overlap. Flags, `passed` included, are compared by their counts: the share of
+    /// Numbers and predictions are compared by their medians and a rank test (Mann-Whitney,
+    /// two-sided): the difference is within the noise when p is above 0.05 and the ranges of the two
+    /// groups overlap; the ranges alone decide for groups too small for p to reach 0.05, three runs
+    /// each. Flags, `passed` included, are compared by their counts: the share of
     /// true in each group, and the p-value of Fisher's exact test, two-sided. The difference is
     /// within the noise when p is above 0.05. The test takes each run as independent; runs of one
     /// case repeated tend to agree, which makes p smaller than the evidence deserves.
@@ -254,7 +256,7 @@ enum Command {
         #[arg(long)]
         include_failed: bool,
         /// Exit 3 unless the verdict names this group, one of --a and --b, as better: for numbers
-        /// and predictions the better side, when the ranges do not overlap; for flags the side
+        /// and predictions the better side, when the difference is beyond the noise; for flags the side
         /// with the larger share of true, when p is at most 0.05. The comparison is printed either
         /// way; a verdict within the noise is not met.
         #[arg(long, value_name = "GROUP")]
@@ -513,7 +515,7 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
                     format!(", by {}", output::percent_text(p))
                 });
                 eprintln!(
-                    "ledgerbook: group '{}' drifted{size}: its earlier and later runs do not overlap",
+                    "ledgerbook: group '{}' drifted{size}: its earlier and later runs differ beyond the noise",
                     row.summary.key
                 );
             }

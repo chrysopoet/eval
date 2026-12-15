@@ -1793,7 +1793,7 @@
   "outputs": {
     "compare": {
       "additionalProperties": false,
-      "description": "Numbers and predictions are compared by their spreads; flags by their counts, with Fisher's exact test, two-sided, which takes each run as independent (ADR dz8c). The fields of the other kind are null.",
+      "description": "Numbers and predictions are compared by their medians and the Mann-Whitney rank test, two-sided, with the ranges of the groups as a second rule for groups too small for it (ADR j3at); flags by their counts, with Fisher's exact test, two-sided, which takes each run as independent (ADR dz8c). The fields of the other kind are null.",
       "properties": {
         "a": {
           "$ref": "#/$defs/group"
@@ -1802,7 +1802,7 @@
           "$ref": "#/$defs/group"
         },
         "better": {
-          "description": "The group that is better, or null when no direction is set or the spreads overlap. For a predicted observation, the group with the lower error. Null for flags.",
+          "description": "The group that is better, or null when no direction is set or the difference is within the noise. For a predicted observation, the group with the lower error. Null for flags.",
           "type": [
             "string",
             "null"
@@ -1831,7 +1831,7 @@
           "type": "string"
         },
         "p_value": {
-          "description": "For flags: the chance, if both groups shared one rate, of a split as uneven as this one or more, by Fisher's exact test, two-sided.",
+          "description": "For numbers and predictions: the chance, if both groups came from one distribution, of ranks as far apart as these or farther, by the Mann-Whitney rank test, two-sided. For flags: the chance, if both groups shared one rate, of a split as uneven as this one or more, by Fisher's exact test, two-sided.",
           "maximum": 1,
           "minimum": 0,
           "type": [
@@ -1900,7 +1900,7 @@
           ]
         },
         "within_spread": {
-          "description": "Whether the ranges of the two groups overlap. Null for flags.",
+          "description": "Whether the difference may be noise: for numbers and predictions, p_value is above 0.05 and the ranges of the two groups overlap. Null for flags.",
           "type": [
             "boolean",
             "null"
@@ -2075,7 +2075,7 @@
     },
     "report": {
       "additionalProperties": false,
-      "description": "One row per group (ADR yufv): the group's summary as summary gives it, and against the baseline the difference of medians in percent of the baseline's median and whether the spreads overlap; null for the baseline, without a baseline, or without numbers. drifted: whether the earlier and later halves of the group's numbers, by time, do not overlap; null with fewer than eight numbers, too few to tell. drift_percent: the later half's median minus the earlier half's, in percent of the earlier median; null when drifted is, or the earlier median is 0.",
+      "description": "One row per group (ADR yufv): the group's summary as summary gives it, and against the baseline the difference of medians in percent of the baseline's median and whether it may be noise (within_spread, as compare says); null for the baseline, without a baseline, or without numbers. drifted: whether the earlier and later halves of the group's numbers, by time, differ beyond the noise; null with fewer than eight numbers, too few to tell. drift_percent: the later half's median minus the earlier half's, in percent of the earlier median; null when drifted is, or the earlier median is 0.",
       "properties": {
         "baseline": {
           "anyOf": [

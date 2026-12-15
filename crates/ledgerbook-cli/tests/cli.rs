@@ -194,9 +194,41 @@ fn compare_separated_groups_says_which_is_better() {
     assert_eq!(code(&compared), Some(0));
     assert!(text.contains("difference of medians (b - a): 9"), "{text}");
     assert!(
-        text.contains("verdict: fast is better, and the spreads do not overlap"),
+        text.contains(
+            "verdict: fast is better, and p is above the limit, but the ranges do not overlap"
+        ),
         "{text}"
     );
+}
+
+#[test]
+fn compare_groups_whose_ranges_overlap_but_whose_ranks_are_shifted_name_the_better_one() {
+    let store = Store::new("compare-shifted");
+    for n in 0..20 {
+        store.record_ms("cold-load", "base", 100.0 + n as f64);
+        store.record_ms("cold-load", "gain", 95.0 + n as f64);
+    }
+    let compared = store.run(
+        &[
+            "--json",
+            "compare",
+            "--measurement",
+            "cold-load",
+            "--observation",
+            "prompt_ms",
+            "--a",
+            "base",
+            "--b",
+            "gain",
+        ],
+        "",
+    );
+    assert_eq!(code(&compared), Some(0));
+    let value = json_of(&stdout(&compared));
+    assert_eq!(value["within_spread"], false, "{value}");
+    assert_eq!(value["better"], "gain");
+    let p = value["p_value"].as_f64().unwrap();
+    assert!(p > 0.001 && p <= 0.05, "{p}");
 }
 
 #[test]

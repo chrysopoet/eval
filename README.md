@@ -56,7 +56,8 @@ ledgerbook compare --measurement cold-load --observation wall_time --a devstral 
 devstral  runs=5 n=5 min=218.807 median=225.863 max=394.414 ms (lower is better)
 qwen      runs=5 n=5 min=172.690 median=174.849 max=177.905 ms (lower is better)
 difference of medians (b - a): -51.013
-verdict: qwen is better, and the spreads do not overlap
+p (Mann-Whitney rank test, two-sided): 0.008
+verdict: qwen is better, and p is at most 0.05
 ```
 
 ## Explore further
