@@ -119,7 +119,7 @@ pub struct ReportRow {
     /// Against the baseline: the difference of medians in percent of the baseline's median, or
     /// `None` for the baseline itself, a group with no numbers, or a baseline median of 0.
     pub percent: Option<f64>,
-    /// Against the baseline: whether the two spreads overlap, so the difference may be noise.
+    /// Against the baseline: whether the difference may be noise (see [`compare`]).
     pub within_spread: Option<bool>,
     /// Whether the group drifted: see [`drift`]. `None` with fewer than [`DRIFT_MIN_NUMBERS`].
     pub drifted: Option<bool>,
@@ -130,7 +130,7 @@ pub struct ReportRow {
 
 /// The rows of a report of one observation (ADR yufv): one per group, with the spread `summary`
 /// gives, and, when `baseline` names a group, each group's difference from it in percent and the
-/// overlap verdict `compare` gives. A baseline that is not a group is [`SummaryError::NoFigures`]
+/// noise verdict `compare` gives. A baseline that is not a group is [`SummaryError::NoFigures`]
 /// when it is there without numbers; the caller checks that it exists.
 pub fn report(
     runs: &[Run],
@@ -141,16 +141,18 @@ pub fn report(
     let groups = summary::summarise(runs, observation, which)?;
     let base = baseline
         .and_then(|key| groups.iter().find(|group| group.key == key))
-        .and_then(|group| group.number.as_ref().map(|n| n.spread.clone()));
+        .and_then(|group| group.number.as_ref());
     Ok(groups
         .iter()
         .map(|group| {
-            let numbers = group.number.as_ref().map(|n| n.spread.clone());
+            let numbers = group.number.as_ref();
             let against = match (&base, &numbers, baseline) {
                 (Some(base), Some(numbers), Some(key)) if group.key != key => {
-                    let compared = compare(base, numbers);
-                    let percent = (base.median != 0.0)
-                        .then(|| compared.difference / base.median.abs() * 100.0);
+                    let compared =
+                        compare(&base.values, &numbers.values).expect("a summary holds a number");
+                    let median = base.spread.median;
+                    let percent =
+                        (median != 0.0).then(|| compared.difference / median.abs() * 100.0);
                     (percent, Some(compared.within_spread))
                 }
                 _ => (None, None),
@@ -169,13 +171,14 @@ pub fn report(
 
 /// The fewest numbers a group needs for a drift verdict (ADR yufv). Two halves of `h` numbers that
 /// did not change fail to overlap by chance in 2 of every C(2h, h) orders: 33% for halves of two,
-/// 10% of three, 2.9% of four. Eight is the first size under 5%.
+/// 10% of three, 2.9% of four. Eight is the first size under 5%, and the rank test of `compare`
+/// adds at most its own 5% for halves of five or more.
 pub const DRIFT_MIN_NUMBERS: usize = 8;
 
 /// How a group's numbers moved while they were recorded.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Drift {
-    /// Whether the earlier and the later half do not overlap: the group drifted.
+    /// Whether the earlier and the later half differ beyond the noise: the group drifted.
     pub apart: bool,
     /// The later half's median minus the earlier half's, in percent of the earlier median; `None`
     /// when the earlier median is 0.
@@ -183,8 +186,8 @@ pub struct Drift {
 }
 
 /// How the numbers of `observation` in the group `key` moved while they were recorded (ADR yufv,
-/// ADR yufv): with at least [`DRIFT_MIN_NUMBERS`], ordered by when they were recorded, whether the
-/// earlier and the later half do not overlap (the rule `compare` uses for two groups), and by how
+/// ADR j3at): with at least [`DRIFT_MIN_NUMBERS`], ordered by when they were recorded, whether the
+/// earlier and the later half differ beyond the noise (the rule `compare` uses for two groups), and by how
 /// much the median moved. `None` with fewer: too few to tell.
 pub fn drift(runs: &[Run], key: &str, observation: &str, which: Runs) -> Option<Drift> {
     let mut members: Vec<&Run> = runs
@@ -212,13 +215,12 @@ pub fn drift(runs: &[Run], key: &str, observation: &str, which: Runs) -> Option<
         return None;
     }
     let half = values.len() / 2;
-    let earlier = spread(&values[..half])?;
-    let later = spread(&values[values.len() - half..])?;
-    let compared = compare(&earlier, &later);
+    let (earlier, later) = (&values[..half], &values[values.len() - half..]);
+    let compared = compare(earlier, later)?;
+    let median = spread(earlier)?.median;
     Some(Drift {
         apart: !compared.within_spread,
-        percent: (earlier.median != 0.0)
-            .then(|| compared.difference / earlier.median.abs() * 100.0),
+        percent: (median != 0.0).then(|| compared.difference / median.abs() * 100.0),
     })
 }
 

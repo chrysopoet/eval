@@ -40,22 +40,35 @@ pub fn spread(values: &[f64]) -> Option<Spread> {
     })
 }
 
-/// `b` against `a`: the difference of medians, and whether the spreads overlap. Overlapping spreads
-/// mean the difference is within the noise.
+/// `b` against `a` (ADR j3at): the difference of medians, and whether it may be noise. It is not
+/// noise when the rank test ([`rank_test`]) says so at [`SIGNIFICANCE`], or when the ranges of the
+/// two groups do not overlap. The second rule is for groups too small for the first: three runs
+/// each can never reach 0.05 (the least p is 0.1), and the ranges are all there is to go on.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Comparison {
     /// The median of `b` minus the median of `a`.
     pub difference: f64,
-    /// Whether the ranges of the two groups overlap, so the difference may be noise.
+    /// The p-value of the rank test of the two groups' numbers ([`rank_test`]).
+    pub p_value: f64,
+    /// Whether the difference may be noise: `p_value` is above [`SIGNIFICANCE`] and the ranges of
+    /// the two groups overlap.
     pub within_spread: bool,
 }
 
-/// Compares `b` against `a`, the baseline.
-pub fn compare(a: &Spread, b: &Spread) -> Comparison {
-    Comparison {
-        difference: b.median - a.median,
-        within_spread: a.min <= b.max && b.min <= a.max,
-    }
+/// Compares the numbers of `b` against those of `a`, the baseline; `None` when either has none.
+///
+/// # Panics
+///
+/// When a number is not finite.
+pub fn compare(a: &[f64], b: &[f64]) -> Option<Comparison> {
+    let (spread_a, spread_b) = (spread(a)?, spread(b)?);
+    let p_value = rank_test(a, b);
+    let overlap = spread_a.min <= spread_b.max && spread_b.min <= spread_a.max;
+    Some(Comparison {
+        difference: spread_b.median - spread_a.median,
+        p_value,
+        within_spread: p_value > SIGNIFICANCE && overlap,
+    })
 }
 
 /// A side of a comparison: `A` is the baseline, `B` the group compared with it.
@@ -67,8 +80,8 @@ pub enum Side {
     B,
 }
 
-/// The better side of a comparison: only when the spreads do not overlap and the observation has a
-/// direction. Otherwise the difference may be noise, or "better" has no meaning.
+/// The better side of a comparison: only when the difference is not within the noise and the
+/// observation has a direction. Otherwise the difference may be noise, or "better" has no meaning.
 pub fn better(comparison: &Comparison, direction: Direction) -> Option<Side> {
     if comparison.within_spread || comparison.difference == 0.0 {
         return None;
@@ -91,7 +104,7 @@ pub fn compare_numbers(
     if a.unit != b.unit || a.better != b.better {
         return Err(SummaryError::MixedUnits(observation.to_string()));
     }
-    let comparison = compare(&a.spread, &b.spread);
+    let comparison = compare(&a.values, &b.values).expect("a summary holds a number");
     // Two groups so far apart that the difference is not a number: refused, not printed as null.
     if !comparison.difference.is_finite() {
         return Err(SummaryError::OutOfRange(observation.to_string()));
@@ -106,6 +119,8 @@ pub struct PredictedSummary {
     pub unit: String,
     /// The spread of `|measured - predicted| / |predicted| * 100`. Lower is better.
     pub error: Spread,
+    /// Those errors themselves, for the rank test of [`compare_predicted`].
+    pub errors: Vec<f64>,
     /// The spread of `(measured - predicted) / |predicted| * 100`: positive when the measured
     /// number is higher than the predicted one. It has no better direction.
     pub signed_error: Spread,
@@ -129,7 +144,7 @@ fn prediction_errors(
 }
 
 /// Compares the errors of two groups' predictions: the difference of the medians of the errors and
-/// whether their spreads overlap, and the difference of the medians of the signed errors. The units
+/// whether it is within the noise ([`compare`]), and the difference of the medians of the signed errors. The units
 /// must be the same.
 pub fn compare_predicted(
     observation: &str,
@@ -139,7 +154,7 @@ pub fn compare_predicted(
     if a.unit != b.unit {
         return Err(SummaryError::MixedUnits(observation.to_string()));
     }
-    let comparison = compare(&a.error, &b.error);
+    let comparison = compare(&a.errors, &b.errors).expect("a summary holds an error");
     let signed_difference = b.signed_error.median - a.signed_error.median;
     if !comparison.difference.is_finite() || !signed_difference.is_finite() {
         return Err(SummaryError::OutOfRange(observation.to_string()));
@@ -150,9 +165,10 @@ pub fn compare_predicted(
 /// How two groups of numbers, or of predictions, compare.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpreadComparison {
-    /// The difference of the medians (of the errors, for predictions) and the overlap of spreads.
+    /// The difference of the medians (of the errors, for predictions) and whether it is noise.
     pub comparison: Comparison,
-    /// The better group, when the spreads do not overlap and the observation has a direction.
+    /// The better group, when the difference is not within the noise and the observation has a
+    /// direction.
     pub better: Option<Side>,
     /// For predictions only: the difference of the medians of the signed errors.
     pub signed_difference: Option<f64>,
@@ -187,7 +203,7 @@ pub struct FlagComparison {
 /// How two groups compare, by the kind of their observation.
 #[derive(Debug, Clone, PartialEq)]
 pub enum GroupComparison {
-    /// Two groups of numbers, or two of predictions: by their spreads.
+    /// Two groups of numbers, or two of predictions: by their medians and a rank test.
     Spread(SpreadComparison),
     /// Two groups of flags: by their counts (ADR dz8c).
     Flags(FlagComparison),
@@ -195,7 +211,7 @@ pub enum GroupComparison {
 
 impl GroupComparison {
     /// The side the verdict names, or `None` when it names none: for numbers and predictions the
-    /// better side, when the spreads do not overlap and the observation has a direction; for flags
+    /// better side, when the difference is not within the noise and the observation has a direction; for flags
     /// the side with the larger share of true, when the difference is not within the noise. One
     /// rule for every caller, so a command that exits on it and a program that reads it agree.
     pub fn favoured(&self) -> Option<Side> {
@@ -252,6 +268,134 @@ pub fn fisher_exact(true_a: usize, runs_a: usize, true_b: usize, runs_b: usize) 
         .map(f64::exp)
         .sum();
     p.clamp(0.0, 1.0)
+}
+
+/// The p-value of the Mann-Whitney rank test, two-sided (ADR j3at): the chance, if both groups
+/// came from one distribution, of a sum of ranks in the smaller group at least as far from its
+/// expected sum as the one observed. Ties share the mean of their ranks. It is exact, by counting
+/// every way of choosing the smaller group's ranks, while that count stays bounded
+/// (`EXACT_WORK`), and a normal approximation with a correction for ties and for continuity
+/// beyond it. It lies in 0 to 1. Two groups of three can never reach 0.05 (the least p is 0.1):
+/// three runs are too few for it to tell, which is not a fault.
+///
+/// # Panics
+///
+/// When a group is empty or holds a number that is not finite.
+pub fn rank_test(a: &[f64], b: &[f64]) -> f64 {
+    rank_test_within(a, b, EXACT_WORK)
+}
+
+/// [`rank_test`] with the work up to which it counts exactly given, so a test can compare the two
+/// ways.
+fn rank_test_within(a: &[f64], b: &[f64], exact_work: usize) -> f64 {
+    assert!(!a.is_empty() && !b.is_empty(), "a group has no numbers");
+    assert!(
+        a.iter().chain(b).all(|v| v.is_finite()),
+        "a number is not finite"
+    );
+    let n = a.len() + b.len();
+    // The groups' numbers in one list, each with its group, and the twice-rank of each: twice, so a
+    // rank shared by two ties (a half) stays a whole number.
+    let mut all: Vec<(f64, bool)> = a
+        .iter()
+        .map(|v| (*v, true))
+        .chain(b.iter().map(|v| (*v, false)))
+        .collect();
+    all.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let mut doubled = vec![0usize; n];
+    // The sizes of the runs of tied numbers, for the variance.
+    let mut ties = Vec::new();
+    let mut start = 0;
+    while start < n {
+        let mut end = start;
+        while end + 1 < n && all[end + 1].0 == all[start].0 {
+            end += 1;
+        }
+        // The ranks start+1 to end+1 average (start+end+2)/2, twice that is start+end+2.
+        for slot in &mut doubled[start..=end] {
+            *slot = start + end + 2;
+        }
+        ties.push(end - start + 1);
+        start = end + 1;
+    }
+    // The smaller group is the one counted; the test is the same from either side.
+    let (small_is_a, m) = if a.len() <= b.len() {
+        (true, a.len())
+    } else {
+        (false, b.len())
+    };
+    let observed: usize = all
+        .iter()
+        .zip(&doubled)
+        .filter(|((_, in_a), _)| *in_a == small_is_a)
+        .map(|(_, d)| *d)
+        .sum();
+    let mean = m * (n + 1);
+    let sums = n * (n + 1);
+    if m.saturating_mul(n).saturating_mul(sums) <= exact_work {
+        // ways[j][s]: the ways to choose j of the ranks so far with a doubled sum of s.
+        let mut ways = vec![vec![0.0_f64; sums + 1]; m + 1];
+        ways[0][0] = 1.0;
+        for (seen, rank) in doubled.iter().enumerate() {
+            for j in (1..=m.min(seen + 1)).rev() {
+                for s in (*rank..=sums).rev() {
+                    let before = ways[j - 1][s - rank];
+                    ways[j][s] += before;
+                }
+            }
+        }
+        let total: f64 = ways[m].iter().sum();
+        let far = observed.abs_diff(mean);
+        let extreme: f64 = ways[m]
+            .iter()
+            .enumerate()
+            .filter(|(s, _)| s.abs_diff(mean) >= far)
+            .map(|(_, w)| *w)
+            .sum();
+        return (extreme / total).clamp(0.0, 1.0);
+    }
+    // The normal approximation, on U = the smaller group's sum of ranks less its least possible.
+    let (nm, nl) = (m as f64, (n - m) as f64);
+    let nf = n as f64;
+    let tie_term: f64 = ties
+        .iter()
+        .map(|t| (*t as f64).powi(3) - *t as f64)
+        .sum::<f64>()
+        / (nf * (nf - 1.0));
+    let variance = nm * nl / 12.0 * (nf + 1.0 - tie_term);
+    if variance <= 0.0 {
+        // Every number is the same: nothing separates the groups.
+        return 1.0;
+    }
+    let off = (observed as f64 / 2.0 - nm * (nf + 1.0) / 2.0).abs();
+    if off <= 0.5 {
+        return 1.0;
+    }
+    let z = (off - 0.5) / variance.sqrt();
+    erfc(z / std::f64::consts::SQRT_2).clamp(0.0, 1.0)
+}
+
+/// The work, in table cells, up to which `rank_test` counts exactly: 50 runs against 50 fit.
+const EXACT_WORK: usize = 100_000_000;
+
+/// The complementary error function, to a relative error under 1.2e-7 (Numerical Recipes, `erfcc`).
+fn erfc(x: f64) -> f64 {
+    let z = x.abs();
+    let t = 1.0 / (1.0 + 0.5 * z);
+    let poly = -z * z - 1.26551223
+        + t * (1.00002368
+            + t * (0.37409196
+                + t * (0.09678418
+                    + t * (-0.18628806
+                        + t * (0.27886807
+                            + t * (-1.13520398
+                                + t * (1.48851587 + t * (-0.82215223 + t * 0.17087277))))))));
+    let r = t * poly.exp();
+    if x >= 0.0 {
+        r
+    } else {
+        2.0 - r
+    }
 }
 
 /// Compares two groups' flags (ADR dz8c).
@@ -372,6 +516,8 @@ pub struct NumberSummary {
     pub better: Direction,
     /// The spread of the numbers.
     pub spread: Spread,
+    /// The numbers themselves, for the rank test of [`compare_numbers`].
+    pub values: Vec<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -550,6 +696,7 @@ pub fn summarise(
                 unit,
                 better,
                 spread,
+                values: values.clone(),
             }),
             None => None,
         };
@@ -559,6 +706,7 @@ pub fn summarise(
             (Some(unit), Some(error), Some(signed_error)) => Some(PredictedSummary {
                 unit,
                 error,
+                errors: errors.clone(),
                 signed_error,
             }),
             _ => None,
@@ -864,6 +1012,7 @@ mod tests {
             GroupComparison::Spread(SpreadComparison {
                 comparison: Comparison {
                     difference: 1.0,
+                    p_value: 0.5,
                     within_spread: better.is_none(),
                 },
                 better,
@@ -929,6 +1078,7 @@ mod tests {
             unit: "ms".into(),
             better: Direction::LowerIsBetter,
             spread: spread(&[value]).unwrap(),
+            values: vec![value],
         };
         let error = compare_numbers("t", &group(-f64::MAX), &group(f64::MAX)).unwrap_err();
         assert_eq!(error, SummaryError::OutOfRange("t".into()));
@@ -936,19 +1086,79 @@ mod tests {
     }
 
     #[test]
+    fn the_rank_test_matches_counts_worked_out_by_hand() {
+        // Every way to pick 3 of the ranks 1 to 6 has a sum 6 to 15; 14 of the 20 are as far from
+        // 10.5 as 9 is, or farther.
+        assert!((rank_test(&[1.0, 3.0, 5.0], &[2.0, 4.0, 6.0]) - 0.7).abs() < 1e-12);
+        // Fully apart, three against three: 2 of 20 at the two ends.
+        assert!((rank_test(&[1.0, 2.0, 3.0], &[4.0, 5.0, 6.0]) - 0.1).abs() < 1e-12);
+        // Four against four: 2 of 70.
+        let p = rank_test(&[1.0, 2.0, 3.0, 4.0], &[5.0, 6.0, 7.0, 8.0]);
+        assert!((p - 2.0 / 70.0).abs() < 1e-12, "{p}");
+        // A tie shares its rank: ranks 1, 2.5, 2.5, 4, and 4 of the 6 pairs are as far from 5.
+        assert!((rank_test(&[1.0, 2.0], &[2.0, 3.0]) - 4.0 / 6.0).abs() < 1e-12);
+        // Nothing separates numbers that are all the same.
+        assert_eq!(rank_test(&[1.0, 1.0, 1.0], &[1.0, 1.0]), 1.0);
+        assert_eq!(rank_test(&[2.0], &[2.0]), 1.0);
+    }
+
+    #[test]
+    fn the_normal_approximation_agrees_with_the_exact_count_for_groups_of_fifty() {
+        for seed in 0..4 {
+            let a = sequence(seed, 50);
+            let b: Vec<f64> = sequence(seed + 1000, 50)
+                .iter()
+                .map(|v| v + seed as f64 * 0.5)
+                .collect();
+            let exact = rank_test_within(&a, &b, usize::MAX);
+            let approximate = rank_test_within(&a, &b, 0);
+            assert!((exact - approximate).abs() < 0.01, "{exact} {approximate}");
+        }
+    }
+
+    #[test]
+    fn the_rank_test_is_exact_up_to_fifty_against_fifty() {
+        let (n, m) = (100usize, 50usize);
+        assert!(m * n * (n * (n + 1)) <= EXACT_WORK);
+    }
+
+    #[test]
+    fn a_gain_of_six_percent_over_fifty_runs_overlapping_in_range_is_beyond_the_noise() {
+        // Two groups of 50 whose ranges overlap, the second 6% lower.
+        let a: Vec<f64> = sequence(1, 50).iter().map(|v| 100.0 + v / 5.0).collect();
+        let b: Vec<f64> = sequence(2, 50).iter().map(|v| 94.0 + v / 5.0).collect();
+        let c = compare(&a, &b).unwrap();
+        let (a_min, b_max) = (
+            a.iter().copied().fold(f64::MAX, f64::min),
+            b.iter().copied().fold(f64::MIN, f64::max),
+        );
+        assert!(a_min <= b_max, "the ranges overlap");
+        assert!(c.p_value < 0.001, "{}", c.p_value);
+        assert!(!c.within_spread);
+        assert_eq!(better(&c, Direction::LowerIsBetter), Some(Side::B));
+    }
+
+    #[test]
+    fn groups_of_three_that_the_rank_test_cannot_tell_apart_keep_the_verdict_of_their_ranges() {
+        let c = compare(&[1.0, 2.0, 3.0], &[10.0, 11.0, 12.0]).unwrap();
+        assert!((c.p_value - 0.1).abs() < 1e-12);
+        assert!(!c.within_spread, "the ranges do not overlap");
+    }
+
+    #[test]
     fn overlapping_spreads_are_within_the_noise() {
-        let a = spread(&[1.0, 2.0, 3.0]).unwrap();
-        let b = spread(&[2.5, 3.5, 4.5]).unwrap();
-        let c = compare(&a, &b);
+        let c = compare(&[1.0, 2.0, 3.0], &[2.5, 3.5, 4.5]).unwrap();
         assert!(c.within_spread);
         assert_eq!(c.difference, 1.5);
     }
 
     #[test]
     fn separated_spreads_are_not_within_the_noise() {
-        let a = spread(&[1.0, 2.0, 3.0]).unwrap();
-        let b = spread(&[10.0, 11.0, 12.0]).unwrap();
-        assert!(!compare(&a, &b).within_spread);
+        assert!(
+            !compare(&[1.0, 2.0, 3.0], &[10.0, 11.0, 12.0])
+                .unwrap()
+                .within_spread
+        );
     }
 
     /// A deterministic pseudo-random sequence, so the property test is repeatable.
@@ -981,8 +1191,8 @@ mod tests {
     #[test]
     fn comparison_of_a_group_with_itself_is_within_the_noise() {
         for seed in 0..50 {
-            let s = spread(&sequence(seed, 5)).unwrap();
-            let c = compare(&s, &s);
+            let s = sequence(seed, 5);
+            let c = compare(&s, &s).unwrap();
             assert!(c.within_spread);
             assert_eq!(c.difference, 0.0);
         }
@@ -1094,22 +1304,22 @@ mod tests {
 
     #[test]
     fn the_better_side_follows_the_direction() {
-        let low = spread_of(&[1.0, 2.0, 3.0]);
-        let high = spread_of(&[10.0, 11.0, 12.0]);
-        let up = compare(&low, &high);
+        let low = [1.0, 2.0, 3.0];
+        let high = [10.0, 11.0, 12.0];
+        let up = compare(&low, &high).unwrap();
         assert_eq!(better(&up, Direction::LowerIsBetter), Some(Side::A));
         assert_eq!(better(&up, Direction::HigherIsBetter), Some(Side::B));
-        let down = compare(&high, &low);
+        let down = compare(&high, &low).unwrap();
         assert_eq!(better(&down, Direction::LowerIsBetter), Some(Side::B));
         assert_eq!(better(&down, Direction::HigherIsBetter), Some(Side::A));
     }
 
     #[test]
     fn nothing_is_better_within_the_noise_or_without_a_direction() {
-        let a = spread_of(&[1.0, 2.0, 3.0]);
-        let overlapping = compare(&a, &spread_of(&[2.5, 3.5, 4.5]));
+        let a = [1.0, 2.0, 3.0];
+        let overlapping = compare(&a, &[2.5, 3.5, 4.5]).unwrap();
         assert_eq!(better(&overlapping, Direction::LowerIsBetter), None);
-        let apart = compare(&a, &spread_of(&[10.0, 11.0, 12.0]));
+        let apart = compare(&a, &[10.0, 11.0, 12.0]).unwrap();
         assert_eq!(better(&apart, Direction::NoPreference), None);
     }
 
@@ -1118,6 +1328,7 @@ mod tests {
             unit: unit.into(),
             better,
             spread: spread_of(values),
+            values: values.to_vec(),
         }
     }
 

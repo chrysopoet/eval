@@ -323,7 +323,9 @@ pub fn required(answer: &mut Answer, rule: Rule, group: &str, met: bool, toleran
     });
 }
 
-/// Two groups of numbers or predictions: the difference of medians, and whether the spreads overlap.
+/// Two groups of numbers or predictions: the difference of medians, and whether it is beyond the
+/// noise: the p-value of the rank test, and the overlap of the ranges for groups too small for it
+/// (ADR j3at).
 fn spread_comparison<'a>(
     text: &mut String,
     a: &GroupSummary,
@@ -332,11 +334,16 @@ fn spread_comparison<'a>(
 ) -> Json {
     let comparison = &compared.comparison;
     let winner = compared.better.map(key);
+    let reason = if comparison.p_value <= SIGNIFICANCE {
+        format!("p is at most {SIGNIFICANCE}")
+    } else {
+        "p is above the limit, but the ranges do not overlap".to_string()
+    };
     let verdict = match (comparison.within_spread, winner) {
-        (true, _) => "within the noise: the spreads overlap".to_string(),
-        (false, Some(key)) => format!("{key} is better, and the spreads do not overlap"),
+        (true, _) => format!("within the noise: p is above {SIGNIFICANCE} and the ranges overlap"),
+        (false, Some(key)) => format!("{key} is better, and {reason}"),
         (false, None) => {
-            "the spreads do not overlap; no direction is set for this observation".to_string()
+            format!("beyond the noise, as {reason}; no direction is set for this observation")
         }
     };
     let _ = writeln!(
@@ -351,6 +358,11 @@ fn spread_comparison<'a>(
             number_text(signed)
         );
     }
+    let _ = writeln!(
+        text,
+        "p (Mann-Whitney rank test, two-sided): {}",
+        p_text(comparison.p_value)
+    );
     let _ = writeln!(text, "verdict: {verdict}");
     json!({
         "kind": if a.predicted.is_some() { "predicted" } else { "number" },
@@ -360,7 +372,7 @@ fn spread_comparison<'a>(
         "signed_difference": compared.signed_difference,
         "rate_a": null,
         "rate_b": null,
-        "p_value": null,
+        "p_value": comparison.p_value,
         "larger": null,
     })
 }

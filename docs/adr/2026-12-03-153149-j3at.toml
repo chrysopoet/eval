@@ -136,3 +136,33 @@ id = "c27"
 text = "compare --require-not-worse exits 0 for a group that is better or within the noise and 3 for one the other group beats, says its rule in the JSON, and refuses to be given with --require-better"
 check = "test crates/ledgerbook-cli/tests/cli.rs::a_group_that_is_better_or_within_the_noise_is_not_worse_and_only_a_worse_one_exits_3"
 
+
+[[claim]]
+id = "c28"
+text = "The rank test gives the p-value worked out by hand for small groups, with ties sharing their ranks"
+check = "test crates/ledgerbook/src/summary.rs::the_rank_test_matches_counts_worked_out_by_hand"
+
+[[claim]]
+id = "c29"
+text = "Beyond the counts it is exact for, the normal approximation agrees with the exact count to within 0.01"
+check = "test crates/ledgerbook/src/summary.rs::the_normal_approximation_agrees_with_the_exact_count_for_groups_of_fifty"
+
+[[claim]]
+id = "c30"
+text = "A gain of 6% over 50 runs each whose ranges overlap is beyond the noise, and names the better side"
+check = "test crates/ledgerbook/src/summary.rs::a_gain_of_six_percent_over_fifty_runs_overlapping_in_range_is_beyond_the_noise"
+
+[[claim]]
+id = "c31"
+text = "Groups of three that the rank test cannot tell apart keep the verdict of their ranges"
+check = "test crates/ledgerbook/src/summary.rs::groups_of_three_that_the_rank_test_cannot_tell_apart_keep_the_verdict_of_their_ranges"
+
+[[claim]]
+id = "c32"
+text = "compare gives p_value for numbers and names the better group when the ranges overlap but the ranks are shifted"
+check = "test crates/ledgerbook-cli/tests/cli.rs::compare_groups_whose_ranges_overlap_but_whose_ranks_are_shifted_name_the_better_one"
+
+[[claim]]
+id = "c33"
+text = "The p-value lies in 0 to 1 and does not depend on the order of the numbers or of the groups; a clear shift of many numbers is beyond the noise and a group against itself is not"
+check = "test crates/ledgerbook/tests/properties.rs::the_rank_test_gives_a_chance_that_does_not_depend_on_the_order_of_the_numbers"
