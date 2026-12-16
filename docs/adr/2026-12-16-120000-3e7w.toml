@@ -3,7 +3,7 @@ needs = ["j3at"]
 
 [[claim]]
 id = "c1"
-text = "The paired test gives the exact two-sided signed-rank probability, drops zero differences and shares ranks among ties, and names the better side only when the difference is beyond the noise"
+text = "The paired test gives the exact two-sided signed-rank probability of the differences of the pairs"
 check = "test crates/ledgerbook/src/pairing.rs::every_difference_one_sided_gives_the_exact_probability"
 
 [[claim]]
