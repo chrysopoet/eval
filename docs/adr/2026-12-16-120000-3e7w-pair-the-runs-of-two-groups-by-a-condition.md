@@ -2,7 +2,7 @@
 
 ## Context
 
-[ADR j3at](2026-12-03-153149-j3at-summary-and-compare.md) compares two groups as two samples. Runs that share a session (such as the same task measured under two settings, one after the other) are not independent: a session's own speed moves both of its runs. Unpaired, the difference of two conditions over many sessions can be too small to show, as the condenser measurement of 2026-12-16 showed (a saving of 1.17 % over 138 sessions was not significant unpaired).
+[ADR j3at](2026-12-03-153149-j3at-summary-and-compare.md) compares two groups as two samples. Runs that share a session (such as the same task measured under two settings, one after the other) are not independent: a session's own speed moves both of its runs. Unpaired, the difference of two conditions over many sessions can be too small to show: a saving of about 1 % over 138 sessions was not significant unpaired.
 
 ## Decision
 

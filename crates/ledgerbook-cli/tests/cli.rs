@@ -4058,3 +4058,48 @@ fn compare_paired_json_has_the_schema_shape() {
     assert_eq!(json["within_noise"], false, "{json}");
     assert_eq!(json["required"]["met"], true, "{json}");
 }
+
+#[test]
+fn compare_paired_refuses_flags_and_groups_with_no_shared_pair() {
+    let store = store_paired("pair-refused");
+    // No session holds both groups: nothing to pair.
+    let unpaired = store.run(
+        &[
+            "--json",
+            "compare",
+            "--measurement",
+            "cold-load",
+            "--observation",
+            "prompt_ms",
+            "--a",
+            "fast",
+            "--b",
+            "absent",
+            "--pair-by",
+            "session",
+        ],
+        "",
+    );
+    assert_eq!(code(&unpaired), Some(2), "{}", stdout(&unpaired));
+    assert_eq!(json_of(&stderr(&unpaired))["error"]["code"], "usage");
+    // An observation that is not a number cannot be paired.
+    let flag = store.run(
+        &[
+            "--json",
+            "compare",
+            "--measurement",
+            "cold-load",
+            "--observation",
+            "passed",
+            "--a",
+            "fast",
+            "--b",
+            "slow",
+            "--pair-by",
+            "session",
+        ],
+        "",
+    );
+    assert_eq!(code(&flag), Some(2), "{}", stdout(&flag));
+    assert_eq!(json_of(&stderr(&flag))["error"]["code"], "usage");
+}
