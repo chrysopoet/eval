@@ -271,6 +271,11 @@ enum Command {
         /// observation's direction. A number above 0. Not for flags (`no_tolerance`).
         #[arg(long, value_name = "PERCENT", requires = "require_not_worse", value_parser = parse_tolerance)]
         tolerance: Option<f64>,
+        /// Pair the runs of the two groups by the value of this condition, and test the differences
+        /// of the pairs (signed-rank test), instead of comparing the groups as two samples.
+        /// Numbers only; not with --tolerance.
+        #[arg(long, value_name = "KEY", conflicts_with = "tolerance")]
+        pair_by: Option<String>,
     },
 }
 
@@ -706,6 +711,7 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             require_better,
             require_not_worse,
             tolerance,
+            pair_by,
         } => {
             let (rule, wanted) = match (require_better, require_not_worse) {
                 (Some(group), _) => (output::Rule::Better, Some(group)),
@@ -723,6 +729,18 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             let filter = FilterArgs::from(filter);
             let runs = measurement_runs(&store, &filter)?;
             summary::check_comparable(&runs, &observation)?;
+            if let Some(key) = pair_by {
+                return compare_paired(
+                    &runs,
+                    &observation,
+                    &a,
+                    &b,
+                    &key,
+                    include_failed,
+                    rule,
+                    wanted,
+                );
+            }
             let groups = summary::summarise(&runs, &observation, which_runs(include_failed))?;
             if groups.is_empty() {
                 explain_empty(&store, &filter, Some(&observation))?;
@@ -777,6 +795,62 @@ fn store_file(asked_for: Option<PathBuf>) -> Result<(PathBuf, Option<FsHold>), C
         fs::create_dir_all(dir).map_err(CliError::DataDir)?;
     }
     Ok((path, hold))
+}
+
+/// `compare --pair-by KEY` (ADR 3e7w): the runs of `a` and `b` paired by the value of `key`, and
+/// the differences of the pairs tested.
+#[allow(clippy::too_many_arguments)]
+fn compare_paired(
+    runs: &[Run],
+    observation: &str,
+    a: &str,
+    b: &str,
+    key: &str,
+    include_failed: bool,
+    rule: output::Rule,
+    wanted: Option<String>,
+) -> Result<Answer, CliError> {
+    let direction = runs
+        .iter()
+        .flat_map(|run| run.data.observations.iter())
+        .find_map(|o| match &o.value {
+            ledgerbook::domain::Value::Number { better, .. } if o.name == observation => {
+                Some(*better)
+            }
+            _ => None,
+        })
+        .ok_or_else(|| {
+            CliError::Usage(format!(
+                "'{observation}' is not a number in these runs, so it cannot be paired"
+            ))
+        })?;
+    let pairs = ledgerbook::pairing::pairs(runs, observation, a, b, key, include_failed);
+    let paired = ledgerbook::pairing::compare_pairs(&pairs, direction).ok_or_else(|| {
+        CliError::Usage(format!(
+            "no run of '{a}' and of '{b}' shares a value of '{key}' for '{observation}'"
+        ))
+    })?;
+    let mut answer = output::paired(observation, key, a, b, &paired);
+    let Some(group) = wanted else {
+        return Ok(answer);
+    };
+    let side = if group == a { Side::A } else { Side::B };
+    let met = match rule {
+        output::Rule::Better => paired.better == Some(side),
+        output::Rule::NotWorse => {
+            let other = if side == Side::A { Side::B } else { Side::A };
+            paired.better != Some(other)
+        }
+    };
+    output::required(&mut answer, rule, &group, met, None);
+    if met {
+        Ok(answer)
+    } else {
+        Err(CliError::VerdictNotMet(Box::new(error::Unmet {
+            group,
+            answer,
+        })))
+    }
 }
 
 fn which_runs(include_failed: bool) -> Runs {

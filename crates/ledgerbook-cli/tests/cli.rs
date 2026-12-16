@@ -3983,3 +3983,123 @@ fn compare_allows_a_tolerance_with_require_not_worse() {
     );
     assert_eq!(code(&out), Some(2), "{out:?}");
 }
+
+// `compare --pair-by KEY`: the runs of each session are paired, and the differences tested (ADR 3e7w)
+
+/// Seven sessions, each with `fast` (1 ms more than the session's base) and `slow` (10 ms more).
+fn store_paired(name: &str) -> Store {
+    let store = Store::new(name);
+    for session in 1..=7 {
+        let base = f64::from(session);
+        for (group, value) in [("fast", base + 1.0), ("slow", base + 10.0)] {
+            let run = format!(
+                r#"{{"measurement":"cold-load","group":"{group}","observations":[{{"name":"prompt_ms","kind":"number","value":{value},"unit":"ms","better":"lower"}}]}}"#
+            );
+            let recorded = store.run(
+                &["record", "--condition", &format!("session=s{session}")],
+                &run,
+            );
+            assert_eq!(code(&recorded), Some(0), "{}", stderr(&recorded));
+        }
+    }
+    store
+}
+
+fn compare_paired_with(store: &Store, required: &[&str], json: bool) -> Output {
+    let mut args = vec![];
+    if json {
+        args.push("--json");
+    }
+    args.extend([
+        "compare",
+        "--measurement",
+        "cold-load",
+        "--observation",
+        "prompt_ms",
+        "--a",
+        "fast",
+        "--b",
+        "slow",
+        "--pair-by",
+        "session",
+    ]);
+    args.extend_from_slice(required);
+    store.run(&args, "")
+}
+
+#[test]
+fn compare_paired_tests_the_differences_of_the_pairs_and_names_the_better_group() {
+    let store = store_paired("pair-better");
+    let compared = compare_paired_with(&store, &[], false);
+    let text = stdout(&compared);
+    assert_eq!(code(&compared), Some(0), "{text}");
+    assert!(text.contains("paired by session: 7 pairs"), "{text}");
+    assert!(text.contains("difference of medians (b - a): 9"), "{text}");
+    assert!(text.contains("verdict: fast is better"), "{text}");
+}
+
+#[test]
+fn compare_paired_requirement_is_an_exit_code() {
+    let store = store_paired("pair-required");
+    let met = compare_paired_with(&store, &["--require-better", "fast"], false);
+    assert_eq!(code(&met), Some(0), "{}", stdout(&met));
+    let unmet = compare_paired_with(&store, &["--require-better", "slow"], false);
+    assert_eq!(code(&unmet), Some(3), "{}", stdout(&unmet));
+}
+
+#[test]
+fn compare_paired_json_has_the_schema_shape() {
+    let store = store_paired("pair-json");
+    let compared = compare_paired_with(&store, &["--require-better", "fast"], true);
+    let json: serde_json::Value = serde_json::from_str(&stdout(&compared)).expect("json");
+    assert_eq!(json["paired_by"], "session", "{json}");
+    assert_eq!(json["pairs"], 7, "{json}");
+    assert_eq!(json["better"], "fast", "{json}");
+    assert_eq!(json["within_noise"], false, "{json}");
+    assert_eq!(json["required"]["met"], true, "{json}");
+}
+
+#[test]
+fn compare_paired_refuses_flags_and_groups_with_no_shared_pair() {
+    let store = store_paired("pair-refused");
+    // No session holds both groups: nothing to pair.
+    let unpaired = store.run(
+        &[
+            "--json",
+            "compare",
+            "--measurement",
+            "cold-load",
+            "--observation",
+            "prompt_ms",
+            "--a",
+            "fast",
+            "--b",
+            "absent",
+            "--pair-by",
+            "session",
+        ],
+        "",
+    );
+    assert_eq!(code(&unpaired), Some(2), "{}", stdout(&unpaired));
+    assert_eq!(json_of(&stderr(&unpaired))["error"]["code"], "usage");
+    // An observation that is not a number cannot be paired.
+    let flag = store.run(
+        &[
+            "--json",
+            "compare",
+            "--measurement",
+            "cold-load",
+            "--observation",
+            "passed",
+            "--a",
+            "fast",
+            "--b",
+            "slow",
+            "--pair-by",
+            "session",
+        ],
+        "",
+    );
+    assert_eq!(code(&flag), Some(2), "{}", stdout(&flag));
+    assert_eq!(json_of(&stderr(&flag))["error"]["code"], "usage");
+}

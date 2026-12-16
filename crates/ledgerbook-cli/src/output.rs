@@ -278,6 +278,48 @@ pub fn comparison(
     Answer { text, json }
 }
 
+/// A paired comparison (ADR 3e7w): the pairs, the median of their differences, and whether that
+/// difference is beyond the noise. `a` is the baseline; the difference is `b` minus `a`.
+pub fn paired(
+    observation: &str,
+    key: &str,
+    a: &str,
+    b: &str,
+    paired: &ledgerbook::pairing::Paired,
+) -> Answer {
+    let verdict = if paired.within_noise {
+        "within the noise: p is above 0.05".to_string()
+    } else {
+        match paired.better {
+            Some(Side::A) => format!("{a} is better: p is at most 0.05"),
+            Some(Side::B) => format!("{b} is better: p is at most 0.05"),
+            None => "beyond the noise, but the observation has no direction".to_string(),
+        }
+    };
+    let text = format!(
+        "paired by {key}: {} pairs of {a} and {b}\ndifference of medians (b - a): {}\np (signed-rank test, two-sided, exact): {}\nverdict: {verdict}\n",
+        paired.pairs,
+        number_text(paired.median_difference),
+        number_text(paired.p_value),
+    );
+    let json = json!({
+        "observation": observation,
+        "paired_by": key,
+        "a": a,
+        "b": b,
+        "pairs": paired.pairs,
+        "median_difference": paired.median_difference,
+        "p_value": paired.p_value,
+        "within_noise": paired.within_noise,
+        "better": paired.better.map(|side| match side {
+            Side::A => a,
+            Side::B => b,
+        }),
+        "required": Json::Null,
+    });
+    Answer { text, json }
+}
+
 /// What a comparison may be required to show of a group (ADR j3at).
 #[derive(Clone, Copy)]
 pub enum Rule {
