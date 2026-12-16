@@ -32,8 +32,3 @@ digest = "5f9886b566bc82d14da30ab4ccd5e4a2ba20513bf669e292810c4301a4e31002"
 id = "yufv"
 date = 2026-12-15
 digest = "7130ebb50e1385e094dc5d43d2aebcda41600f0cac527d8cb6f5bc6283a5a068"
-
-[[approval]]
-id = "3e7w"
-date = 2026-12-16
-digest = "3ceab097425b5e203fc36dc01786144d4f013b346e39ddab0c05e62526c40d73"
