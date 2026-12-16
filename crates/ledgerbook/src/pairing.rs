@@ -81,6 +81,16 @@ fn failed(run: &Run) -> bool {
         .any(|o| o.name == "passed" && matches!(o.value, Value::Flag(false)))
 }
 
+/// The fewest differing pairs for the exact two-sided test to reach the significance level. With
+/// n differing pairs the smallest p-value is 2 / 2^n, which is above 0.05 for n below 6, so with
+/// fewer the test can show nothing and a comparison refuses (ADR 3e7w).
+pub const MIN_DIFFERING: usize = 6;
+
+/// How many of the pairs have two different values.
+pub fn differing(pairs: &[(String, f64, f64)]) -> usize {
+    pairs.iter().filter(|(_, a, b)| a != b).count()
+}
+
 /// The paired comparison of the given pairs (from [`pairs`]), in the observation's `direction`.
 /// `None` when there are no pairs.
 pub fn compare_pairs(pairs: &[(String, f64, f64)], direction: Direction) -> Option<Paired> {
@@ -213,5 +223,18 @@ mod tests {
         assert!(!paired.within_noise);
         assert_eq!(paired.better, Some(Side::B));
         assert!(compare_pairs(&[], Direction::LowerIsBetter).is_none());
+    }
+
+    #[test]
+    fn five_differing_pairs_can_never_be_beyond_the_noise() {
+        let pairs: Vec<(String, f64, f64)> = (0..5)
+            .map(|n| (format!("s{n}"), 100.0, 90.0 - n as f64))
+            .collect();
+        assert_eq!(differing(&pairs), 5);
+        assert!(signed_rank_p(&[-10.0, -11.0, -12.0, -13.0, -14.0]) > SIGNIFICANCE);
+        assert_eq!(MIN_DIFFERING, 6);
+        assert!(signed_rank_p(&[-10.0, -11.0, -12.0, -13.0, -14.0, -15.0]) <= SIGNIFICANCE);
+        let equal = vec![("s0".to_string(), 1.0, 1.0)];
+        assert_eq!(differing(&equal), 0);
     }
 }

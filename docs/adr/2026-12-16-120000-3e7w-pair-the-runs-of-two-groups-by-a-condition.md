@@ -10,6 +10,7 @@
 - **The test is the signed-rank test (Wilcoxon), exact, two-sided**, on the differences. Zero differences are dropped and ties share ranks. The direction is the observation's, as for the other comparisons. Within the noise when the p-value is above 0.05.
 - **Its result** is the pairs, the median difference, the p-value, `within_noise` and `better`, in text and in `--json` (the `compare_paired` output of `schema`). `--require-better` and `--require-not-worse` apply as they do for unpaired comparisons, with exit 3 when not met.
 - **`--pair-by` is not used with `--tolerance`**, which is refused as a usage error.
+- **Fewer than six pairs that differ are refused** as a usage error. With fewer, the smallest exact two-sided p-value is above 0.05, so the test cannot show a difference, and a `--require-better` or `--require-not-worse` would pass on no evidence. The refusal names the count.
 - **The rules are in the library,** `ledgerbook::pairing`, and the command calls them.
 
 ## Consequences
