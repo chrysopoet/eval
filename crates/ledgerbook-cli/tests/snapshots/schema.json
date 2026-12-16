@@ -1924,6 +1924,99 @@
       ],
       "type": "object"
     },
+    "compare_paired": {
+      "additionalProperties": false,
+      "description": "compare --pair-by KEY (ADR 3e7w): the runs of a and b with the same value of KEY are paired, and the differences of the pairs are tested by the signed-rank test, two-sided and exact. Numbers only. median_difference is b minus a. better is null when the difference is within the noise or the observation has no direction.",
+      "properties": {
+        "a": {
+          "type": "string"
+        },
+        "b": {
+          "type": "string"
+        },
+        "better": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "median_difference": {
+          "description": "The median of the differences of the pairs, b minus a.",
+          "type": "number"
+        },
+        "observation": {
+          "type": "string"
+        },
+        "p_value": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "paired_by": {
+          "description": "The condition the runs were paired by.",
+          "type": "string"
+        },
+        "pairs": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "required": {
+          "additionalProperties": false,
+          "description": "What --require-better or --require-not-worse asked for: null when neither was given.",
+          "properties": {
+            "group": {
+              "description": "The group the rule is about: for better, the one the verdict was to name (for numbers and predictions the better side, for flags the side with the larger share of true); for not_worse, the one the verdict must not name the other side better than.",
+              "type": "string"
+            },
+            "met": {
+              "description": "Whether the verdict held the rule. When false the exit code is 3.",
+              "type": "boolean"
+            },
+            "rule": {
+              "description": "What was required: the verdict names the group as better, or does not name the other group as better.",
+              "enum": [
+                "better",
+                "not_worse"
+              ]
+            },
+            "tolerance_percent": {
+              "description": "--tolerance, with not_worse (ADR 2etn): the group may be worse than the other by at most this percent of the other's median. Null when not given.",
+              "exclusiveMinimum": 0,
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "group",
+            "rule",
+            "met",
+            "tolerance_percent"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "within_noise": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "observation",
+        "paired_by",
+        "a",
+        "b",
+        "pairs",
+        "median_difference",
+        "p_value",
+        "within_noise",
+        "better",
+        "required"
+      ],
+      "type": "object"
+    },
     "error": {
       "$ref": "#/$defs/error"
     },
