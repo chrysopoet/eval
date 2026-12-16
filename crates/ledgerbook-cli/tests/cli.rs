@@ -4103,3 +4103,45 @@ fn compare_paired_refuses_flags_and_groups_with_no_shared_pair() {
     assert_eq!(code(&flag), Some(2), "{}", stdout(&flag));
     assert_eq!(json_of(&stderr(&flag))["error"]["code"], "usage");
 }
+
+#[test]
+fn compare_paired_refuses_fewer_than_six_differing_pairs() {
+    let store = Store::new("pair-few");
+    for session in 1..=5 {
+        for (group, value) in [
+            ("fast", f64::from(session)),
+            ("slow", f64::from(session) + 10.0),
+        ] {
+            let run = format!(
+                r#"{{"measurement":"cold-load","group":"{group}","observations":[{{"name":"prompt_ms","kind":"number","value":{value},"unit":"ms","better":"lower"}}]}}"#
+            );
+            let recorded = store.run(
+                &["record", "--condition", &format!("session=s{session}")],
+                &run,
+            );
+            assert_eq!(code(&recorded), Some(0), "{}", stderr(&recorded));
+        }
+    }
+    // Every pair differs in the same direction, yet five pairs cannot be significant.
+    let refused = store.run(
+        &[
+            "--json",
+            "compare",
+            "--measurement",
+            "cold-load",
+            "--observation",
+            "prompt_ms",
+            "--a",
+            "fast",
+            "--b",
+            "slow",
+            "--pair-by",
+            "session",
+            "--require-better",
+            "fast",
+        ],
+        "",
+    );
+    assert_eq!(code(&refused), Some(2), "{}", stdout(&refused));
+    assert_eq!(json_of(&stderr(&refused))["error"]["code"], "usage");
+}

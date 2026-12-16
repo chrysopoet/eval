@@ -825,6 +825,13 @@ fn compare_paired(
             ))
         })?;
     let pairs = ledgerbook::pairing::pairs(runs, observation, a, b, key, include_failed);
+    let differing = ledgerbook::pairing::differing(&pairs);
+    if differing < ledgerbook::pairing::MIN_DIFFERING {
+        return Err(CliError::Usage(format!(
+            "only {differing} pairs of '{a}' and '{b}' by '{key}' differ for '{observation}'; the paired test needs at least {}",
+            ledgerbook::pairing::MIN_DIFFERING
+        )));
+    }
     let paired = ledgerbook::pairing::compare_pairs(&pairs, direction).ok_or_else(|| {
         CliError::Usage(format!(
             "no run of '{a}' and of '{b}' shares a value of '{key}' for '{observation}'"

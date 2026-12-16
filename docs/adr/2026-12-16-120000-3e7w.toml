@@ -20,3 +20,8 @@ check = "test crates/ledgerbook-cli/tests/cli.rs::compare_paired_requirement_is_
 id = "c4"
 text = "compare --pair-by --json matches the compare_paired output schema, with its required result"
 check = "test crates/ledgerbook-cli/tests/cli.rs::compare_paired_json_has_the_schema_shape"
+
+[[claim]]
+id = "c5"
+text = "compare --pair-by refuses, with a usage error, fewer than six pairs that differ, because the exact two-sided test cannot reach the significance level with fewer"
+check = "test crates/ledgerbook-cli/tests/cli.rs::compare_paired_refuses_fewer_than_six_differing_pairs"
