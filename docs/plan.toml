@@ -18,6 +18,10 @@
 # adr      ids of the ADRs the item concerns, other than those of the claims it delivers.
 # delivers "<adr id>/<claim id>" of the claims the item gives a check.
 
+# ---- goals
+
+# ---- next
+
 [[item]]
 id = "windows-ci-memory"
 horizon = "next"
@@ -26,6 +30,8 @@ adr = ["23x5"]
 design = '''
 The Windows memory code is compiled and tested only by the Windows CI job. The developer's Mac has no Windows target installed, so it cannot be compiled there. Check that the CI job runs it on each change.
 '''
+
+# ---- later
 
 [[item]]
 id = "streaming-summary"
@@ -88,15 +94,6 @@ title = "Confirm the memory unit from evidence"
 adr = ["23x5"]
 design = '''
 MiB is the first choice; it changes with evidence.
-'''
-
-[[item]]
-id = "pair-runs-by-condition"
-horizon = "later"
-title = "Pair the runs of two groups by a named condition"
-adr = ["j3at"]
-design = '''
-Runs that are not independent could be compared by pairing them on a named condition. Needs the condition named and a different test.
 '''
 
 [[item]]
