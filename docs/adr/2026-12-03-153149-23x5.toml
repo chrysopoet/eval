@@ -43,8 +43,8 @@ check = "test crates/ledgerbook-cli/tests/cli.rs::ctrl_c_stops_the_command_and_t
 
 [[claim]]
 id = "c9"
-text = "service_peak_memory is recorded with a run lifetime, and not with a cell lifetime"
-check = "test crates/ledgerbook-runner/src/lib.rs::the_peak_memory_of_a_service_is_recorded_only_with_a_run_lifetime"
+text = "service_peak_memory is recorded on every run of a spec with a service, with a run lifetime and with a cell lifetime"
+check = "test crates/ledgerbook-runner/src/lib.rs::the_peak_memory_of_a_service_is_recorded_on_every_run_with_either_lifetime"
 
 [[claim]]
 id = "c10"

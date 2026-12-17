@@ -193,6 +193,10 @@ fn has_run_service(spec: &Spec) -> bool {
         .is_some_and(|service| service.lifetime == Lifetime::Run)
 }
 
+fn has_service(spec: &Spec) -> bool {
+    spec.service.is_some()
+}
+
 fn has_request(spec: &Spec) -> bool {
     spec.http.is_some()
 }
@@ -255,9 +259,9 @@ pub const RECORDED: &[Recorded] = &[
         unit: Some(MIB),
         better: "lower",
         copies: CopiesRule::Without,
-        when: "When the spec's service has lifetime run, whether the run passed or not, when sequester gives the figure: the largest resident memory of the service's own process, from its start until it was stopped. A process the service starts is not counted.",
+        when: "When the spec has a service, whether the run passed or not, when sequester gives the figure: the largest resident memory of the service's own process, from its start until it was stopped. With a cell lifetime it is the same on every run of the cell. A process the service starts is not counted.",
         os: None,
-        in_spec: has_run_service,
+        in_spec: has_service,
     },
     Recorded {
         name: SERVICE_PEAK_FOOTPRINT,
@@ -265,9 +269,9 @@ pub const RECORDED: &[Recorded] = &[
         unit: Some(MIB),
         better: "lower",
         copies: CopiesRule::Without,
-        when: "On macOS only, when the spec's service has lifetime run, whether the run passed or not: the kernel's lifetime peak of the physical footprint of the service's own process, as /usr/bin/time -l reports it, read after it ended. It counts the GPU memory the process held, which resident memory does not. A process the service starts is not counted.",
+        when: "On macOS only, when the spec has a service, whether the run passed or not: the kernel's lifetime peak of the physical footprint of the service's own process, as /usr/bin/time -l reports it, read after it ended. It counts the GPU memory the process held, which resident memory does not. With a cell lifetime it is the same on every run of the cell. A process the service starts is not counted.",
         os: Some("macos"),
-        in_spec: has_run_service,
+        in_spec: has_service,
     },
     Recorded {
         name: HTTP_FIRST_BYTE,
@@ -695,8 +699,8 @@ impl Runner<'_> {
             for (index, cell) in cells.iter().enumerate() {
                 let position = index + 1;
                 let argv = spec.command_for(cell)?.map(to_os);
-                // With a cell lifetime the service is up for the whole cell. It is stopped when this
-                // value is dropped: at the end of the cell, or on any error.
+                // With a cell lifetime the service is up for the whole cell. Its runs are recorded
+                // after it has stopped, so that each carries the service's peak memory (ADR 23x5).
                 let service = match spec.service.as_ref().map(|service| service.lifetime) {
                     Some(Lifetime::Cell) => Some(self.bring_up(spec, cell)?),
                     _ => None,
@@ -712,6 +716,8 @@ impl Runner<'_> {
                         spec.warmup
                     ));
                 }
+                let mut attempts = Vec::new();
+                let mut failure = None;
                 for repetition in 1..=spec.repeat {
                     if spec.has_lines() {
                         let keeping = Keeping {
@@ -723,7 +729,45 @@ impl Runner<'_> {
                         recorded.extend(self.lines(spec, cell, argv.as_deref(), Some(keeping))?);
                         continue;
                     }
-                    let attempt = self.go_steps(spec, cell, argv.as_deref(), service.as_ref())?;
+                    // Without a cell's service a run is recorded as soon as it ends. With one, its
+                    // runs wait for the service to stop. An interruption keeps the runs that
+                    // completed, and the service is still stopped below.
+                    match self.go_steps(spec, cell, argv.as_deref(), service.as_ref()) {
+                        Ok(attempt) if service.is_none() => recorded.push(self.keep(
+                            spec,
+                            cell,
+                            argv.as_deref(),
+                            attempt,
+                            &shared,
+                            store,
+                            progress,
+                            (position, total, repetition),
+                        )?),
+                        Ok(attempt) => attempts.push((repetition, attempt)),
+                        Err(error) => {
+                            failure = Some(error);
+                            break;
+                        }
+                    }
+                }
+                let stopped: Result<Option<Stopped>, RunnerError> = match service {
+                    Some(Bring::Up(mut up)) => stop(up.service.as_mut()).map(Some),
+                    Some(Bring::Down { mut service, .. }) => stop(service.as_mut()).map(Some),
+                    Some(Bring::NoService) | None => Ok(None),
+                };
+                let stopped = match stopped {
+                    Ok(stopped) => stopped,
+                    Err(error) => {
+                        failure.get_or_insert(error);
+                        None
+                    }
+                };
+                for (repetition, mut attempt) in attempts {
+                    // A run lifetime's service is stopped by its own attempt, so only a cell's
+                    // service result is given to the runs here.
+                    if stopped.is_some() {
+                        attempt.service = stopped;
+                    }
                     recorded.push(self.keep(
                         spec,
                         cell,
@@ -734,6 +778,9 @@ impl Runner<'_> {
                         progress,
                         (position, total, repetition),
                     )?);
+                }
+                if let Some(error) = failure {
+                    return Err(error);
                 }
             }
             return Ok(recorded);
@@ -2654,7 +2701,10 @@ mod tests {
             "{:?}",
             program.events()
         );
-        assert_eq!(names(&store, recorded[0].id), ["passed"]);
+        assert_eq!(
+            names(&store, recorded[0].id),
+            ["passed", "service_peak_memory", "service_peak_footprint"]
+        );
         // The service of each cell was started and stopped, and the spec went on to the next cell.
         assert_eq!(
             program.events(),
@@ -2734,6 +2784,24 @@ mod tests {
         .unwrap_err();
         assert!(matches!(error, RunnerError::Interrupted), "{error:?}");
         assert_eq!(program.events().last().map(String::as_str), Some("stop"));
+    }
+
+    #[test]
+    fn an_interruption_keeps_the_completed_runs_of_a_cell_with_their_service_peak() {
+        // The warm-up and the first repetition complete; the second repetition is interrupted.
+        let program = Scripted::with(vec![ok(OUTPUT), ok(OUTPUT), Reply::Interrupted]);
+        let mut store = InMemoryStore::default();
+        let error = run_with_http(
+            &spec_with_service("cell"),
+            &program,
+            &FixedHttp(200),
+            &mut store,
+        )
+        .unwrap_err();
+        assert!(matches!(error, RunnerError::Interrupted), "{error:?}");
+        let runs = store.list(&Filter::default()).unwrap();
+        assert_eq!(runs.len(), 1, "{:?}", program.events());
+        assert!(names(&store, runs[0].id).contains(&"service_peak_memory".to_string()));
     }
 
     #[test]
@@ -3204,8 +3272,8 @@ mod tests {
     }
 
     #[test]
-    fn the_peak_memory_of_a_service_is_recorded_only_with_a_run_lifetime() {
-        for (lifetime, expected) in [("run", true), ("cell", false)] {
+    fn the_peak_memory_of_a_service_is_recorded_on_every_run_with_either_lifetime() {
+        for lifetime in ["run", "cell"] {
             let program = Scripted::with(six_ok());
             let mut store = InMemoryStore::default();
             let recorded = run_with_http(
@@ -3215,12 +3283,32 @@ mod tests {
                 &mut store,
             )
             .unwrap();
-            assert_eq!(
-                names(&store, recorded[0].id).contains(&"service_peak_memory".to_string()),
-                expected,
-                "{lifetime}"
-            );
+            assert!(recorded.len() > 1, "{lifetime}");
+            for run in &recorded {
+                assert!(
+                    names(&store, run.id).contains(&"service_peak_memory".to_string()),
+                    "{lifetime}"
+                );
+            }
         }
+    }
+
+    #[test]
+    fn a_cell_service_gives_its_peak_to_the_runs_of_its_cell_after_it_stops() {
+        let program = Scripted::with(six_ok());
+        let mut store = InMemoryStore::default();
+        let recorded = run_with_http(
+            &spec_with_service("cell"),
+            &program,
+            &FixedHttp(200),
+            &mut store,
+        )
+        .unwrap();
+        let peaks: Vec<Value> = recorded
+            .iter()
+            .map(|run| observation(&store, run.id, "service_peak_memory").unwrap())
+            .collect();
+        assert!(peaks.windows(2).all(|pair| pair[0] == pair[1]), "{peaks:?}");
     }
 
     #[test]
@@ -3319,8 +3407,6 @@ mod tests {
                 "{SERVICE}lifetime = \"run\"\n{}",
                 PREDICTOR.replace("of = \"service_peak_memory\"", "of = \"passed\"")
             )),
-            // A cell service's memory belongs to no run.
-            (format!("{SERVICE}lifetime = \"cell\"\n{PREDICTOR}")),
             // No request, so no request times.
             (format!(
                 "{SERVICE}lifetime = \"run\"\n{}",
@@ -3423,7 +3509,7 @@ mod tests {
     fn the_footprint_of_a_service_is_recorded_with_a_run_lifetime_when_the_port_gives_it() {
         for (lifetime, services, expected) in [
             ("run", vec![], true),
-            ("cell", vec![], false),
+            ("cell", vec![], true),
             ("run", vec![Svc::NoFootprint; 6], false),
         ] {
             let program = Scripted::with(six_ok()).with_services(services);
@@ -3481,8 +3567,9 @@ mod tests {
                 "{result:?}"
             );
         }
+        // A cell's service records the same footprint on each of its runs, so it can be predicted too.
         let cell = spec(&format!("{SERVICE}lifetime = \"cell\"\n{predictor}"));
-        assert!(matches!(check(&cell), Err(SpecError::Invalid(_))));
+        assert_eq!(check(&cell).is_ok(), cfg!(target_os = "macos"));
     }
 
     fn scratch(name: &str) -> std::path::PathBuf {
