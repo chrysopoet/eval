@@ -76,7 +76,7 @@ lifetime = "cell"                               # "cell" (default) or "run"
 
 ### The memory of a service
 
-With `lifetime = "run"`, every run records these, read when the service is stopped, whether the run passed or not. The service is stopped before the run is recorded, so the values are part of the run. With `lifetime = "cell"` none is recorded, since the service's life belongs to no single run. Each is exact, not sampled, and the schema lists each with the system it is recorded on and when.
+Every run of a spec with a service records these, read when the service is stopped, whether the run passed or not. The service is stopped before its runs are recorded, so the values are part of the runs. With `lifetime = "cell"` the runs of a cell wait until its service has stopped, so every run of that cell carries the same values, the peak over the whole cell. Each is exact, not sampled, and the schema lists each with the system it is recorded on and when.
 
 - **`service_peak_memory`:** `MiB`, lower is better, the largest resident memory of the service's own process from its start until it was stopped.
 - **`service_peak_footprint` (macOS only):** `MiB`, lower is better, the kernel's lifetime peak of the service process's physical footprint. It counts the GPU memory the process holds on Apple silicon, which resident memory does not. It is read when the service has ended, before it is reaped, or else immediately before it is stopped. It is not recorded on Linux and Windows.
@@ -135,6 +135,7 @@ A spec may have `[[prediction]]` tables. Each runs a predictor before the run an
 - **HTTP timings from the command's own output.** Each command must time its own requests, and the times are not measured the same way. Rejected by the user. **HTTP over `std::net` only** has no HTTPS. Rejected.
 - **Time-limit the output read, and keep a pipe.** It does not fix `ledgerbook run`, which has no limit, and a limit that ends a command that has already exited is the wrong outcome. Rejected.
 - **A service per spec.** A cell cannot be measured cold, and the grid cannot change the service. Rejected; `lifetime` covers cell and run.
+- **No memory of a cell's service.** The first rule: a cell's service had no peak, since its life belonged to no single run, and only a run lifetime recorded one. Rejected: a measurement of a server over several runs needed its memory, and the runs of a cell can wait for it to stop at no real cost.
 - **Record a failed service as a spec error.** A grid where one model does not load would stop before the other cells. Rejected: it is a result.
 - **A shell string for the service.** Rejected as for the command.
 - **A wrapper script per measurement** that starts the server, reads its memory and prints a run, **or a measurement command that reads the server's own counters.** It is the loop ledgerbook exists to replace, one script per engine, and not the server as it runs. Rejected by the user.

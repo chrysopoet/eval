@@ -1731,7 +1731,7 @@
         "kind": "number",
         "name": "service_peak_memory",
         "os": null,
-        "recorded": "When the spec's service has lifetime run, whether the run passed or not, when sequester gives the figure: the largest resident memory of the service's own process, from its start until it was stopped. A process the service starts is not counted.",
+        "recorded": "When the spec has a service, whether the run passed or not, when sequester gives the figure: the largest resident memory of the service's own process, from its start until it was stopped. With a cell lifetime it is the same on every run of the cell. A process the service starts is not counted.",
         "unit": "MiB"
       },
       {
@@ -1740,7 +1740,7 @@
         "kind": "number",
         "name": "service_peak_footprint",
         "os": "macos",
-        "recorded": "On macOS only, when the spec's service has lifetime run, whether the run passed or not: the kernel's lifetime peak of the physical footprint of the service's own process, as /usr/bin/time -l reports it, read after it ended. It counts the GPU memory the process held, which resident memory does not. A process the service starts is not counted.",
+        "recorded": "On macOS only, when the spec has a service, whether the run passed or not: the kernel's lifetime peak of the physical footprint of the service's own process, as /usr/bin/time -l reports it, read after it ended. It counts the GPU memory the process held, which resident memory does not. With a cell lifetime it is the same on every run of the cell. A process the service starts is not counted.",
         "unit": "MiB"
       },
       {
