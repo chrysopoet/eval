@@ -794,9 +794,15 @@ impl Spec {
             }
         }
         if raw.output == Output::Lines {
+            // A service of lifetime cell serves every run of a cell, so its lines are the cell's
+            // runs; a service of lifetime run gives its start to one execution, so it is refused.
+            let run_service = raw
+                .service
+                .as_ref()
+                .is_some_and(|service| service.lifetime == Lifetime::Run);
             for (present, what) in [
                 (copies.is_some(), "copies"),
-                (raw.service.is_some(), "a [service]"),
+                (run_service, "a [service] of lifetime run"),
                 (raw.http.is_some(), "an http request"),
                 (!raw.prediction.is_empty(), "a [[prediction]]"),
             ] {
@@ -1710,7 +1716,7 @@ pub fn schema() -> Json {
             {
                 "if": { "required": ["output"], "properties": { "output": { "const": "lines" } } },
                 "then": {
-                    "not": { "anyOf": [{ "required": ["copies"] }, { "required": ["service"] }, { "required": ["http"] }, { "required": ["prediction"] }, { "required": ["grid"], "properties": { "grid": { "required": [COPIES] } } }] },
+                    "not": { "anyOf": [{ "required": ["copies"] }, { "required": ["service"], "properties": { "service": { "required": ["lifetime"], "properties": { "lifetime": { "const": "run" } } } } }, { "required": ["http"] }, { "required": ["prediction"] }, { "required": ["grid"], "properties": { "grid": { "required": [COPIES] } } }] },
                 },
             },
             {
@@ -1806,7 +1812,7 @@ pub fn schema() -> Json {
             },
             "output": {
                 "enum": ["one", "lines", "none"],
-                "description": format!("What the command prints on standard output (ADR dz8c). none: it is not read but discarded; a run passes when the command exits 0 in time, and holds only what the runner records (wall_time, peak_memory, passed, and an http request's timings); not with [[observe]]. one (default): one run, or one JSON document for the [[observe]] entries. lines: JSON Lines, one such document on each non-empty line, each recorded as a run of its own as soon as it is read, with the cell's group and conditions and the batch; recorded_at_ms is when the line was read unless the line gives its own. A line that is not valid JSON, or in which a pointer finds no value of its kind, is a run that did not pass, and the lines after it are still read. A command that exits other than 0, or runs past its time limit, adds one run that did not pass; the runs before it stay, also when it is interrupted. A prepare or cleanup that fails, and a command that prints no line, add one such run too. repeat and warmup count executions; warm-up lines are not recorded; prepare and cleanup run once per execution. No wall_time or peak_memory is recorded: they belong to the process, not to one run. At most {MAX_LINES} lines per execution and {MAX_LINE_BYTES} bytes per line; past either, the output stops being read and one run that did not pass names the limit. Not with copies, a service, http or a prediction."),
+                "description": format!("What the command prints on standard output (ADR dz8c). none: it is not read but discarded; a run passes when the command exits 0 in time, and holds only what the runner records (wall_time, peak_memory, passed, and an http request's timings); not with [[observe]]. one (default): one run, or one JSON document for the [[observe]] entries. lines: JSON Lines, one such document on each non-empty line, each recorded as a run of its own as soon as it is read (with a service of lifetime cell, once the cell's service has stopped, so that each carries its peak memory), with the cell's group and conditions and the batch; recorded_at_ms is when the line was read unless the line gives its own. A line that is not valid JSON, or in which a pointer finds no value of its kind, is a run that did not pass, and the lines after it are still read. A command that exits other than 0, or runs past its time limit, adds one run that did not pass; the runs before it stay, also when it is interrupted. A prepare or cleanup that fails, and a command that prints no line, add one such run too. repeat and warmup count executions; warm-up lines are not recorded; prepare and cleanup run once per execution. No wall_time or peak_memory is recorded: they belong to the process, not to one run. At most {MAX_LINES} lines per execution and {MAX_LINE_BYTES} bytes per line; past either, the output stops being read and one run that did not pass names the limit. Not with copies, a service of lifetime run, http or a prediction. With a service of lifetime cell, one service serves the cell's lines, and its peak memory is recorded on each."),
             },
             "observe": {
                 "type": "array",
@@ -3085,11 +3091,14 @@ image = ["small"]
     }
 
     #[test]
-    fn lines_are_refused_with_copies_a_service_http_or_a_prediction_naming_both() {
+    fn lines_are_refused_with_copies_a_run_service_http_or_a_prediction_naming_both() {
         for (other, named) in [
             ("copies = 2\n".to_string(), "copies"),
             ("[grid]\ncopies = [1, 2]\n".to_string(), "copies"),
-            (SERVICE.replace("{model}", "x"), "[service]"),
+            (
+                format!("{}lifetime = \"run\"\n", SERVICE.replace("{model}", "x")),
+                "[service]",
+            ),
             ("http = { url = \"http://h.test\" }\n".to_string(), "http"),
             (PREDICTION.replace("{model}", "x"), "[[prediction]]"),
         ] {
@@ -3102,6 +3111,24 @@ image = ["small"]
             let one = format!("{BASE}output = \"one\"\n{other}");
             assert!(Spec::parse(&one).is_ok(), "{one}");
         }
+    }
+
+    #[test]
+    fn lines_are_read_with_a_service_of_lifetime_cell_and_refused_with_run() {
+        // One cell's service serves all of its lines, so the lines are the cell's runs.
+        let cell = format!(
+            "{BASE}output = \"lines\"\n{}",
+            SERVICE.replace("{model}", "x")
+        );
+        let parsed = Spec::parse(&cell).unwrap_or_else(|e| panic!("{cell}: {e}"));
+        assert!(parsed.has_lines());
+        assert!(parsed.service.is_some());
+        let run = format!("{cell}lifetime = \"run\"\n");
+        let error = Spec::parse(&run).unwrap_err();
+        assert!(
+            matches!(&error, SpecError::Invalid(detail) if detail.contains("lifetime run")),
+            "{run}: {error}"
+        );
     }
 
     const WITH_LINES: &str = r#"
@@ -3133,7 +3160,7 @@ model = ["small", "large"]
             format!("{BASE}output = \"lines\"\n[grid]\ncopies = [1]\n"),
             format!("{BASE}output = \"lines\"\nhttp = {{ url = \"http://h.test\" }}\n"),
             format!(
-                "{BASE}output = \"lines\"\n{}",
+                "{BASE}output = \"lines\"\n{}lifetime = \"run\"\n",
                 SERVICE.replace("{model}", "x")
             ),
             format!(
@@ -3146,6 +3173,14 @@ model = ["small", "large"]
             assert!(Spec::parse(&text).is_err(), "{text}");
             assert!(!validator.is_valid(&value), "the schema accepts {text}");
         }
+        // A service of lifetime cell serves the cell's lines, so the schema and the parser take it.
+        let text = format!(
+            "{BASE}output = \"lines\"\n{}lifetime = \"cell\"\n",
+            SERVICE.replace("{model}", "x")
+        );
+        let value = serde_json::to_value(toml::from_str::<toml::Table>(&text).unwrap()).unwrap();
+        assert!(Spec::parse(&text).is_ok(), "{text}");
+        assert!(validator.is_valid(&value), "the schema refuses {text}");
     }
 
     // ---- the workflow of ADR yufv ----

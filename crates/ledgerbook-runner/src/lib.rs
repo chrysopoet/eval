@@ -667,6 +667,15 @@ struct Keeping<'k> {
     at: (usize, usize, u32),
 }
 
+/// A run that a command printing lines gave, held until the cell's service has stopped, so that
+/// it carries the service's peak memory (ADR 23x5). `line` is the line's number, or none for a run
+/// that did not pass as a whole.
+struct Pending {
+    repetition: u32,
+    line: Option<usize>,
+    attempt: Attempt,
+}
+
 /// What one spec's runs share, read before the first run (ADR yufv).
 struct Shared {
     /// The conditions read at the start, and the runner's own: batch, order, seed.
@@ -720,7 +729,7 @@ impl Runner<'_> {
                 };
                 for warmup in 1..=spec.warmup {
                     if spec.has_lines() {
-                        self.lines(spec, cell, argv.as_deref(), None)?;
+                        self.lines(spec, cell, argv.as_deref(), 0, &mut |_| Ok(()))?;
                     } else {
                         self.go_steps(spec, cell, argv.as_deref(), service.as_ref())?;
                     }
@@ -730,16 +739,38 @@ impl Runner<'_> {
                     ));
                 }
                 let mut attempts = Vec::new();
+                // With a cell's service up, the runs of a command printing lines wait for its stop, as
+                // attempts do (ADR 23x5). Without one, each is kept as its line is read.
+                let deferred = matches!(service, Some(Bring::Up(_)) | Some(Bring::Down { .. }));
+                let mut found = Vec::new();
                 let mut failure = None;
                 for repetition in 1..=spec.repeat {
                     if spec.has_lines() {
-                        let keeping = Keeping {
-                            shared: &shared,
-                            store: &mut *store,
-                            progress: &mut *progress,
-                            at: (position, total, repetition),
+                        let outcome = if deferred {
+                            self.lines(spec, cell, argv.as_deref(), repetition, &mut |pending| {
+                                found.push(pending);
+                                Ok(())
+                            })
+                        } else {
+                            self.lines(spec, cell, argv.as_deref(), repetition, &mut |pending| {
+                                recorded.extend(self.keep_pending(
+                                    spec,
+                                    cell,
+                                    argv.as_deref(),
+                                    vec![pending],
+                                    None,
+                                    &shared,
+                                    &mut *store,
+                                    &mut *progress,
+                                    (position, total),
+                                )?);
+                                Ok(())
+                            })
                         };
-                        recorded.extend(self.lines(spec, cell, argv.as_deref(), Some(keeping))?);
+                        if let Err(error) = outcome {
+                            failure = Some(error);
+                            break;
+                        }
                         continue;
                     }
                     // Without a cell's service a run is recorded as soon as it ends. With one, its
@@ -792,6 +823,17 @@ impl Runner<'_> {
                         (position, total, repetition),
                     )?);
                 }
+                recorded.extend(self.keep_pending(
+                    spec,
+                    cell,
+                    argv.as_deref(),
+                    found,
+                    stopped,
+                    &shared,
+                    store,
+                    progress,
+                    (position, total),
+                )?);
                 if let Some(error) = failure {
                     return Err(error);
                 }
@@ -804,7 +846,7 @@ impl Runner<'_> {
             let (position, cell) = &chosen[index];
             let argv = spec.command_for(cell)?.map(to_os);
             if spec.has_lines() {
-                self.lines(spec, cell, argv.as_deref(), None)?;
+                self.lines(spec, cell, argv.as_deref(), 0, &mut |_| Ok(()))?;
             } else {
                 self.go_steps(spec, cell, argv.as_deref(), None)?;
             }
@@ -817,13 +859,21 @@ impl Runner<'_> {
             let (position, cell) = &chosen[index];
             let argv = spec.command_for(cell)?.map(to_os);
             if spec.has_lines() {
-                let keeping = Keeping {
-                    shared: &shared,
-                    store: &mut *store,
-                    progress: &mut *progress,
-                    at: (*position, total, repetition),
-                };
-                recorded.extend(self.lines(spec, cell, argv.as_deref(), Some(keeping))?);
+                // Each run is kept as soon as its line is read; an interruption keeps those before it.
+                self.lines(spec, cell, argv.as_deref(), repetition, &mut |pending| {
+                    recorded.extend(self.keep_pending(
+                        spec,
+                        cell,
+                        argv.as_deref(),
+                        vec![pending],
+                        None,
+                        &shared,
+                        &mut *store,
+                        &mut *progress,
+                        (*position, total),
+                    )?);
+                    Ok(())
+                })?;
                 continue;
             }
             let attempt = self.go_steps(spec, cell, argv.as_deref(), None)?;
@@ -911,29 +961,28 @@ impl Runner<'_> {
     }
 
     /// One execution of a command that prints a run on each line (ADR dz8c): its `prepare`, the
-    /// command, its `cleanup`. With `keep`, each line is recorded as a run as soon as sequester hands
-    /// it over, and one more run that did not pass is recorded when the execution failed, went past
-    /// a limit, printed no line, or its prepare or cleanup failed. Without `keep`, a warm-up,
-    /// nothing is recorded. An interruption keeps what was recorded and stops the spec.
+    /// command, its `cleanup`. Each line is given to `sink` as a run as soon as sequester hands it
+    /// over, and one more run that did not pass is given when the execution failed, went past a
+    /// limit, printed no line, or its prepare or cleanup failed. A run that `sink` refuses stops
+    /// the giving; its error is returned once the command has ended.
     fn lines(
         &self,
         spec: &Spec,
         cell: &Cell,
         argv: Option<&[OsString]>,
-        mut keep: Option<Keeping<'_>>,
-    ) -> Result<Vec<RecordedRun>, RunnerError> {
+        repetition: u32,
+        sink: &mut dyn FnMut(Pending) -> Result<(), RunnerError>,
+    ) -> Result<(), RunnerError> {
         if (self.interrupted)() {
             return Err(RunnerError::Interrupted);
         }
-        // A spec with lines has a command: it has no service, the only thing that runs without one.
+        // A cell without a command prints no lines.
         let Some(argv) = argv else {
-            return Ok(Vec::new());
+            return Ok(());
         };
         let env = spec.env_for(cell)?;
         let mut reasons = Vec::new();
-        let mut recorded = Vec::new();
-        // A run that cannot be stored stops the recording; the error is returned once the command
-        // has ended.
+        // A run that `sink` refuses stops the giving; the error is returned once the command ended.
         let mut failure = None;
         let prepared = match spec.prepare_for(cell)? {
             Some(prepare) => self.step("prepare", prepare, &env, spec.timeout)?,
@@ -946,12 +995,15 @@ impl Runner<'_> {
                 let mut any_line = false;
                 let mut each = |number: usize, text: &[u8]| {
                     any_line = true;
-                    let (Some(keeping), None) = (keep.as_mut(), &failure) else {
-                        return;
-                    };
-                    match self.keep_line(spec, cell, argv, keeping, number, text) {
-                        Ok(run) => recorded.push(run),
-                        Err(error) => failure = Some(error),
+                    if failure.is_none() {
+                        let pending = Pending {
+                            repetition,
+                            line: Some(number),
+                            attempt: self.line_attempt(spec, number, text),
+                        };
+                        if let Err(error) = sink(pending) {
+                            failure = Some(error);
+                        }
                     }
                 };
                 let executed = Start::from_argv(argv)
@@ -998,27 +1050,22 @@ impl Runner<'_> {
         if let Some(cleanup) = spec.cleanup_for(cell)? {
             reasons.extend(self.step("cleanup", cleanup, &env, spec.timeout)?);
         }
-        if let (Some(keeping), false) = (keep, reasons.is_empty()) {
-            let attempt = Attempt::not_run(reasons.join("; "), vec![]);
-            recorded.push(self.keep_as(spec, cell, Some(argv), attempt, keeping, None)?);
+        if !reasons.is_empty() {
+            sink(Pending {
+                repetition,
+                line: None,
+                attempt: Attempt::not_run(reasons.join("; "), vec![]),
+            })?;
         }
-        Ok(recorded)
+        Ok(())
     }
 
-    /// Records one line of a command that prints a run on each line, as the run it is or as a run
-    /// that did not pass, naming the line (ADR dz8c).
-    fn keep_line(
-        &self,
-        spec: &Spec,
-        cell: &Cell,
-        argv: &[OsString],
-        keeping: &mut Keeping<'_>,
-        number: usize,
-        text: &[u8],
-    ) -> Result<RecordedRun, RunnerError> {
+    /// The attempt of one line of a command that prints a run on each line, as the run it is or as
+    /// a run that did not pass, naming the line (ADR dz8c).
+    fn line_attempt(&self, spec: &Spec, number: usize, text: &[u8]) -> Attempt {
         let printed = read_output(spec, text, (self.clock)());
         let recorded_at_ms = printed.as_ref().ok().map(|printed| printed.recorded_at_ms);
-        let attempt = Attempt {
+        Attempt {
             elapsed: None,
             peak_memory: None,
             tree_peak_footprint: None,
@@ -1031,14 +1078,50 @@ impl Runner<'_> {
             predictions: vec![],
             copies: None,
             recorded_at_ms,
-        };
-        let reborrowed = Keeping {
-            shared: keeping.shared,
-            store: &mut *keeping.store,
-            progress: &mut *keeping.progress,
-            at: keeping.at,
-        };
-        self.keep_as(spec, cell, Some(argv), attempt, reborrowed, Some(number))
+        }
+    }
+
+    /// Records the runs that a command printing lines gave, in the order they were given. A cell's
+    /// service, when it has one, is stopped by now, and its stop is the peak memory of each run
+    /// (ADR 23x5).
+    #[allow(clippy::too_many_arguments)]
+    fn keep_pending(
+        &self,
+        spec: &Spec,
+        cell: &Cell,
+        argv: Option<&[OsString]>,
+        found: Vec<Pending>,
+        service: Option<Stopped>,
+        shared: &Shared,
+        store: &mut dyn RunStore,
+        progress: &mut dyn FnMut(&str),
+        (position, total): (usize, usize),
+    ) -> Result<Vec<RecordedRun>, RunnerError> {
+        let mut recorded = Vec::new();
+        for Pending {
+            repetition,
+            line,
+            mut attempt,
+        } in found
+        {
+            if service.is_some() {
+                attempt.service = service;
+            }
+            recorded.push(self.keep_as(
+                spec,
+                cell,
+                argv,
+                attempt,
+                Keeping {
+                    shared,
+                    store: &mut *store,
+                    progress: &mut *progress,
+                    at: (position, total, repetition),
+                },
+                line,
+            )?);
+        }
+        Ok(recorded)
     }
 
     /// What runs once before the first run (ADR yufv): the source's conditions, the spec's
@@ -2737,6 +2820,35 @@ mod tests {
         let recorded =
             run_with_http(&spec_with_service("cell"), &program, &http, &mut store).unwrap();
         assert!(recorded.iter().all(|run| run.passed));
+    }
+
+    #[test]
+    fn lines_with_a_cell_service_are_kept_after_it_stops_with_its_peak_memory() {
+        let text = format!(
+            "spec = 1\nmeasurement = \"cases\"\ncommand = [\"run-cases\", \"{{model}}\"]\ntimeout = \"10m\"\nrepeat = 2\noutput = \"lines\"\ngroup = \"g\"\n[grid]\nmodel = [\"a\"]\n{SERVICE}lifetime = \"cell\"\n"
+        );
+        let program = Scripted {
+            replies: Mutex::new(vec![ok(OUTPUT), ok(OUTPUT)].into()),
+            ..Scripted::default()
+        };
+        let mut store = InMemoryStore::default();
+        let recorded = runner_with(&program, &FixedHttp(200))
+            .run(
+                &Spec::parse(&text).expect("a valid spec"),
+                &mut store,
+                &mut |_| {},
+            )
+            .unwrap();
+        assert_eq!(recorded.len(), 2);
+        assert!(recorded.iter().all(|run| run.passed));
+        // The service is started once for the cell, and stopped after its command's runs.
+        assert_eq!(program.events(), ["start srv a", "run", "run", "stop"]);
+        for run in &recorded {
+            assert!(
+                observation(&store, run.id, SERVICE_PEAK_MEMORY).is_some(),
+                "a line run recorded while its service was up has no peak memory"
+            );
+        }
     }
 
     #[test]

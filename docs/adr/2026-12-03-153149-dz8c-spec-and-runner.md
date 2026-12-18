@@ -83,7 +83,7 @@ A spec reads its command's standard output in one of four ways.
   - `repeat` and `warmup` count executions of the command. Lines of a warm-up execution are not recorded. `prepare` and `cleanup` run once for each execution, not for each line.
   - The process's own time and memory are not recorded for a line, since they are not true of one of its runs. A command that wants a time for each run prints it as an observation of its own.
   - **Limits:** 10,000 lines for each execution, and a line of at most 1 MiB. A command that goes past either stops being read and gets the run that did not pass, with the limit named. The limits are in `schema`.
-  - `spec check` refuses `"lines"` with `copies`, `service`, `http` or a `[[prediction]]` (`spec_invalid`, naming both), since each of those gives meaning to one execution, one run.
+  - `spec check` refuses `"lines"` with `copies`, a `service` of lifetime `run`, `http` or a `[[prediction]]` (`spec_invalid`, naming both), since each of those gives meaning to one execution, one run. A `service` of lifetime `cell` serves every line of its cell, so its lines are the cell's runs; each is recorded once the service has stopped, with its peak memory (ADR 23x5).
   - The runner reads the lines, so a product that uses the libraries gets the same runs. A parser of another program's output never panics on any bytes.
 - **`output = "none"`: the output is not read.** It is discarded as it comes, so a command that prints a great deal holds no memory.
   - A run passes when the command exits 0 within its time limit. It holds what the runner records: `wall_time`, `peak_memory` and `passed`, with copies their combined forms, and the timings of an `http` request when the spec has one.
@@ -138,7 +138,7 @@ Each has its own code. Exit 1 is for a program the measurement depends on that f
 - A broken command fills the store with failed runs. `spec check` and the group summary show them.
 - A spec depends on the shape of another program's output. That shape is the program's interface, versioned with it.
 - A run's time can come from outside, so the newest run is the one measured last, not always the one recorded last.
-- A many-run command has no wall time or peak memory in the store. A measurement that needs them for the whole command keeps a second spec with `output = "one"`. A spec with `"lines"` cannot also use copies, a service, `http` or predictions.
+- A many-run command has no wall time or peak memory in the store. A measurement that needs them for the whole command keeps a second spec with `output = "one"`. A spec with `"lines"` cannot also use copies, a service of lifetime `run`, `http` or predictions; with a service of lifetime `cell` its lines are the cell's runs.
 - A command given `"none"` by mistake, when it does print a run, loses its observations without an error.
 - `NAME_sum` of memory peaks is an upper bound of the memory held at one time: each copy's peak is exact, but the peaks need not coincide. A copy that cannot print a run needs a wrapper that does.
 
