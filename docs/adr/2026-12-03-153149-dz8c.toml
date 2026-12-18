@@ -103,8 +103,8 @@ check = "test crates/ledgerbook-runner/src/lib.rs::a_failed_execution_keeps_its_
 
 [[claim]]
 id = "c21"
-text = "output = \"lines\" is refused with copies, service, http or a prediction"
-check = "test crates/ledgerbook-cli/tests/cli.rs::spec_check_refuses_lines_with_copies_a_service_http_or_a_prediction"
+text = "output = \"lines\" is refused with copies, a service of lifetime run, http or a prediction, and read with a service of lifetime cell"
+check = "test crates/ledgerbook-cli/tests/cli.rs::spec_check_refuses_lines_with_copies_a_run_service_http_or_a_prediction"
 
 [[claim]]
 id = "c22"
@@ -145,3 +145,13 @@ check = "test crates/ledgerbook-json/src/lib.rs::a_time_that_is_not_whole_millis
 id = "c29"
 text = "The schema refuses every time the reader refuses"
 check = "test crates/ledgerbook-json/tests/properties.rs::the_schema_refuses_a_time_the_reader_refuses"
+
+[[claim]]
+id = "c30"
+text = "With a service of lifetime cell, the runs of a lines command are recorded after the service stops, each with its peak memory"
+check = "test crates/ledgerbook-runner/src/lib.rs::lines_with_a_cell_service_are_kept_after_it_stops_with_its_peak_memory"
+
+[[claim]]
+id = "c31"
+text = "A lines command with no service records each run as its line is read"
+check = "test crates/ledgerbook-runner/src/lib.rs::each_line_is_recorded_as_a_run_as_soon_as_it_is_read"

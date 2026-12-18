@@ -1394,7 +1394,7 @@ fn spec_run_with_lines_records_a_run_for_each_line() {
 }
 
 #[test]
-fn spec_check_refuses_lines_with_copies_a_service_http_or_a_prediction() {
+fn spec_check_refuses_lines_with_copies_a_run_service_http_or_a_prediction() {
     let dir = spec_dir("lines-refused");
     let store = Store::new("spec-lines-refused");
     let script = write_script(&dir, "ok", COLD_LOAD, 0);
@@ -1402,7 +1402,7 @@ fn spec_check_refuses_lines_with_copies_a_service_http_or_a_prediction() {
         ("copies", "copies = 2"),
         (
             "service",
-            "[service]\ncommand = ['server']\nready = \"http://127.0.0.1:1/\"\nready_timeout = \"1s\"",
+            "[service]\ncommand = ['server']\nready = \"http://127.0.0.1:1/\"\nready_timeout = \"1s\"\nlifetime = \"run\"",
         ),
         ("http", "http = { url = \"http://127.0.0.1:1/\" }"),
         (
