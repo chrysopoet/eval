@@ -20,3 +20,13 @@ check = "test crates/ledgerbook-cli/tests/cli.rs::summary_requires_a_median_at_m
 id = "c4"
 text = "compare --tolerance with --require-not-worse exits 0 within the tolerance and 3 beyond it; without --require-not-worse, or not above 0, it is a usage error"
 check = "test crates/ledgerbook-cli/tests/cli.rs::compare_allows_a_tolerance_with_require_not_worse"
+
+[[claim]]
+id = "c5"
+text = "A median bound on a memory size without a unit is refused as unit_required, one with a unit is converted to the observation's unit, and a unit that does not convert is refused as unit_mismatch"
+check = "test crates/ledgerbook/src/summary.rs::a_median_bound_on_a_memory_size_needs_a_unit_and_is_converted"
+
+[[claim]]
+id = "c6"
+text = "summary --require-median-at-most takes NUMBER with a unit, exits 2 with unit_required or unit_mismatch, and a bound in bytes against figures in MiB is judged in MiB"
+check = "test crates/ledgerbook-cli/tests/cli.rs::a_median_bound_on_a_memory_size_needs_its_unit"

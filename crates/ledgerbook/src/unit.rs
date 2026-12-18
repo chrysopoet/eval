@@ -17,6 +17,11 @@ fn bytes_in(unit: &str) -> Option<f64> {
         .map(|(_, bytes)| *bytes)
 }
 
+/// Whether `unit` is a memory unit.
+pub fn is_memory(unit: &str) -> bool {
+    bytes_in(unit).is_some()
+}
+
 /// Whether a number in unit `from` can be given in unit `to`: the units are the same, or both are
 /// memory units.
 pub fn convertible(from: &str, to: &str) -> bool {

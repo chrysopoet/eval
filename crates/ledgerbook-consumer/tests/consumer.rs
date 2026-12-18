@@ -14,7 +14,7 @@ use ledgerbook::domain::{Observation, RunData, Value};
 use ledgerbook::store::{record, Filter, RunStore};
 use ledgerbook::summary::{
     check_median_at_most, check_one_value, check_passed, compare_groups, compare_numbers,
-    not_worse_within, summarise, GroupComparison, Runs, Side,
+    not_worse_within, summarise, Bound, GroupComparison, Runs, Side,
 };
 use ledgerbook_run::machine_conditions;
 use ledgerbook_runner::Runner;
@@ -244,9 +244,13 @@ fn a_program_checks_through_the_library_a_bound_on_a_median_and_a_tolerance() {
     }
     let runs = store.list(&Filter::default()).expect("list the runs");
     let groups = summarise(&runs, "read_ms", Runs::Passed).expect("summarise");
-    assert!(check_median_at_most(&groups, "read_ms", 121.0).unwrap().met);
+    assert!(
+        check_median_at_most(&groups, "read_ms", &Bound::number(121.0))
+            .unwrap()
+            .met
+    );
     assert_eq!(
-        check_median_at_most(&groups, "read_ms", 110.0)
+        check_median_at_most(&groups, "read_ms", &Bound::number(110.0))
             .unwrap()
             .over,
         ["image"]

@@ -850,31 +850,72 @@ pub struct MedianBoundCheck {
     pub met: bool,
 }
 
+/// A bound on a median: a number, and the unit it is written in. Without a unit it is in the
+/// observation's own unit, which is allowed only where a wrong guess cannot go unseen (see
+/// [`check_median_at_most`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bound {
+    /// The number.
+    pub value: f64,
+    /// The unit the number is written in, such as `MiB`, or `None`.
+    pub unit: Option<String>,
+}
+
+impl Bound {
+    /// A bound in the observation's own unit.
+    pub fn number(value: f64) -> Self {
+        Self { value, unit: None }
+    }
+
+    /// A bound written in `unit`.
+    pub fn in_unit(value: f64, unit: &str) -> Self {
+        Self {
+            value,
+            unit: Some(unit.to_string()),
+        }
+    }
+}
+
 /// Checks that the median of `observation` is at most `bound` in every group of `groups` that has
 /// figures of it. The groups are those [`summarise`] gives for the observation. An observation of
 /// flags, text or predictions is refused as [`SummaryError::NotNumeric`]: only numbers have a
 /// median in their unit.
+///
+/// A bound with a unit is converted to the observation's unit ([`crate::unit`]); a unit that does
+/// not convert is refused as [`SummaryError::UnitMismatch`]. A bound without a unit is in the
+/// observation's unit, except for a memory size, which is refused as
+/// [`SummaryError::UnitRequired`]: a bound in bytes against a figure in MiB is always met. The
+/// check's `bound` is in the observation's unit.
 pub fn check_median_at_most(
     groups: &[GroupSummary],
     observation: &str,
-    bound: f64,
+    bound: &Bound,
 ) -> Result<MedianBoundCheck, SummaryError> {
     let mut counted = 0;
     let mut over = Vec::new();
+    let mut in_unit = bound.value;
     for group in groups {
         if group.flags.is_some() || group.texts.is_some() || group.predicted.is_some() {
             return Err(SummaryError::NotNumeric(observation.to_string()));
         }
         if let Some(numbers) = &group.number {
+            in_unit = match &bound.unit {
+                Some(unit) => crate::unit::convert(bound.value, unit, &numbers.unit)
+                    .ok_or_else(|| SummaryError::UnitMismatch(observation.to_string()))?,
+                None if crate::unit::is_memory(&numbers.unit) => {
+                    return Err(SummaryError::UnitRequired(observation.to_string()));
+                }
+                None => bound.value,
+            };
             counted += 1;
-            if numbers.spread.median > bound {
+            if numbers.spread.median > in_unit {
                 over.push(group.key.clone());
             }
         }
     }
     Ok(MedianBoundCheck {
         observation: observation.to_string(),
-        bound,
+        bound: in_unit,
         groups: counted,
         met: counted > 0 && over.is_empty(),
         over,
@@ -1793,27 +1834,73 @@ mod tests {
             run_with(7, "none", Some(true), vec![]),
         ];
         let groups = summarise(&runs, "prompt_ms", Runs::Passed).unwrap();
-        let at = check_median_at_most(&groups, "prompt_ms", 22.0).unwrap();
+        let at = check_median_at_most(&groups, "prompt_ms", &Bound::number(22.0)).unwrap();
         assert_eq!(
             (at.groups, at.met, at.over.len()),
             (2, true, 0),
             "the bound itself is met"
         );
-        let under = check_median_at_most(&groups, "prompt_ms", 21.0).unwrap();
+        let under = check_median_at_most(&groups, "prompt_ms", &Bound::number(21.0)).unwrap();
         assert!(!under.met);
         assert_eq!(under.over, ["slow"]);
-        let nothing = check_median_at_most(&[], "prompt_ms", 1.0).unwrap();
+        let nothing = check_median_at_most(&[], "prompt_ms", &Bound::number(1.0)).unwrap();
         assert!(!nothing.met, "no group with figures never meets a bound");
         let flags = summarise(&runs, PASSED, Runs::Passed).unwrap();
         assert_eq!(
-            check_median_at_most(&flags, PASSED, 1.0),
+            check_median_at_most(&flags, PASSED, &Bound::number(1.0)),
             Err(SummaryError::NotNumeric(PASSED.into()))
         );
         let predicted = [run_with(8, "p", None, vec![memory(10.0, 11.0)])];
         let predicted = summarise(&predicted, "memory", Runs::Passed).unwrap();
         assert_eq!(
-            check_median_at_most(&predicted, "memory", 1.0),
+            check_median_at_most(&predicted, "memory", &Bound::number(1.0)),
             Err(SummaryError::NotNumeric("memory".into()))
+        );
+    }
+
+    #[test]
+    fn a_median_bound_on_a_memory_size_needs_a_unit_and_is_converted() {
+        let mib = |value: f64| Observation {
+            name: "peak".into(),
+            value: Value::Number {
+                value,
+                unit: "MiB".into(),
+                better: Direction::LowerIsBetter,
+            },
+        };
+        let runs = [run_with(1, "g", Some(true), vec![mib(13_699.0)])];
+        let groups = summarise(&runs, "peak", Runs::Passed).unwrap();
+        let bound = |bound: Bound| check_median_at_most(&groups, "peak", &bound);
+
+        // The bug: 19069665280 as a bare number was always met against figures in MiB.
+        assert_eq!(
+            bound(Bound::number(19_069_665_280.0)),
+            Err(SummaryError::UnitRequired("peak".into()))
+        );
+        let in_bytes = bound(Bound::in_unit(19_069_665_280.0, "bytes")).unwrap();
+        assert_eq!((in_bytes.met, in_bytes.bound), (true, 18_186.25));
+        let small_bytes = bound(Bound::in_unit(1_048_576.0 * 13_000.0, "bytes")).unwrap();
+        assert!(!small_bytes.met, "a bound in bytes is now able to fail");
+        assert_eq!(small_bytes.over, ["g"]);
+        let gib = bound(Bound::in_unit(12.0, "GiB")).unwrap();
+        assert_eq!((gib.met, gib.bound), (false, 12_288.0));
+        assert!(bound(Bound::in_unit(13_699.0, "MiB")).unwrap().met);
+        assert_eq!(
+            bound(Bound::in_unit(1.0, "ms")),
+            Err(SummaryError::UnitMismatch("peak".into()))
+        );
+
+        // A unit that is not a memory unit keeps its bare bound.
+        let times = [run_with(2, "t", Some(true), vec![ms(5.0)])];
+        let times = summarise(&times, "prompt_ms", Runs::Passed).unwrap();
+        assert!(
+            check_median_at_most(&times, "prompt_ms", &Bound::number(5.0))
+                .unwrap()
+                .met
+        );
+        assert_eq!(
+            check_median_at_most(&times, "prompt_ms", &Bound::in_unit(5.0, "MiB")),
+            Err(SummaryError::UnitMismatch("prompt_ms".into()))
         );
     }
 

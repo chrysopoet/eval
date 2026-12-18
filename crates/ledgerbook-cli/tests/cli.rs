@@ -3918,6 +3918,45 @@ fn summary_requires_a_median_at_most_a_bound() {
 }
 
 #[test]
+fn a_median_bound_on_a_memory_size_needs_its_unit() {
+    // A figure in MiB: a bound of 19069665280 meant as bytes was always met.
+    let store = Store::new("require-median-unit");
+    let run = r#"{"measurement":"mem","group":"g","observations":[{"name":"peak","kind":"number","value":13699.0,"unit":"MiB","better":"lower"}]}"#;
+    assert!(store.run(&["record"], run).status.success());
+    let bounded = |bound: &str| {
+        store.run(
+            &[
+                "--json",
+                "summary",
+                "--measurement",
+                "mem",
+                "--require-median-at-most",
+                bound,
+            ],
+            "",
+        )
+    };
+    let code_of = |out: &Output| json_of(&stderr(out))["error"]["code"].clone();
+
+    let bare = bounded("peak=19069665280");
+    assert_eq!(code(&bare), Some(2), "{bare:?}");
+    assert_eq!(code_of(&bare), "unit_required");
+
+    let met = bounded("peak=19069665280bytes");
+    assert_eq!(code(&met), Some(0), "{}", stderr(&met));
+    let answer: serde_json::Value = serde_json::from_slice(&met.stdout).unwrap();
+    assert_eq!(answer["required"]["median_at_most"]["bound"], 18186.25);
+
+    let unmet = bounded("peak=12GiB");
+    assert_eq!(code(&unmet), Some(3), "{unmet:?}");
+    assert_eq!(code(&bounded("peak=13700MiB")), Some(0));
+
+    let wrong = bounded("peak=5ms");
+    assert_eq!(code(&wrong), Some(2));
+    assert_eq!(code_of(&wrong), "unit_mismatch");
+}
+
+#[test]
 fn compare_allows_a_tolerance_with_require_not_worse() {
     // slow (median 11) is worse than fast (median 2) by 450 % of fast's median.
     let store = store_for_required("require-tolerance");
