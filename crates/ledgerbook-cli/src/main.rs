@@ -24,7 +24,7 @@ use ledgerbook::summary::{self, GroupSummary, Runs, Side};
 use ledgerbook_json as json;
 use ledgerbook_run::{machine_conditions, machine_details};
 use ledgerbook_runner::{Runner, RunnerError};
-use ledgerbook_spec::{sha256_hex, Spec};
+use ledgerbook_spec::{sha256_hex, Spec, SpecError};
 use ledgerbook_sqlite::SqliteStore;
 use sequester_process::System;
 
@@ -1010,6 +1010,10 @@ enum SpecAction {
     Check {
         /// The spec file (TOML).
         file: PathBuf,
+        /// Only the cell named NAME, its group, with its whole grid of repeats. Repeatable. A name
+        /// no cell has is refused, and the error lists the names there are.
+        #[arg(long = "cell", value_name = "NAME")]
+        cell: Vec<String>,
     },
     /// Run every cell of a spec and record every run, as one batch.
     ///
@@ -1031,6 +1035,10 @@ enum SpecAction {
         /// Start the run as a process of its own and return; `ledgerbook status` follows it.
         #[arg(long)]
         background: bool,
+        /// Only the cell named NAME, its group, with its whole grid of repeats. Repeatable, so
+        /// `--cell A --cell B` runs both. A name no cell has is refused before anything runs.
+        #[arg(long = "cell", value_name = "NAME")]
+        cell: Vec<String>,
     },
 }
 
@@ -1051,13 +1059,13 @@ fn spec_command(
     db: Option<&Path>,
 ) -> Result<Answer, CliError> {
     match action {
-        SpecAction::Check { file } => {
+        SpecAction::Check { file, cell } => {
             let (spec, _) = load_spec(&file)?;
             let described = spec
-                .cells()?
+                .cells_named(&cell)?
                 .iter()
-                .map(|cell| spec.describe(cell))
-                .collect::<Result<Vec<_>, _>>()?;
+                .map(|(position, cell)| Ok((*position, spec.describe(cell)?)))
+                .collect::<Result<Vec<_>, SpecError>>()?;
             Ok(output::spec_checked(
                 &spec.measurement,
                 spec.warmup,
@@ -1069,17 +1077,22 @@ fn spec_command(
         SpecAction::Run {
             file,
             background: true,
+            cell,
         } => {
-            load_spec(&file)?;
+            let (spec, _) = load_spec(&file)?;
+            spec.cells_named(&cell)?;
             let (store, _hold) = store_file(db.map(Path::to_path_buf))?;
-            let job = jobs::start(&jobs::dir(&store), &store, &file)?;
+            let job = jobs::start(&jobs::dir(&store), &store, &file, &cell)?;
             Ok(output::job_started(&job))
         }
         SpecAction::Run {
             file,
             background: false,
+            cell,
         } => {
             let (spec, text) = load_spec(&file)?;
+            // A name no cell has is refused before the batch is announced.
+            spec.cells_named(&cell)?;
             let mut store = open()?;
             // The clock is read once here, so a clock that cannot be read is reported, not hidden.
             now_ms()?;
@@ -1107,7 +1120,7 @@ fn spec_command(
             };
             eprintln!("batch {batch}");
             let recorded = runner
-                .run(&spec, &mut store, &mut |line| eprintln!("{line}"))
+                .run_cells(&spec, &cell, &mut store, &mut |line| eprintln!("{line}"))
                 .map_err(runner_error)?;
             Ok(output::spec_run(&recorded, &batch))
         }

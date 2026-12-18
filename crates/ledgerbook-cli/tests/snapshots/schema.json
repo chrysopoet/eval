@@ -41,6 +41,7 @@
                 "spec_placeholder",
                 "spec_too_large",
                 "spec_name_clash",
+                "no_such_cell",
                 "spec_unreadable",
                 "service_not_started",
                 "setup_failed",
@@ -62,7 +63,7 @@
               ]
             },
             "known": {
-              "description": "For unknown_measurement, unknown_observation and no_such_group only: the names that are there, sorted, to choose from.",
+              "description": "For unknown_measurement, unknown_observation, no_such_group and no_such_cell only: the names that are there, sorted, to choose from.",
               "items": {
                 "type": "string"
               },
@@ -515,6 +516,11 @@
           "items": {
             "additionalProperties": false,
             "properties": {
+              "cell": {
+                "description": "The cell's position in the spec's grid, as spec run records it in each run's cell. With --cell, the cells that are left keep their positions.",
+                "minimum": 1,
+                "type": "integer"
+              },
               "cleanup": {
                 "anyOf": [
                   {
@@ -616,6 +622,7 @@
               }
             },
             "required": [
+              "cell",
               "params",
               "group",
               "command",

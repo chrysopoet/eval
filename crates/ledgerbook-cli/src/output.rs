@@ -476,7 +476,7 @@ pub fn spec_checked(
     warmup: u32,
     repeat: u32,
     output: Output,
-    cells: Vec<Json>,
+    cells: Vec<(usize, Json)>,
 ) -> Answer {
     let what = match output {
         Output::One => "recorded runs",
@@ -487,7 +487,7 @@ pub fn spec_checked(
         "{measurement}: {} cells, {warmup} warm-up and {repeat} {what} each\n",
         cells.len()
     );
-    for (index, cell) in cells.iter().enumerate() {
+    for (position, cell) in &cells {
         let params: Vec<String> = cell["params"]
             .as_object()
             .map(|map| {
@@ -502,12 +502,20 @@ pub fn spec_checked(
             .map_or(String::new(), |copies| format!("\tcopies {copies}"));
         let _ = writeln!(
             text,
-            "cell {}: {}\tgroup {group}{copies}",
-            index + 1,
+            "cell {position}: {}\tgroup {group}{copies}",
             params.join(" ")
         );
     }
     let recorded = (output != Output::Lines).then(|| u64::from(repeat) * cells.len() as u64);
+    // A cell's `cell` is its position in the spec's grid, as `spec run` records it, so a subset
+    // chosen with `--cell` keeps the numbers the runs have.
+    let cells: Vec<Json> = cells
+        .into_iter()
+        .map(|(position, mut cell)| {
+            cell["cell"] = json!(position);
+            cell
+        })
+        .collect();
     Answer {
         text,
         json: json!({

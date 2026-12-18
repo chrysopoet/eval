@@ -4,7 +4,7 @@ The runner: it runs every cell of a [spec](../ledgerbook-spec/README.md), reads 
 
 ## What a run does
 
-For each cell, in grid order: the warm-up runs (nothing is recorded), then the recorded runs. Each recorded run is stored as soon as it ends, so an interruption keeps the runs before it.
+For each cell, in grid order: the warm-up runs (nothing is recorded), then the recorded runs. Each recorded run is stored as soon as it ends, so an interruption keeps the runs before it. `run_cells` does the same for the cells named by its `names` (every cell when it is empty): a name no cell has is refused before anything runs, and each chosen cell keeps its grid position, which its runs record as `cell`.
 
 A run is, in order: its predictors, its service (with `lifetime = "run"`), its command, its request, the stop of its service, and its record ([ADR 23x5](../../docs/adr/2026-12-03-153149-23x5-services-observers-and-predictions.md)). A request with `body_file` reads the file when it is sent, relative to the current folder, up to `MAX_BODY_FILE` (64 MiB), and sends its bytes as they are. A spec without a command skips the command: the request is sent once the service is ready. With `[[observe]]` entries, the command's output is read by `read_observations` of the spec, as any JSON document, and each entry's value is recorded where a printed run's observations would be; the output gives no conditions ([ADR dz8c](../../docs/adr/2026-12-03-153149-dz8c-spec-and-runner.md)).
 

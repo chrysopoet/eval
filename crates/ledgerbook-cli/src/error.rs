@@ -159,6 +159,7 @@ error_codes! {
     CliError::Spec(SpecError::Placeholder(_)) => "spec_placeholder", CliError::Spec(SpecError::Placeholder("x".into()));
     CliError::Spec(SpecError::TooLarge(_)) => "spec_too_large", CliError::Spec(SpecError::TooLarge(1001));
     CliError::Spec(SpecError::NameClash(_)) => "spec_name_clash", CliError::Spec(SpecError::NameClash("x".into()));
+    CliError::Spec(SpecError::NoSuchCell(..)) => "no_such_cell", CliError::Spec(SpecError::NoSuchCell("x".into(), vec![]));
     CliError::SpecUnreadable(..) => "spec_unreadable", CliError::SpecUnreadable("x".into(), io::Error::other("x"));
     CliError::ServiceNotStarted(_) => "service_not_started", CliError::ServiceNotStarted(sequester::Error::Machine(io::Error::other("x")));
     CliError::SetupFailed(_) => "setup_failed", CliError::SetupFailed("x".into());
@@ -267,7 +268,8 @@ impl CliError {
         match self {
             Self::NoSuchGroup(_, known)
             | Self::UnknownMeasurement(_, known)
-            | Self::UnknownObservation(_, _, known) => Some(known),
+            | Self::UnknownObservation(_, _, known)
+            | Self::Spec(SpecError::NoSuchCell(_, known)) => Some(known),
             _ => None,
         }
     }

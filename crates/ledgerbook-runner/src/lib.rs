@@ -683,9 +683,22 @@ impl Runner<'_> {
         store: &mut dyn RunStore,
         progress: &mut dyn FnMut(&str),
     ) -> Result<Vec<RecordedRun>, RunnerError> {
+        self.run_cells(spec, &[], store, progress)
+    }
+
+    /// Runs the cells named by `names` (ADR uehp), or every cell when `names` is empty, as `run`
+    /// does. A cell keeps its place in the grid: its runs record it as `cell`, and progress counts
+    /// it among all the cells. A name no cell has is refused before anything runs.
+    pub fn run_cells(
+        &self,
+        spec: &Spec,
+        names: &[String],
+        store: &mut dyn RunStore,
+        progress: &mut dyn FnMut(&str),
+    ) -> Result<Vec<RecordedRun>, RunnerError> {
         check(spec)?;
-        let cells = spec.cells()?;
-        let total = cells.len();
+        let chosen = spec.cells_named(names)?;
+        let total = spec.cells()?.len();
         let order = match spec.order {
             SpecOrder::Cells => Order::Cells,
             SpecOrder::Interleaved => Order::Interleaved,
@@ -696,8 +709,8 @@ impl Runner<'_> {
         let shared = self.start(spec, order)?;
         let mut recorded = Vec::new();
         if order == Order::Cells {
-            for (index, cell) in cells.iter().enumerate() {
-                let position = index + 1;
+            for (position, cell) in &chosen {
+                let position = *position;
                 let argv = spec.command_for(cell)?.map(to_os);
                 // With a cell lifetime the service is up for the whole cell. Its runs are recorded
                 // after it has stopped, so that each carries the service's peak memory (ADR 23x5).
@@ -787,28 +800,28 @@ impl Runner<'_> {
         }
         // Round by round (ADR yufv): the warm-up rounds, then the recorded ones. A service lives for
         // one run here, since a spec with a cell's service needs the cells order.
-        for (index, warmup) in run_order(cells.len(), spec.warmup, order) {
-            let argv = spec.command_for(&cells[index])?.map(to_os);
+        for (index, warmup) in run_order(chosen.len(), spec.warmup, order) {
+            let (position, cell) = &chosen[index];
+            let argv = spec.command_for(cell)?.map(to_os);
             if spec.has_lines() {
-                self.lines(spec, &cells[index], argv.as_deref(), None)?;
+                self.lines(spec, cell, argv.as_deref(), None)?;
             } else {
-                self.go_steps(spec, &cells[index], argv.as_deref(), None)?;
+                self.go_steps(spec, cell, argv.as_deref(), None)?;
             }
             progress(&format!(
-                "cell {}/{total} warm-up {warmup}/{}",
-                index + 1,
+                "cell {position}/{total} warm-up {warmup}/{}",
                 spec.warmup
             ));
         }
-        for (index, repetition) in run_order(cells.len(), spec.repeat, order) {
-            let cell = &cells[index];
+        for (index, repetition) in run_order(chosen.len(), spec.repeat, order) {
+            let (position, cell) = &chosen[index];
             let argv = spec.command_for(cell)?.map(to_os);
             if spec.has_lines() {
                 let keeping = Keeping {
                     shared: &shared,
                     store: &mut *store,
                     progress: &mut *progress,
-                    at: (index + 1, total, repetition),
+                    at: (*position, total, repetition),
                 };
                 recorded.extend(self.lines(spec, cell, argv.as_deref(), Some(keeping))?);
                 continue;
@@ -822,7 +835,7 @@ impl Runner<'_> {
                 &shared,
                 store,
                 progress,
-                (index + 1, total, repetition),
+                (*position, total, repetition),
             )?);
         }
         Ok(recorded)
@@ -2244,6 +2257,44 @@ mod tests {
             recorded.iter().map(|run| run.cell).collect::<Vec<_>>(),
             [1, 1, 2, 2]
         );
+    }
+
+    #[test]
+    fn only_the_named_cell_runs_and_it_keeps_its_grid_position() {
+        let parsed = spec("");
+        let group = parsed
+            .group_for(&parsed.cells().unwrap()[1])
+            .unwrap()
+            .unwrap();
+        let program = Scripted::with(vec![ok(OUTPUT), ok(OUTPUT), ok(OUTPUT)]);
+        let mut store = InMemoryStore::default();
+        let recorded = runner(&program)
+            .run_cells(&parsed, &[group], &mut store, &mut |_| {})
+            .unwrap();
+        assert_eq!(
+            program.calls.lock().unwrap().len(),
+            3,
+            "one warm-up, two repeats"
+        );
+        assert_eq!(
+            recorded.iter().map(|run| run.cell).collect::<Vec<_>>(),
+            [2, 2]
+        );
+        assert_eq!(store.list(&Filter::default()).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_name_no_cell_has_runs_nothing() {
+        let program = Scripted::with(vec![]);
+        let mut store = InMemoryStore::default();
+        let refused =
+            runner(&program).run_cells(&spec(""), &["nope".to_string()], &mut store, &mut |_| {});
+        assert!(matches!(
+            refused,
+            Err(RunnerError::Spec(SpecError::NoSuchCell(..)))
+        ));
+        assert!(program.calls.lock().unwrap().is_empty());
+        assert!(store.list(&Filter::default()).unwrap().is_empty());
     }
 
     #[test]
