@@ -11,17 +11,21 @@ Two kinds of claim have no check. Found on 2026-12-14 in another product's ADRs,
 
 ## Decision
 
-- **`summary --require-median-at-most OBSERVATION=NUMBER`.** Exit 3 unless at least one group read has numbers of the observation, and the median of every such group is at most the number, in the observation's unit. A group with no figures of it is not counted. The observation must be numbers: one that is flags, text or predictions is refused as `not_numeric` before anything is checked. `--group`, `--condition`, `--batch` and `--without-tag` choose the groups, as they do for the summary. Its result is in `required.median_at_most` in the JSON: the observation, the bound, the groups over it, and whether it was met.
+- **`summary --require-median-at-most OBSERVATION=NUMBER[UNIT]`.** Exit 3 unless at least one group read has numbers of the observation, and the median of every such group is at most the number, in the observation's unit. A unit after the number (`12GiB`) is converted to the observation's unit by the rule of [ADR 23x5](2026-12-03-153149-23x5-services-observers-and-predictions.md); a unit that does not convert is refused as `unit_mismatch`. A number alone is in the observation's unit, except for a memory size, which is refused as `unit_required`. A group with no figures of it is not counted. The observation must be numbers: one that is flags, text or predictions is refused as `not_numeric` before anything is checked. `--group`, `--condition`, `--batch` and `--without-tag` choose the groups, as they do for the summary. Its result is in `required.median_at_most` in the JSON: the observation, the bound, the groups over it, and whether it was met.
 - **`compare --tolerance PERCENT`, with `--require-not-worse` only.** The check is still met when the verdict names the other group as better, if the group's median is worse than the other group's by at most PERCENT % of the other's median. Worse follows the observation's direction. For predictions it is the median of the errors. Flags have no median, so a tolerance on flags is refused as `no_tolerance`. A tolerance without `--require-not-worse`, or one that is not a number above 0, is a usage error. The JSON's `required` gains `tolerance_percent`, null without one.
 - **The rules are in the library,** `ledgerbook::summary`: `check_median_at_most` and `not_worse_within`. The command parses, calls them and prints, so another product that reads its measurements gets the same answer.
 
 ## Consequences
 
 - A claim of a bound or a tolerance is checked by a command that runs `ledgerbook`, and its result is recorded like any check's.
+- Two more error codes, `unit_required` and `unit_mismatch`. A claim that bounds a memory size writes the unit, such as `peak=12GiB`.
 - One new error code, `no_tolerance`. The `schema` document changes: the two flags' results in `required`, and the new code. Its snapshot changes with it.
 - A bound is a median only. A bound on the largest run, or a bound below which a number must stay for "higher is better" (at least), is not offered: no claim needs one yet. Each would be a flag of its own, added the same way.
 
 ## Alternatives considered
+
+- **A bare number always in the observation's unit.** The first form. A bound of 19069665280 meant as bytes, against figures stored in MiB, was always met, and no test failed: seven recorded results held a vacuous pass. A memory bound needs its unit, so the figure and the bound cannot differ by a factor unseen. Rejected.
+- **A unit required on every bound.** Safe, but `walk_ms=20` has only one meaning and the unit adds nothing there. Rejected: the rule is for memory sizes, the units that convert.
 
 - **A bound written as an expression, such as `--require 'median(walk_ticks) <= 480000'`.** One flag for every bound, but a small language to parse, document and fuzz, for two uses. Rejected.
 - **A tolerance on `--require-better` too.** "Better by at least N %" is another claim: no product makes it yet. Rejected until one does.

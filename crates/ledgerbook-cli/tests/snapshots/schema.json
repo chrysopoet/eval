@@ -35,6 +35,8 @@
                 "unknown_observation",
                 "not_numeric",
                 "no_tolerance",
+                "unit_required",
+                "unit_mismatch",
                 "spec_invalid",
                 "spec_placeholder",
                 "spec_too_large",

@@ -156,10 +156,13 @@ enum Command {
         #[arg(long, value_name = "OBSERVATION")]
         require_one_value: Option<String>,
         /// Exit 3 unless every group read that has numbers of this observation has a median at
-        /// most NUMBER, in the observation's unit, and at least one group has them: `walk_ms=20`.
-        /// Flags, text and predictions are refused (`not_numeric`). The summary is printed either way.
-        #[arg(long, value_name = "OBSERVATION=NUMBER", value_parser = parse_bound)]
-        require_median_at_most: Option<(String, f64)>,
+        /// most NUMBER, and at least one group has them: `walk_ms=20`. NUMBER is in the
+        /// observation's unit, or has a unit after it that converts to it: `peak=12GiB`. A memory
+        /// size needs the unit (`unit_required`), and a unit that does not convert is refused
+        /// (`unit_mismatch`). Flags, text and predictions are refused (`not_numeric`). The summary
+        /// is printed either way.
+        #[arg(long, value_name = "OBSERVATION=NUMBER[UNIT]", value_parser = parse_bound)]
+        require_median_at_most: Option<(String, summary::Bound)>,
     },
     /// A table of one observation, one row per group, against a baseline.
     ///
@@ -679,7 +682,7 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             let median_at_most = match &require_median_at_most {
                 Some((name, bound)) => {
                     let groups = summary::summarise(&runs, name, which)?;
-                    Some(summary::check_median_at_most(&groups, name, *bound)?)
+                    Some(summary::check_median_at_most(&groups, name, bound)?)
                 }
                 None => None,
             };
@@ -1140,21 +1143,28 @@ fn interrupt_flag() -> Arc<AtomicBool> {
     flag
 }
 
-/// `OBSERVATION=NUMBER` for `--require-median-at-most` (ADR 2etn): a name and a finite number.
-fn parse_bound(text: &str) -> Result<(String, f64), String> {
-    let (name, number) = text
+/// `OBSERVATION=NUMBER[UNIT]` for `--require-median-at-most` (ADR 2etn): a name, a finite number
+/// and, after it, the unit it is written in.
+fn parse_bound(text: &str) -> Result<(String, summary::Bound), String> {
+    let (name, rest) = text
         .split_once('=')
-        .ok_or_else(|| format!("'{text}' is not OBSERVATION=NUMBER"))?;
+        .ok_or_else(|| format!("'{text}' is not OBSERVATION=NUMBER[UNIT]"))?;
     if name.is_empty() {
         return Err(format!("'{text}' names no observation"));
     }
-    let bound: f64 = number
+    // The unit is the letters at the end: `12GiB`, `1e3MiB`; `1e3` has none.
+    let (number, unit) = rest.split_at(
+        rest.trim_end_matches(|c: char| c.is_ascii_alphabetic())
+            .len(),
+    );
+    let value: f64 = number
         .parse()
         .map_err(|_| format!("'{number}' is not a number"))?;
-    if !bound.is_finite() {
+    if !value.is_finite() {
         return Err(format!("'{number}' is not a finite number"));
     }
-    Ok((name.to_string(), bound))
+    let unit = (!unit.is_empty()).then(|| unit.to_string());
+    Ok((name.to_string(), summary::Bound { value, unit }))
 }
 
 /// A percent above 0 for `--tolerance` (ADR 2etn).

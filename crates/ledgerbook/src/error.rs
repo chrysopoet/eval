@@ -119,6 +119,11 @@ pub enum SummaryError {
     /// A tolerance in percent of a median was asked for an observation of flags, which have no
     /// median (ADR 2etn).
     NoTolerance(String),
+    /// A bound on a memory observation was given without a unit, so its unit would be a guess
+    /// (ADR 2etn).
+    UnitRequired(String),
+    /// A bound's unit does not convert to the observation's unit (ADR 2etn).
+    UnitMismatch(String),
 }
 
 impl fmt::Display for SummaryError {
@@ -143,6 +148,14 @@ impl fmt::Display for SummaryError {
             Self::NoTolerance(name) => write!(
                 f,
                 "observation '{name}' is flags, which have no median for a tolerance"
+            ),
+            Self::UnitRequired(name) => write!(
+                f,
+                "a bound on '{name}', a memory size, needs a unit, such as 512MiB"
+            ),
+            Self::UnitMismatch(name) => write!(
+                f,
+                "the unit of the bound on '{name}' does not convert to the observation's unit"
             ),
             Self::ZeroPrediction(name) => write!(
                 f,
