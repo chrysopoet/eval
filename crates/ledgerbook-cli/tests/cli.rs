@@ -1858,6 +1858,9 @@ mod services {
     }
 
     /// A spec whose service takes half a second to be ready, and whose command is `command_body`.
+    /// The service is slow to start (it writes its process id after 0.3 s, as a service does on a
+    /// loaded machine), so a test that lets a later service be taken for ready by the ready file
+    /// of an earlier one stops it before its id is written, and fails every time.
     fn setup(name: &str, command_body: &str, lifetime: &str, ready: Option<String>) -> Setup {
         let dir = spec_dir(name);
         let ready_file = dir.join("ready");
@@ -1866,7 +1869,7 @@ mod services {
             &dir,
             "service.sh",
             &format!(
-                "echo $$ >> '{}'\nsleep 0.5\ntouch '{}'\nexec sleep 60",
+                "sleep 0.3\necho $$ >> '{}'\nsleep 0.5\ntouch '{}'\nexec sleep 60",
                 service_pids.display(),
                 ready_file.display()
             ),
@@ -1893,9 +1896,14 @@ mod services {
 
     #[test]
     fn a_service_is_waited_for_used_by_the_command_and_stopped() {
-        // The command passes only when the service is ready, so it proves the wait.
-        let command =
-            format!("test -f \"$(dirname \"$0\")/ready\" || exit 9\nprintf '%s' '{COLD_LOAD}'");
+        // The command passes only when the service is ready, so it proves the wait. A cell's
+        // command runs three times (a warm-up and two runs); the third clears the ready file, so
+        // the next cell's service is ready only when it has touched the file itself.
+        let command = format!(
+            "d=\"$(dirname \"$0\")\"\ntest -f \"$d/ready\" || exit 9\necho x >> \"$d/runs\"\n\
+             if [ \"$(wc -l < \"$d/runs\" | tr -d ' ')\" -ge 3 ]; then rm -f \"$d/ready\" \"$d/runs\"; fi\n\
+             printf '%s' '{COLD_LOAD}'"
+        );
         let setup = setup("service-e2e", &command, "cell", None);
         let output = setup
             .store
@@ -1919,7 +1927,9 @@ mod services {
 
     #[test]
     fn a_run_lifetime_records_how_long_the_service_took_to_be_ready() {
-        let command = format!("printf '%s' '{COLD_LOAD}'");
+        // Each run has its own service, so the command clears the ready file when it is done:
+        // the next service is ready only when it has touched the file itself.
+        let command = format!("printf '%s' '{COLD_LOAD}'\nrm -f \"$(dirname \"$0\")/ready\"");
         let setup = setup("service-run-lifetime", &command, "run", None);
         let output = setup
             .store
