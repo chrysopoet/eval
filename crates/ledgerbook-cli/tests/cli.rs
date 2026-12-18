@@ -1243,6 +1243,49 @@ fn spec_run_with_a_cell_records_only_that_cells_runs() {
     assert_eq!(listed_runs(&store), 2);
 }
 
+/// A background run with `--cell NAME` runs only that cell, as a foreground run does: the job ends
+/// with the chosen cell's two recorded runs, and every run recorded is in that cell's group.
+#[cfg(unix)]
+#[test]
+fn a_background_run_with_a_cell_records_only_that_cells_runs() {
+    let dir = spec_dir("cell-background");
+    let store = Store::new("spec-cell-background");
+    let script = write_script(&dir, "ok", COLD_LOAD, 0);
+    let spec = write_spec(&dir, "cell-background", &script, "");
+    let started = store.run(
+        &[
+            "--json",
+            "spec",
+            "run",
+            "--background",
+            spec.to_str().unwrap(),
+            "--cell",
+            "qwen",
+        ],
+        "",
+    );
+    assert_eq!(code(&started), Some(0), "{}", stderr(&started));
+    let id = json_of(&stdout(&started))["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let job = wait_for_job(&store, &id);
+    assert_eq!(job["exit"], 0, "{job}");
+    assert_eq!(job["passed"], 2, "{job}");
+    assert_eq!(job["not_passed"], 0, "{job}");
+    let listed = json_of(&stdout(&store.run(&["--json", "list"], "")));
+    let groups: Vec<serde_json::Value> = listed["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|run| run["group"].clone())
+        .collect();
+    assert_eq!(
+        groups,
+        [serde_json::json!("qwen"), serde_json::json!("qwen")]
+    );
+}
+
 /// `spec check --cell NAME` lists the chosen cell with its grid position, and counts only its runs.
 #[test]
 fn spec_check_with_a_cell_lists_only_that_cell() {
@@ -3064,6 +3107,27 @@ fn setup_prepare_and_cleanup_are_not_timed_and_a_failing_setup_records_nothing()
     assert_eq!(listed_runs(&store), before, "nothing recorded");
 }
 
+/// Follows the background job `id` with `status` until it has ended, and returns it. Fails after
+/// 60 seconds, polling every 100 milliseconds.
+#[cfg(unix)]
+fn wait_for_job(store: &Store, id: &str) -> serde_json::Value {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let status = store.run(&["--json", "status", id], "");
+        assert_eq!(code(&status), Some(0), "{}", stderr(&status));
+        let job = json_of(&stdout(&status));
+        if job["state"] == "finished" {
+            assert_matches(&schema_document(), "status_job", &stdout(&status));
+            return job;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the job did not end: {job}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_background_run_is_followed_with_status_until_it_ends() {
@@ -3087,21 +3151,7 @@ fn a_background_run_is_followed_with_status_until_it_ends() {
         .as_str()
         .unwrap()
         .to_string();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    let job = loop {
-        let status = store.run(&["--json", "status", &id], "");
-        assert_eq!(code(&status), Some(0), "{}", stderr(&status));
-        let job = json_of(&stdout(&status));
-        if job["state"] == "finished" {
-            assert_matches(&schema_document(), "status_job", &stdout(&status));
-            break job;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the job did not end: {job}"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    };
+    let job = wait_for_job(&store, &id);
     assert_eq!(job["exit"], 0, "{job}");
     assert_eq!(job["passed"], 4, "{job}");
     assert_eq!(listed_runs(&store), 4);
