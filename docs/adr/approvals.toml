@@ -37,3 +37,8 @@ digest = "3b322f4d005c9ee5688d82df0b9229d6a66a08b6cbf2367215f20f2ac5f46574"
 id = "uehp"
 date = 2026-12-18
 digest = "06e6acef8386f520d48df8d292ee96b33fa2f39d99e24b9790ab98437990fe61"
+
+[[approval]]
+id = "dz8c"
+date = 2026-12-18
+digest = "a7d1ce9395e9feae2e7fd53187d3698dc68e5598d613f27353188e5247adb9d5"
