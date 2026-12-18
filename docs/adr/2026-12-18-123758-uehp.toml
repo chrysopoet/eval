@@ -1,0 +1,47 @@
+area = "interfaces"
+needs = ["dz8c", "yufv"]
+
+[[claim]]
+id = "c1"
+text = "spec run --cell NAME runs only the named cell, with its whole grid of warm-up and recorded runs, and records its runs with the cell's grid position"
+check = "test crates/ledgerbook-cli/tests/cli.rs::spec_run_with_a_cell_records_only_that_cells_runs"
+
+[[claim]]
+id = "c2"
+text = "spec check --cell NAME lists only the named cells, with their grid positions, and counts only their recorded runs"
+check = "test crates/ledgerbook-cli/tests/cli.rs::spec_check_with_a_cell_lists_only_that_cell"
+
+[[claim]]
+id = "c3"
+text = "a name no cell has is refused with exit 2 and the code no_such_cell, with the names there are, for spec run, spec check and a background run, and nothing is recorded"
+check = "test crates/ledgerbook-cli/tests/cli.rs::a_cell_no_spec_has_is_refused_before_anything_runs"
+
+[[claim]]
+id = "c4"
+text = "a cell is named by its group, and a chosen cell keeps its grid position"
+check = "test crates/ledgerbook-spec/src/lib.rs::a_grid_cell_is_named_by_its_group_and_keeps_its_position"
+
+[[claim]]
+id = "c5"
+text = "with no name every cell is chosen, in grid order"
+check = "test crates/ledgerbook-spec/src/lib.rs::no_name_chooses_every_cell"
+
+[[claim]]
+id = "c9"
+text = "a name that no group has is refused as NoSuchCell, with the groups there are, sorted"
+check = "test crates/ledgerbook-spec/src/lib.rs::a_name_no_cell_has_is_refused_with_the_names_there_are"
+
+[[claim]]
+id = "c6"
+text = "the runner runs only the chosen cells, and refuses an unknown name before it runs anything"
+check = "test crates/ledgerbook-runner/src/lib.rs::only_the_named_cell_runs_and_it_keeps_its_grid_position"
+
+[[claim]]
+id = "c7"
+text = "a spec run without --cell records every recorded run of every cell, as before"
+check = "test crates/ledgerbook-cli/tests/cli.rs::spec_run_records_every_recorded_run_and_no_warm_up_run"
+
+[[claim]]
+id = "c8"
+text = "the schema document names the cell field of each checked cell and the no_such_cell code, and matches its snapshot"
+check = "test crates/ledgerbook-cli/tests/cli.rs::the_schema_document_matches_its_snapshot"

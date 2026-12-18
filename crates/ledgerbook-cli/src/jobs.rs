@@ -61,11 +61,11 @@ pub fn new_batch(now_ms: i64) -> ledgerbook::workflow::Batch {
     ledgerbook::workflow::new_batch(now_ms, entropy)
 }
 
-/// Starts `ledgerbook --db STORE spec run FILE` as a process of its own, detached from this
-/// terminal, its output in `DIR/<id>.log`, and writes `DIR/<id>.json`. A job is this command
-/// starting itself, not a measured program, so it is not started through the program port, whose
-/// programs end with the process that started them (ADR yufv).
-pub fn start(dir: &Path, store: &Path, spec: &Path) -> Result<Job, CliError> {
+/// Starts `ledgerbook --db STORE spec run FILE --cell NAME...` as a process of its own, detached
+/// from this terminal, its output in `DIR/<id>.log`, and writes `DIR/<id>.json`. A job is this
+/// command starting itself, not a measured program, so it is not started through the program port,
+/// whose programs end with the process that started them (ADR yufv).
+pub fn start(dir: &Path, store: &Path, spec: &Path, cells: &[String]) -> Result<Job, CliError> {
     fs::create_dir_all(dir).map_err(CliError::DataDir)?;
     let started_ms = crate::now_ms()?;
     let id = format!("{}-{}", new_batch(started_ms).id, std::process::id());
@@ -81,6 +81,7 @@ pub fn start(dir: &Path, store: &Path, spec: &Path) -> Result<Job, CliError> {
         .arg(store)
         .args(["spec", "run"])
         .arg(&spec)
+        .args(cells.iter().flat_map(|name| ["--cell", name.as_str()]))
         .env(JOB_VARIABLE, &id)
         .stdin(Stdio::null())
         .stdout(Stdio::from(out))

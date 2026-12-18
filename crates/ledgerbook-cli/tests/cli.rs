@@ -1218,6 +1218,129 @@ fn spec_run_records_every_recorded_run_and_no_warm_up_run() {
     assert!(stdout(&shown).contains("cache=cold"), "{}", stdout(&shown));
 }
 
+/// `--cell NAME` runs only that cell, with its whole grid of repeats, and records it at its place
+/// in the grid: "qwen" is the second cell, so its runs say 2 and the first cell's are not made.
+#[test]
+fn spec_run_with_a_cell_records_only_that_cells_runs() {
+    let dir = spec_dir("cell-run");
+    let store = Store::new("spec-cell-run");
+    let script = write_script(&dir, "ok", COLD_LOAD, 0);
+    let spec = write_spec(&dir, "cell-run", &script, "");
+    let document = schema_document();
+    let path = spec.to_str().unwrap();
+    let output = store.run(&["--json", "spec", "run", path, "--cell", "qwen"], "");
+    assert_eq!(code(&output), Some(0), "{}", stderr(&output));
+    assert_matches(&document, "spec_run", &stdout(&output));
+    let value: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(value["passed"], serde_json::json!(2));
+    let cells: Vec<serde_json::Value> = value["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|run| run["cell"].clone())
+        .collect();
+    assert_eq!(cells, [serde_json::json!(2), serde_json::json!(2)]);
+    assert_eq!(listed_runs(&store), 2);
+}
+
+/// A background run with `--cell NAME` runs only that cell, as a foreground run does: the job ends
+/// with the chosen cell's two recorded runs, and every run recorded is in that cell's group.
+#[cfg(unix)]
+#[test]
+fn a_background_run_with_a_cell_records_only_that_cells_runs() {
+    let dir = spec_dir("cell-background");
+    let store = Store::new("spec-cell-background");
+    let script = write_script(&dir, "ok", COLD_LOAD, 0);
+    let spec = write_spec(&dir, "cell-background", &script, "");
+    let started = store.run(
+        &[
+            "--json",
+            "spec",
+            "run",
+            "--background",
+            spec.to_str().unwrap(),
+            "--cell",
+            "qwen",
+        ],
+        "",
+    );
+    assert_eq!(code(&started), Some(0), "{}", stderr(&started));
+    let id = json_of(&stdout(&started))["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let job = wait_for_job(&store, &id);
+    assert_eq!(job["exit"], 0, "{job}");
+    assert_eq!(job["passed"], 2, "{job}");
+    assert_eq!(job["not_passed"], 0, "{job}");
+    let listed = json_of(&stdout(&store.run(&["--json", "list"], "")));
+    let groups: Vec<serde_json::Value> = listed["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|run| run["group"].clone())
+        .collect();
+    assert_eq!(
+        groups,
+        [serde_json::json!("qwen"), serde_json::json!("qwen")]
+    );
+}
+
+/// `spec check --cell NAME` lists the chosen cell with its grid position, and counts only its runs.
+#[test]
+fn spec_check_with_a_cell_lists_only_that_cell() {
+    let dir = spec_dir("cell-check");
+    let script = write_script(&dir, "ok", COLD_LOAD, 0);
+    let spec = write_spec(&dir, "cell-check", &script, "");
+    let document = schema_document();
+    let store = Store::new("spec-cell-check");
+    let path = spec.to_str().unwrap();
+    let output = store.run(&["--json", "spec", "check", path, "--cell", "qwen"], "");
+    assert_eq!(code(&output), Some(0), "{}", stderr(&output));
+    assert_matches(&document, "spec_check", &stdout(&output));
+    let value: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(value["cells"].as_array().map(Vec::len), Some(1));
+    assert_eq!(value["cells"][0]["cell"], serde_json::json!(2));
+    assert_eq!(value["recorded_runs"], serde_json::json!(2));
+}
+
+/// A name no cell has is refused with exit 2 and the names there are, for both commands and for a
+/// background run; nothing is recorded and no job is started.
+#[test]
+fn a_cell_no_spec_has_is_refused_before_anything_runs() {
+    let dir = spec_dir("cell-unknown");
+    let store = Store::new("spec-cell-unknown");
+    let script = write_script(&dir, "ok", COLD_LOAD, 0);
+    let spec = write_spec(&dir, "cell-unknown", &script, "");
+    let document = schema_document();
+    let path = spec.to_str().unwrap();
+    for args in [
+        &["--json", "spec", "run", path, "--cell", "nope"][..],
+        &["--json", "spec", "check", path, "--cell", "nope"][..],
+        &[
+            "--json",
+            "spec",
+            "run",
+            path,
+            "--background",
+            "--cell",
+            "nope",
+        ][..],
+    ] {
+        let refused = store.run(args, "");
+        assert_eq!(code(&refused), Some(2), "{args:?}");
+        assert!(stdout(&refused).is_empty(), "{args:?}");
+        assert_matches(&document, "error", &stderr(&refused));
+        let error = json_of(&stderr(&refused));
+        assert_eq!(error["error"]["code"], "no_such_cell", "{args:?}");
+        assert_eq!(
+            error["error"]["known"],
+            serde_json::json!(["devstral", "qwen"])
+        );
+    }
+    assert_eq!(listed_runs(&store), 0);
+}
+
 /// A command that prints a run on each line (ADR dz8c) is recorded one run per line, with no
 /// process time or memory, and its warm-up lines are not recorded.
 #[cfg(unix)]
@@ -2984,6 +3107,27 @@ fn setup_prepare_and_cleanup_are_not_timed_and_a_failing_setup_records_nothing()
     assert_eq!(listed_runs(&store), before, "nothing recorded");
 }
 
+/// Follows the background job `id` with `status` until it has ended, and returns it. Fails after
+/// 60 seconds, polling every 100 milliseconds.
+#[cfg(unix)]
+fn wait_for_job(store: &Store, id: &str) -> serde_json::Value {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let status = store.run(&["--json", "status", id], "");
+        assert_eq!(code(&status), Some(0), "{}", stderr(&status));
+        let job = json_of(&stdout(&status));
+        if job["state"] == "finished" {
+            assert_matches(&schema_document(), "status_job", &stdout(&status));
+            return job;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the job did not end: {job}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_background_run_is_followed_with_status_until_it_ends() {
@@ -3007,21 +3151,7 @@ fn a_background_run_is_followed_with_status_until_it_ends() {
         .as_str()
         .unwrap()
         .to_string();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    let job = loop {
-        let status = store.run(&["--json", "status", &id], "");
-        assert_eq!(code(&status), Some(0), "{}", stderr(&status));
-        let job = json_of(&stdout(&status));
-        if job["state"] == "finished" {
-            assert_matches(&schema_document(), "status_job", &stdout(&status));
-            break job;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the job did not end: {job}"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    };
+    let job = wait_for_job(&store, &id);
     assert_eq!(job["exit"], 0, "{job}");
     assert_eq!(job["passed"], 4, "{job}");
     assert_eq!(listed_runs(&store), 4);

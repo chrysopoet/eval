@@ -549,6 +549,8 @@ pub enum SpecError {
     TooLarge(usize),
     /// A grid parameter and a condition have the same name.
     NameClash(String),
+    /// No cell has this name: the name, and the names that cells have, sorted.
+    NoSuchCell(String, Vec<String>),
 }
 
 impl fmt::Display for SpecError {
@@ -563,6 +565,14 @@ impl fmt::Display for SpecError {
             }
             Self::NameClash(name) => {
                 write!(f, "'{name}' is both a grid parameter and a condition")
+            }
+            Self::NoSuchCell(name, known) => {
+                let known = if known.is_empty() {
+                    "none".to_string()
+                } else {
+                    known.join(", ")
+                };
+                write!(f, "no cell is named '{name}'; the cells are named: {known}")
             }
         }
     }
@@ -1052,6 +1062,36 @@ impl Spec {
             }
         }
         Ok(cells)
+    }
+
+    /// The cells a run takes, each with its place in grid order from 1 (the `cell` of its runs).
+    /// With no names, every cell. Otherwise the cells whose name is one of them: a cell is named by
+    /// its group, so a name takes every cell of that group. A name no cell has is refused, and the
+    /// error lists the names there are.
+    pub fn cells_named(&self, names: &[String]) -> Result<Vec<(usize, Cell)>, SpecError> {
+        let cells = self.cells()?;
+        let groups = cells
+            .iter()
+            .map(|cell| self.group_for(cell))
+            .collect::<Result<Vec<_>, _>>()?;
+        if let Some(missing) = names
+            .iter()
+            .find(|name| !groups.iter().flatten().any(|group| group == *name))
+        {
+            let mut known: Vec<String> = groups.iter().flatten().cloned().collect();
+            known.sort();
+            known.dedup();
+            return Err(SpecError::NoSuchCell(missing.clone(), known));
+        }
+        Ok(cells
+            .into_iter()
+            .zip(groups)
+            .enumerate()
+            .filter(|(_, (_, group))| {
+                names.is_empty() || group.as_ref().is_some_and(|group| names.contains(group))
+            })
+            .map(|(index, (cell, _))| (index + 1, cell))
+            .collect())
     }
 
     /// The command for one cell, with its placeholders filled in, or `None` for a spec without a
@@ -3234,6 +3274,76 @@ model = ["small", "large"]
             "{BASE}order = \"interleaved\"\n{service}lifetime = \"run\"\n"
         ))
         .is_ok());
+    }
+
+    const TWO_CELLS: &str = r#"
+spec = 1
+measurement = "build"
+command = ["make"]
+timeout = "10m"
+repeat = 1
+warmup = 0
+
+[[cell]]
+name = "host"
+command = ["./host.sh"]
+
+[[cell]]
+name = "guest"
+command = ["./guest.sh"]
+"#;
+
+    fn positions(cells: &[(usize, Cell)]) -> Vec<usize> {
+        cells.iter().map(|(position, _)| *position).collect()
+    }
+
+    #[test]
+    fn one_named_cell_is_chosen_and_keeps_its_grid_position() {
+        let spec = Spec::parse(TWO_CELLS).unwrap();
+        let chosen = spec.cells_named(&["guest".to_string()]).unwrap();
+        assert_eq!(positions(&chosen), [2]);
+        assert_eq!(
+            spec.command_for(&chosen[0].1).unwrap().unwrap(),
+            ["./guest.sh"]
+        );
+    }
+
+    #[test]
+    fn two_named_cells_are_chosen_in_grid_order() {
+        let spec = Spec::parse(TWO_CELLS).unwrap();
+        let both = ["guest".to_string(), "host".to_string()];
+        assert_eq!(positions(&spec.cells_named(&both).unwrap()), [1, 2]);
+    }
+
+    #[test]
+    fn a_grid_cell_is_named_by_its_group_and_keeps_its_position() {
+        let spec = Spec::parse(SPEC).unwrap();
+        let cells = spec.cells().unwrap();
+        let group = spec.group_for(&cells[2]).unwrap().unwrap();
+        let chosen = spec.cells_named(std::slice::from_ref(&group)).unwrap();
+        assert_eq!(positions(&chosen), [3]);
+        assert_eq!(spec.group_for(&chosen[0].1).unwrap().unwrap(), group);
+    }
+
+    #[test]
+    fn no_name_chooses_every_cell() {
+        let spec = Spec::parse(SPEC).unwrap();
+        assert_eq!(positions(&spec.cells_named(&[]).unwrap()), [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn a_name_no_cell_has_is_refused_with_the_names_there_are() {
+        let spec = Spec::parse(TWO_CELLS).unwrap();
+        let error = spec
+            .cells_named(&["host".to_string(), "nope".to_string()])
+            .unwrap_err();
+        match error {
+            SpecError::NoSuchCell(name, known) => {
+                assert_eq!(name, "nope");
+                assert_eq!(known, ["guest", "host"]);
+            }
+            other => panic!("expected NoSuchCell, got {other:?}"),
+        }
     }
 
     #[test]

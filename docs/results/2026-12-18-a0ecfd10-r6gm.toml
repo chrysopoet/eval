@@ -1,0 +1,38 @@
+commit = "a0ecfd10437c355799fd3d9835dfd6117520e683"
+date = 2026-12-18
+
+[[result]]
+check = "test crates/ledgerbook-cli/tests/cli.rs::spec_run_with_a_cell_records_only_that_cells_runs"
+verdict = "pass"
+
+[[result]]
+check = "test crates/ledgerbook-cli/tests/cli.rs::spec_check_with_a_cell_lists_only_that_cell"
+verdict = "pass"
+
+[[result]]
+check = "test crates/ledgerbook-cli/tests/cli.rs::a_cell_no_spec_has_is_refused_before_anything_runs"
+verdict = "pass"
+
+[[result]]
+check = "test crates/ledgerbook-spec/src/lib.rs::a_grid_cell_is_named_by_its_group_and_keeps_its_position"
+verdict = "pass"
+
+[[result]]
+check = "test crates/ledgerbook-spec/src/lib.rs::no_name_chooses_every_cell"
+verdict = "pass"
+
+[[result]]
+check = "test crates/ledgerbook-spec/src/lib.rs::a_name_no_cell_has_is_refused_with_the_names_there_are"
+verdict = "pass"
+
+[[result]]
+check = "test crates/ledgerbook-runner/src/lib.rs::only_the_named_cell_runs_and_it_keeps_its_grid_position"
+verdict = "pass"
+
+[[result]]
+check = "test crates/ledgerbook-cli/tests/cli.rs::spec_run_records_every_recorded_run_and_no_warm_up_run"
+verdict = "pass"
+
+[[result]]
+check = "test crates/ledgerbook-cli/tests/cli.rs::the_schema_document_matches_its_snapshot"
+verdict = "pass"

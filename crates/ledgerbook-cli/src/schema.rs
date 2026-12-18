@@ -235,9 +235,10 @@ fn definitions() -> Json {
                 "repeat": { "type": "integer" },
                 "output": { "enum": ["one", "lines"], "description": "What the command prints: one run, or one on each line (ADR dz8c)." },
                 "recorded_runs": { "type": ["integer", "null"], "description": "repeat times the number of cells. Null with output lines, where it is the number of lines the command prints." },
-                "cells": { "type": "array", "items": { "type": "object", "required": ["params", "group", "command", "service", "copies", "predictions", "prepare", "cleanup", "env"],
+                "cells": { "type": "array", "items": { "type": "object", "required": ["cell", "params", "group", "command", "service", "copies", "predictions", "prepare", "cleanup", "env"],
                     "additionalProperties": false,
                     "properties": {
+                        "cell": { "type": "integer", "minimum": 1, "description": "The cell's position in the spec's grid, as spec run records it in each run's cell. With --cell, the cells that are left keep their positions." },
                         "params": { "type": "object", "additionalProperties": { "type": "string" } },
                         "group": nullable(json!({ "type": "string" })),
                         "command": nullable(json!({ "type": "array", "items": { "type": "string" } })),
@@ -334,7 +335,7 @@ fn definitions() -> Json {
                 "properties": {
                     "code": { "enum": CODES, "description": "Stable. Scripts match this, never the message." },
                     "message": { "type": "string", "description": "For people; its wording may change." },
-                    "known": { "type": "array", "items": { "type": "string" }, "description": "For unknown_measurement, unknown_observation and no_such_group only: the names that are there, sorted, to choose from." },
+                    "known": { "type": "array", "items": { "type": "string" }, "description": "For unknown_measurement, unknown_observation, no_such_group and no_such_cell only: the names that are there, sorted, to choose from." },
                 } } } },
     })
 }
