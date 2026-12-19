@@ -1710,6 +1710,9 @@ fn text_output_rounds_numbers_and_json_keeps_them() {
     );
 }
 
+// Known failure under Wine on Apple silicon (most runs): a client and a server in two Wine
+// processes over loopback TCP crash in Rosetta ("invalid gdt selector index 5"). It passes
+// against a server outside Wine, so it is the platform, not this code. Not verified on Windows.
 #[test]
 fn a_spec_with_a_url_records_request_times_and_peak_memory() {
     use std::io::{Read, Write};
