@@ -119,7 +119,7 @@ The runner records `batch`, `order` and `order_seed` itself, so a spec may not u
 | `kind` | no | `number` (default): a JSON number. `flag`: `true` or `false`. `text`: a string |
 | `unit` | for a number | The unit of the number. Not for a flag or text |
 | `better` | no | `lower`, `higher` or `none` (default), for a number. Not for a flag or text |
-| `equals` | no | The value the pointer must find for the run to pass: a number for a number, `true` or `false` for a flag, a string for text. A run that finds another value is not passed ([ADR dz8c](../../docs/adr/2026-12-03-153149-dz8c-spec-and-runner.md)) |
+| `equals` | no | The value the pointer must find for the run to complete: a number for a number, `true` or `false` for a flag, a string for text. A run that finds another value is not completed ([ADR dz8c](../../docs/adr/2026-12-03-153149-dz8c-spec-and-runner.md)) |
 
 ## Rules
 

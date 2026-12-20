@@ -31,8 +31,8 @@ pub struct Job {
     pub exit: Option<u8>,
     /// The last line of progress, if any.
     pub last: Option<String>,
-    pub passed: usize,
-    pub not_passed: usize,
+    pub completed: usize,
+    pub not_completed: usize,
 }
 
 impl Job {
@@ -45,8 +45,8 @@ impl Job {
             "state": if self.exit.is_some() { "finished" } else { "running" },
             "exit": self.exit,
             "last": self.last,
-            "passed": self.passed,
-            "not_passed": self.not_passed,
+            "completed": self.completed,
+            "not_completed": self.not_completed,
         })
     }
 }
@@ -100,8 +100,8 @@ pub fn start(dir: &Path, store: &Path, spec: &Path, cells: &[String]) -> Result<
         started_ms,
         exit: None,
         last: None,
-        passed: 0,
-        not_passed: 0,
+        completed: 0,
+        not_completed: 0,
     };
     let mut record = job.json();
     record["pid"] = json!(child.id());
@@ -179,13 +179,13 @@ pub fn read(dir: &Path, id: &str) -> Result<Job, CliError> {
             .rev()
             .find(|line| !line.trim().is_empty())
             .map(str::to_string),
-        passed: lines
+        completed: lines
             .lines()
-            .filter(|l| l.contains(": passed recorded as"))
+            .filter(|l| l.contains(": completed recorded as"))
             .count(),
-        not_passed: lines
+        not_completed: lines
             .lines()
-            .filter(|l| l.contains(": not passed ("))
+            .filter(|l| l.contains(": not completed ("))
             .count(),
     })
 }
@@ -213,12 +213,12 @@ mod tests {
         .unwrap();
         fs::write(
             dir.path().join(format!("{id}.log")),
-            "batch x\ncell 1/1 run 1/2: passed recorded as 1\ncell 1/1 run 2/2: not passed (exit code 1) recorded as 2\n",
+            "batch x\ncell 1/1 run 1/2: completed recorded as 1\ncell 1/1 run 2/2: not completed (exit code 1) recorded as 2\n",
         )
         .unwrap();
         let job = read(dir.path(), id).unwrap();
-        assert_eq!((job.passed, job.not_passed, job.exit), (1, 1, None));
-        assert!(job.last.unwrap().contains("not passed"));
+        assert_eq!((job.completed, job.not_completed, job.exit), (1, 1, None));
+        assert!(job.last.unwrap().contains("not completed"));
         fs::write(dir.path().join(format!("{id}.done")), "0").unwrap();
         assert_eq!(read(dir.path(), id).unwrap().exit, Some(0));
         assert_eq!(list(dir.path()).unwrap().len(), 1);

@@ -237,7 +237,7 @@ mod tests {
                         },
                     },
                     Observation {
-                        name: "passed".into(),
+                        name: "completed".into(),
                         value: Value::Flag(true),
                     },
                 ],
@@ -288,7 +288,7 @@ mod tests {
             names,
             [
                 ("wall_time", Some("ms"), 3),
-                ("passed", None, 4),
+                ("completed", None, 4),
                 ("wall_time", Some("s"), 1)
             ],
             "a name with two units is listed once for each"
@@ -343,7 +343,7 @@ mod tests {
             Err(LookupError::UnknownObservation {
                 measurement: "load".into(),
                 name: "wal_time".into(),
-                known: vec!["passed".into(), "wall_time".into()],
+                known: vec!["completed".into(), "wall_time".into()],
             })
         );
     }

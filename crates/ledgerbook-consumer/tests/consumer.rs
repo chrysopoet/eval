@@ -13,7 +13,7 @@ use std::time::Duration;
 use ledgerbook::domain::{Observation, RunData, Value};
 use ledgerbook::store::{record, Filter, RunStore};
 use ledgerbook::summary::{
-    check_median_at_most, check_one_value, check_passed, compare_groups, compare_numbers,
+    check_completed, check_median_at_most, check_one_value, compare_groups, compare_numbers,
     not_worse_within, summarise, Bound, GroupComparison, Runs, Side,
 };
 use ledgerbook_run::machine_conditions;
@@ -113,7 +113,7 @@ fn a_product_finds_the_store_of_its_project_runs_a_spec_and_reads_the_results() 
         .run(&spec, &mut store, &mut |_| {})
         .expect("run the spec");
     assert_eq!(recorded.len(), 4);
-    assert!(recorded.iter().all(|run| run.passed));
+    assert!(recorded.iter().all(|run| run.completed));
 
     // The results are read back through the core, from the same store.
     let filter = Filter {
@@ -128,7 +128,7 @@ fn a_product_finds_the_store_of_its_project_runs_a_spec_and_reads_the_results() 
                 == Some(std::env::consts::OS)),
         "every run says which machine it ran on"
     );
-    let groups = summarise(&runs, "wall_time", Runs::Passed).expect("summarise");
+    let groups = summarise(&runs, "wall_time", Runs::Completed).expect("summarise");
     let keys: Vec<&str> = groups.iter().map(|g| g.key.as_str()).collect();
     assert_eq!(keys, ["devstral", "qwen"]);
     let (a, b) = (
@@ -165,7 +165,7 @@ fn predictions_are_summarised_and_compared_through_the_library() {
         }
     }
     let runs = store.list(&Filter::default()).expect("list the runs");
-    let groups = summarise(&runs, "memory", Runs::Passed).expect("summarise");
+    let groups = summarise(&runs, "memory", Runs::Completed).expect("summarise");
     let keys: Vec<&str> = groups.iter().map(|g| g.key.as_str()).collect();
     assert_eq!(keys, ["new", "old"]);
     let new = groups[0].predicted.as_ref().expect("predictions");
@@ -184,7 +184,7 @@ fn predictions_are_summarised_and_compared_through_the_library() {
 }
 
 #[test]
-fn a_program_checks_through_the_library_that_every_run_passed_and_gave_one_digest() {
+fn a_program_checks_through_the_library_that_every_run_completed_and_gave_one_digest() {
     let machine = Machine::new("required");
     let mut store = SqliteStore::open(&machine.project.join("install.db")).expect("open the store");
     for (passed, digest) in [(true, "f078"), (true, "f078"), (false, "dead")] {
@@ -195,7 +195,7 @@ fn a_program_checks_through_the_library_that_every_run_passed_and_gave_one_diges
             conditions: Default::default(),
             observations: vec![
                 Observation {
-                    name: "passed".into(),
+                    name: "completed".into(),
                     value: Value::Flag(passed),
                 },
                 Observation {
@@ -208,10 +208,10 @@ fn a_program_checks_through_the_library_that_every_run_passed_and_gave_one_diges
         record(&mut store, run).expect("record the run");
     }
     let runs = store.list(&Filter::default()).expect("list the runs");
-    let passed = check_passed(&runs);
+    let passed = check_completed(&runs);
     assert_eq!((passed.runs, passed.failed, passed.met), (3, 1, false));
     assert!(
-        check_one_value(&runs, "digest", Runs::Passed).met,
+        check_one_value(&runs, "digest", Runs::Completed).met,
         "the runs that passed gave one digest; the failed one is left out"
     );
     assert!(!check_one_value(&runs, "digest", Runs::All).met);
@@ -243,7 +243,7 @@ fn a_program_checks_through_the_library_a_bound_on_a_median_and_a_tolerance() {
         record(&mut store, run).expect("record the run");
     }
     let runs = store.list(&Filter::default()).expect("list the runs");
-    let groups = summarise(&runs, "read_ms", Runs::Passed).expect("summarise");
+    let groups = summarise(&runs, "read_ms", Runs::Completed).expect("summarise");
     assert!(
         check_median_at_most(&groups, "read_ms", &Bound::number(121.0))
             .unwrap()
@@ -321,10 +321,10 @@ fn a_predictor_of_the_memory_of_a_service_is_checked_with_a_spec_without_a_comma
         .run(&spec, &mut store, &mut |_| {})
         .expect("run the spec");
     assert_eq!(recorded.len(), 2);
-    assert!(recorded.iter().all(|run| run.passed));
+    assert!(recorded.iter().all(|run| run.completed));
 
     let runs = store.list(&Filter::default()).expect("list the runs");
-    let groups = summarise(&runs, "memory_estimate", Runs::Passed).expect("summarise");
+    let groups = summarise(&runs, "memory_estimate", Runs::Completed).expect("summarise");
     let predicted = groups[0].predicted.as_ref().expect("predictions");
     assert_eq!(
         predicted.unit, "MiB",
@@ -366,7 +366,7 @@ fn a_failed_run_is_left_out_of_a_summary_and_counted() {
                     },
                 },
                 Observation {
-                    name: "passed".into(),
+                    name: "completed".into(),
                     value: Value::Flag(passed),
                 },
             ],
@@ -376,15 +376,15 @@ fn a_failed_run_is_left_out_of_a_summary_and_counted() {
     }
     let runs = store.list(&Filter::default()).expect("list the runs");
 
-    let read = summarise(&runs, "memory", Runs::Passed).expect("summarise");
-    assert_eq!((read[0].runs, read[0].not_passed), (3, 1));
+    let read = summarise(&runs, "memory", Runs::Completed).expect("summarise");
+    assert_eq!((read[0].runs, read[0].not_completed), (3, 1));
     assert_eq!(
         read[0].predicted.as_ref().expect("predictions").error.max,
         12.0
     );
 
     let every = summarise(&runs, "memory", Runs::All).expect("summarise");
-    assert_eq!(every[0].not_passed, 0);
+    assert_eq!(every[0].not_completed, 0);
     assert_eq!(
         every[0].predicted.as_ref().expect("predictions").error.max,
         200.0
@@ -430,7 +430,7 @@ fn copies_of_a_tool_that_prints_its_own_json_are_run_together_and_read_back_by_g
         .run(&spec, &mut store, &mut |_| {})
         .expect("run the spec");
     assert_eq!(recorded.len(), 4, "one run per repetition, not per copy");
-    assert!(recorded.iter().all(|run| run.passed));
+    assert!(recorded.iter().all(|run| run.completed));
 
     let runs = store.list(&Filter::default()).expect("list the runs");
     let copies: Vec<&str> = runs
@@ -438,15 +438,15 @@ fn copies_of_a_tool_that_prints_its_own_json_are_run_together_and_read_back_by_g
         .map(|run| run.data.conditions["copies"].as_str())
         .collect();
     assert_eq!(copies, ["1", "1", "3", "3"], "copies is a condition");
-    let groups = summarise(&runs, "memory_sum", Runs::Passed).expect("summarise");
+    let groups = summarise(&runs, "memory_sum", Runs::Completed).expect("summarise");
     let sums: Vec<(&str, f64)> = groups
         .iter()
         .map(|g| (g.key.as_str(), g.number.as_ref().unwrap().spread.median))
         .collect();
     assert_eq!(sums, [("n1", 64.0), ("n3", 192.0)]);
-    let passed = summarise(&runs, "copies_passed", Runs::Passed).expect("summarise");
+    let passed = summarise(&runs, "copies_passed", Runs::Completed).expect("summarise");
     assert_eq!(passed[1].number.as_ref().unwrap().spread.max, 3.0);
-    let wall = summarise(&runs, "wall_time", Runs::Passed).expect("summarise");
+    let wall = summarise(&runs, "wall_time", Runs::Completed).expect("summarise");
     compare_numbers(
         "wall_time",
         wall[0].number.as_ref().unwrap(),
@@ -484,7 +484,7 @@ fn a_command_whose_output_is_not_read_is_timed_and_passes() {
         .run(&spec, &mut store, &mut |_| {})
         .expect("run the spec");
     assert_eq!(recorded.len(), 2);
-    assert!(recorded.iter().all(|run| run.passed));
+    assert!(recorded.iter().all(|run| run.completed));
     let runs = store.list(&Filter::default()).expect("list the runs");
     let names: Vec<&str> = runs[0]
         .data
@@ -494,12 +494,17 @@ fn a_command_whose_output_is_not_read_is_timed_and_passes() {
         .collect();
     // On macOS the real system also gives the command's process-tree footprint (ADR 23x5).
     let expected: &[&str] = if cfg!(target_os = "macos") {
-        &["wall_time", "passed", "peak_memory", "tree_peak_footprint"]
+        &[
+            "wall_time",
+            "completed",
+            "peak_memory",
+            "tree_peak_footprint",
+        ]
     } else {
-        &["wall_time", "passed", "peak_memory"]
+        &["wall_time", "completed", "peak_memory"]
     };
     assert_eq!(names, expected);
-    let wall = summarise(&runs, "wall_time", Runs::Passed).expect("summarise");
+    let wall = summarise(&runs, "wall_time", Runs::Completed).expect("summarise");
     assert_eq!(wall[0].runs, 2);
 }
 
@@ -561,7 +566,10 @@ fn a_tool_that_prints_a_run_on_each_line_is_recorded_one_run_per_line() {
     let recorded = runner
         .run(&spec, &mut store, &mut |_| {})
         .expect("run the spec");
-    let passed: Vec<(usize, bool)> = recorded.iter().map(|run| (run.cell, run.passed)).collect();
+    let passed: Vec<(usize, bool)> = recorded
+        .iter()
+        .map(|run| (run.cell, run.completed))
+        .collect();
     assert_eq!(
         passed,
         [
@@ -587,10 +595,10 @@ fn a_tool_that_prints_a_run_on_each_line_is_recorded_one_run_per_line() {
         "the process's time and memory are not a run's"
     );
 
-    let groups = summarise(&runs, "passed", Runs::Passed).expect("summarise");
+    let groups = summarise(&runs, "completed", Runs::Completed).expect("summarise");
     let keys: Vec<&str> = groups.iter().map(|g| g.key.as_str()).collect();
     assert_eq!(keys, ["bad", "good", "stuck"]);
-    let compared = compare_groups("passed", &groups[1], &groups[0]).expect("flags compare");
+    let compared = compare_groups("completed", &groups[1], &groups[0]).expect("flags compare");
     assert_eq!(
         compared.favoured(),
         None,
@@ -599,8 +607,8 @@ fn a_tool_that_prints_a_run_on_each_line_is_recorded_one_run_per_line() {
     let GroupComparison::Flags(compared) = compared else {
         panic!("flags compare by their counts");
     };
-    assert_eq!((compared.a.passed, compared.a.total), (3, 3));
-    assert_eq!((compared.b.passed, compared.b.total), (2, 3));
+    assert_eq!((compared.a.completed, compared.a.total), (3, 3));
+    assert_eq!((compared.b.completed, compared.b.total), (2, 3));
     assert!(
         (compared.p_value - 1.0).abs() < 1e-9,
         "{}",
@@ -661,7 +669,7 @@ fn a_product_runs_batches_reports_the_last_and_takes_a_mistake_back() {
     };
     let runs = store.list(&only_last).unwrap();
     assert_eq!(runs.len(), 4);
-    let rows = report(&runs, "wall_time", Runs::Passed, Some("a")).unwrap();
+    let rows = report(&runs, "wall_time", Runs::Completed, Some("a")).unwrap();
     assert_eq!(rows.len(), 2);
     assert!(rows[1].within_spread.is_some(), "b is compared with a");
 
@@ -748,7 +756,7 @@ fn a_product_learns_what_a_store_holds_and_is_told_the_names_that_exist() {
     assert!(wrong.known().unwrap().contains(&"tokens".to_string()));
 
     let runs = store.list(&Filter::default()).unwrap();
-    let summaries = summarise_all(&runs, Runs::Passed).unwrap();
+    let summaries = summarise_all(&runs, Runs::Completed).unwrap();
     assert_eq!(
         summaries[0].0, "tokens",
         "the command's own observation comes first"
@@ -783,7 +791,7 @@ fn texts_are_counted_per_group_through_the_library() {
         record(&mut store, run).expect("record the run");
     }
     let runs = store.list(&Filter::default()).expect("list the runs");
-    let groups = summarise(&runs, "outcome", Runs::Passed).expect("summarise");
+    let groups = summarise(&runs, "outcome", Runs::Completed).expect("summarise");
     let counted: Vec<(&str, Vec<(&str, usize)>)> = groups
         .iter()
         .map(|g| {

@@ -117,7 +117,7 @@
             {
               "additionalProperties": false,
               "properties": {
-                "passed": {
+                "completed": {
                   "type": "integer"
                 },
                 "total": {
@@ -125,7 +125,7 @@
                 }
               },
               "required": [
-                "passed",
+                "completed",
                 "total"
               ],
               "type": "object"
@@ -135,8 +135,8 @@
         "group": {
           "type": "string"
         },
-        "not_passed": {
-          "description": "How many runs were left out because they failed (the observation `passed` is false); 0 when none, and with --include-failed. The figures below count the other runs. The observation `passed` is always read over every run. A group whose every run was left out has null figures.",
+        "not_completed": {
+          "description": "How many runs were left out because they failed (the observation `completed` is false); 0 when none, and with --include-failed. The figures below count the other runs. The observation `passed` is always read over every run. A group whose every run was left out has null figures.",
           "type": "integer"
         },
         "number": {
@@ -265,7 +265,7 @@
       "required": [
         "group",
         "runs",
-        "not_passed",
+        "not_completed",
         "number",
         "flags",
         "texts",
@@ -277,6 +277,9 @@
       "additionalProperties": false,
       "description": "A job of `spec run --background` (ADR yufv).",
       "properties": {
+        "completed": {
+          "type": "integer"
+        },
         "exit": {
           "anyOf": [
             {
@@ -306,10 +309,7 @@
           "description": "The file with the job's output.",
           "type": "string"
         },
-        "not_passed": {
-          "type": "integer"
-        },
-        "passed": {
+        "not_completed": {
           "type": "integer"
         },
         "spec": {
@@ -335,8 +335,8 @@
         "state",
         "exit",
         "last",
-        "passed",
-        "not_passed"
+        "completed",
+        "not_completed"
       ],
       "type": "object"
     },
@@ -678,10 +678,10 @@
           "description": "The batch of these runs (ADR yufv), the condition batch of each; --batch selects them.",
           "type": "string"
         },
-        "not_passed": {
+        "completed": {
           "type": "integer"
         },
-        "passed": {
+        "not_completed": {
           "type": "integer"
         },
         "runs": {
@@ -691,17 +691,17 @@
               "cell": {
                 "type": "integer"
               },
+              "completed": {
+                "type": "boolean"
+              },
               "id": {
                 "type": "integer"
-              },
-              "passed": {
-                "type": "boolean"
               }
             },
             "required": [
               "id",
               "cell",
-              "passed"
+              "completed"
             ],
             "type": "object"
           },
@@ -710,8 +710,8 @@
       },
       "required": [
         "runs",
-        "passed",
-        "not_passed",
+        "completed",
+        "not_completed",
         "batch"
       ],
       "type": "object"
@@ -1192,7 +1192,7 @@
           "type": "array"
         },
         "cleanup": {
-          "description": "A command run after every run, passed or not, and not timed (ADR yufv). Placeholders as in command. One that fails makes its run not pass.",
+          "description": "A command run after every run, completed or not, and not timed (ADR yufv). Placeholders as in command. One that fails makes its run not completed.",
           "items": {
             "type": "string"
           },
@@ -1543,7 +1543,7 @@
           ]
         },
         "output": {
-          "description": "What the command prints on standard output (ADR dz8c). none: it is not read but discarded; a run passes when the command exits 0 in time, and holds only what the runner records (wall_time, peak_memory, passed, and an http request's timings); not with [[observe]]. one (default): one run, or one JSON document for the [[observe]] entries. lines: JSON Lines, one such document on each non-empty line, each recorded as a run of its own as soon as it is read (with a service of lifetime cell, once the cell's service has stopped, so that each carries its peak memory), with the cell's group and conditions and the batch; recorded_at_ms is when the line was read unless the line gives its own. A line that is not valid JSON, or in which a pointer finds no value of its kind, is a run that did not pass, and the lines after it are still read. A command that exits other than 0, or runs past its time limit, adds one run that did not pass; the runs before it stay, also when it is interrupted. A prepare or cleanup that fails, and a command that prints no line, add one such run too. repeat and warmup count executions; warm-up lines are not recorded; prepare and cleanup run once per execution. No wall_time or peak_memory is recorded: they belong to the process, not to one run. At most 10000 lines per execution and 1048576 bytes per line; past either, the output stops being read and one run that did not pass names the limit. Not with copies, a service of lifetime run, http or a prediction. With a service of lifetime cell, one service serves the cell's lines, and its peak memory is recorded on each.",
+          "description": "What the command prints on standard output (ADR dz8c). none: it is not read but discarded; a run passes when the command exits 0 in time, and holds only what the runner records (wall_time, peak_memory, completed, and an http request's timings); not with [[observe]]. one (default): one run, or one JSON document for the [[observe]] entries. lines: JSON Lines, one such document on each non-empty line, each recorded as a run of its own as soon as it is read (with a service of lifetime cell, once the cell's service has stopped, so that each carries its peak memory), with the cell's group and conditions and the batch; recorded_at_ms is when the line was read unless the line gives its own. A line that is not valid JSON, or in which a pointer finds no value of its kind, is a run that did not pass, and the lines after it are still read. A command that exits other than 0, or runs past its time limit, adds one run that did not pass; the runs before it stay, also when it is interrupted. A prepare or cleanup that fails, and a command that prints no line, add one such run too. repeat and warmup count executions; warm-up lines are not recorded; prepare and cleanup run once per execution. No wall_time or peak_memory is recorded: they belong to the process, not to one run. At most 10000 lines per execution and 1048576 bytes per line; past either, the output stops being read and one run that did not pass names the limit. Not with copies, a service of lifetime run, http or a prediction. With a service of lifetime cell, one service serves the cell's lines, and its peak memory is recorded on each.",
           "enum": [
             "one",
             "lines",
@@ -1732,7 +1732,7 @@
         "better": "none",
         "copies": "both",
         "kind": "flag",
-        "name": "passed",
+        "name": "completed",
         "os": null,
         "recorded": "Always: true when the service, if any, was ready, the command, if any, exited 0 in time and printed a run (with [[observe]], JSON in which every pointer found a value of its kind), the spec's http request, if any, answered 2xx, and every predictor gave its number. With copies: true only when every copy passed. With output lines: true for a line that is a run (with [[observe]], JSON in which every pointer found a value of its kind); false for a line that is not, and for the one run added when the execution failed, past a limit, printed no line, or its prepare or cleanup failed.",
         "unit": null
@@ -1770,7 +1770,7 @@
         "kind": "number",
         "name": "http_first_byte",
         "os": null,
-        "recorded": "When the spec has http and the run passed: the time from sending the request until the response headers arrived.",
+        "recorded": "When the spec has http and the run completed: the time from sending the request until the response headers arrived.",
         "unit": "ms"
       },
       {
@@ -1779,7 +1779,7 @@
         "kind": "number",
         "name": "http_total",
         "os": null,
-        "recorded": "When the spec has http and the run passed: the time from sending the request until the whole body was read.",
+        "recorded": "When the spec has http and the run completed: the time from sending the request until the whole body was read.",
         "unit": "ms"
       },
       {
@@ -2326,8 +2326,37 @@
         },
         "required": {
           "additionalProperties": false,
-          "description": "What --require-passed, --require-one-value and --require-median-at-most found: null when none was given. When one is not met the exit code is 3.",
+          "description": "What --require-completed, --require-one-value and --require-median-at-most found: null when none was given. When one is not met the exit code is 3.",
           "properties": {
+            "completed": {
+              "additionalProperties": false,
+              "description": "--require-completed: null when not given.",
+              "properties": {
+                "failed": {
+                  "description": "The runs read whose completed is false.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "met": {
+                  "description": "Whether at least one run was read and none failed.",
+                  "type": "boolean"
+                },
+                "runs": {
+                  "description": "The runs read.",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "met",
+                "runs",
+                "failed"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
             "median_at_most": {
               "additionalProperties": false,
               "description": "--require-median-at-most (ADR 2etn): null when not given.",
@@ -2400,39 +2429,10 @@
                 "object",
                 "null"
               ]
-            },
-            "passed": {
-              "additionalProperties": false,
-              "description": "--require-passed: null when not given.",
-              "properties": {
-                "failed": {
-                  "description": "The runs read whose passed is false.",
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                "met": {
-                  "description": "Whether at least one run was read and none failed.",
-                  "type": "boolean"
-                },
-                "runs": {
-                  "description": "The runs read.",
-                  "minimum": 0,
-                  "type": "integer"
-                }
-              },
-              "required": [
-                "met",
-                "runs",
-                "failed"
-              ],
-              "type": [
-                "object",
-                "null"
-              ]
             }
           },
           "required": [
-            "passed",
+            "completed",
             "one_value",
             "median_at_most"
           ],

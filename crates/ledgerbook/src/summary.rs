@@ -400,9 +400,9 @@ fn erfc(x: f64) -> f64 {
 
 /// Compares two groups' flags (ADR dz8c).
 pub fn compare_flags(a: &FlagSummary, b: &FlagSummary) -> FlagComparison {
-    let rate = |flags: &FlagSummary| flags.passed as f64 / flags.total as f64 * 100.0;
+    let rate = |flags: &FlagSummary| flags.completed as f64 / flags.total as f64 * 100.0;
     let (rate_a, rate_b) = (rate(a), rate(b));
-    let p_value = fisher_exact(a.passed, a.total, b.passed, b.total);
+    let p_value = fisher_exact(a.completed, a.total, b.completed, b.total);
     let larger = if p_value > SIGNIFICANCE || rate_a == rate_b {
         None
     } else if rate_b > rate_a {
@@ -524,7 +524,7 @@ pub struct NumberSummary {
 /// The flags of one observation in a group.
 pub struct FlagSummary {
     /// How many are true.
-    pub passed: usize,
+    pub completed: usize,
     /// How many there are.
     pub total: usize,
 }
@@ -555,8 +555,8 @@ pub struct GroupSummary {
     /// How many runs are in the group, the ones left out included.
     pub runs: usize,
     /// How many runs were left out because they did not pass; 0 when none, and always 0 with
-    /// [`Runs::All`] and for the observation `passed`. The figures count the other runs.
-    pub not_passed: usize,
+    /// [`Runs::All`] and for the observation `completed`. The figures count the other runs.
+    pub not_completed: usize,
     /// The numbers, when the observation is a number.
     pub number: Option<NumberSummary>,
     /// The flags, when the observation is a flag.
@@ -570,29 +570,30 @@ pub struct GroupSummary {
 /// Which runs a summary reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Runs {
-    /// Every run except one that failed: it has the observation `passed` and that is false. A run
-    /// with no `passed` observation has no notion of failing and always counts. The observation
-    /// `passed` itself is read over every run, since counting failures is its purpose.
-    Passed,
+    /// Every run except one that failed: it has the observation `completed` and that is false. A
+    /// run with no `completed` observation has no notion of failing and always counts. The
+    /// observation `completed` itself is read over every run, since counting failures is its
+    /// purpose.
+    Completed,
     /// Every run, failed ones included.
     All,
 }
 
-/// Whether a run failed: it has the observation `passed`, and it is false.
+/// Whether a run failed: it has the observation `completed`, and it is false.
 fn failed(run: &Run) -> bool {
     run.data
         .observations
         .iter()
-        .any(|o| o.name == PASSED && o.value == Value::Flag(false))
+        .any(|o| o.name == COMPLETED && o.value == Value::Flag(false))
 }
 
-/// The observation that says whether a run passed.
-const PASSED: &str = "passed";
+/// The observation that says whether a run completed.
+const COMPLETED: &str = "completed";
 
 /// Summarises one observation of the given runs, one line per group. `which` says whether runs
 /// that failed are read ([`Runs`]). Runs that do not carry the observation are skipped. A text
 /// observation is counted: each distinct text with the runs that gave it (ADR j3at).
-/// A group whose every run was left out is listed with no figures and its `not_passed` count.
+/// A group whose every run was left out is listed with no figures and its `not_completed` count.
 /// Mixed units or kinds in one group are an error, not a guess.
 pub fn summarise(
     runs: &[Run],
@@ -619,7 +620,7 @@ pub fn summarise(
         let mut predicted_unit: Option<String> = None;
         let mut texts: BTreeMap<&str, usize> = BTreeMap::new();
         let mut present = false;
-        let leave_out = which == Runs::Passed && observation != PASSED;
+        let leave_out = which == Runs::Completed && observation != COMPLETED;
         let left_out: Vec<&&Run> = members
             .iter()
             .filter(|run| leave_out && failed(run))
@@ -700,7 +701,10 @@ pub fn summarise(
             }),
             None => None,
         };
-        let flags = (total > 0).then_some(FlagSummary { passed, total });
+        let flags = (total > 0).then_some(FlagSummary {
+            completed: passed,
+            total,
+        });
         let texts = (!texts.is_empty()).then(|| text_summary(texts));
         let predicted = match (predicted_unit, spread(&errors), spread(&signed_errors)) {
             (Some(unit), Some(error), Some(signed_error)) => Some(PredictedSummary {
@@ -722,7 +726,7 @@ pub fn summarise(
         summaries.push(GroupSummary {
             key,
             runs: members.len(),
-            not_passed: left_out.len(),
+            not_completed: left_out.len(),
             number,
             flags,
             texts,
@@ -768,23 +772,23 @@ pub fn summarise_all(
         .collect()
 }
 
-/// Whether every run read passed, for `summary --require-passed` (ADR j3at).
+/// Whether every run read completed, for `summary --require-completed` (ADR j3at).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PassedCheck {
+pub struct CompletedCheck {
     /// How many runs were read.
     pub runs: usize,
-    /// How many of them failed: they have the observation `passed`, and it is false.
+    /// How many of them failed: they have the observation `completed`, and it is false.
     pub failed: usize,
     /// Whether it holds: at least one run was read, and none failed.
     pub met: bool,
 }
 
-/// Checks that every run read passed. A run with no `passed` observation has no notion of failing
-/// and counts as passed, as for [`Runs::Passed`]. No run read does not hold it, so a filter that
+/// Checks that every run read completed. A run with no `completed` observation has no notion of failing
+/// and counts as passed, as for [`Runs::Completed`]. No run read does not hold it, so a filter that
 /// matches nothing never passes a check.
-pub fn check_passed(runs: &[Run]) -> PassedCheck {
+pub fn check_completed(runs: &[Run]) -> CompletedCheck {
     let failed = runs.iter().filter(|run| failed(run)).count();
-    PassedCheck {
+    CompletedCheck {
         runs: runs.len(),
         failed,
         met: !runs.is_empty() && failed == 0,
@@ -813,7 +817,7 @@ pub fn check_one_value(runs: &[Run], observation: &str, which: Runs) -> OneValue
     let mut carried = 0;
     let read = runs
         .iter()
-        .filter(|run| which == Runs::All || observation == PASSED || !failed(run));
+        .filter(|run| which == Runs::All || observation == COMPLETED || !failed(run));
     for value in read.flat_map(|run| {
         run.data
             .observations
@@ -977,7 +981,7 @@ mod tests {
         let mut observations = Vec::new();
         if let Some(flag) = passed {
             observations.push(Observation {
-                name: PASSED.into(),
+                name: COMPLETED.into(),
                 value: Value::Flag(flag),
             });
         }
@@ -1001,11 +1005,11 @@ mod tests {
     }
 
     #[test]
-    fn every_run_read_passed_holds_only_when_some_run_was_read_and_none_failed() {
+    fn every_run_read_completed_holds_only_when_some_run_was_read_and_none_failed() {
         let ok = [run_of(Some(true), None), run_of(None, None)];
         assert_eq!(
-            check_passed(&ok),
-            PassedCheck {
+            check_completed(&ok),
+            CompletedCheck {
                 runs: 2,
                 failed: 0,
                 met: true
@@ -1013,25 +1017,28 @@ mod tests {
         );
         let one_failed = [run_of(Some(true), None), run_of(Some(false), None)];
         assert_eq!(
-            check_passed(&one_failed),
-            PassedCheck {
+            check_completed(&one_failed),
+            CompletedCheck {
                 runs: 2,
                 failed: 1,
                 met: false
             }
         );
-        assert!(!check_passed(&[]).met, "no run read never passes a check");
+        assert!(
+            !check_completed(&[]).met,
+            "no run read never passes a check"
+        );
     }
 
     #[test]
     fn one_value_holds_when_every_run_read_gave_the_same_value() {
         let same = [run_of(Some(true), Some("a")), run_of(Some(true), Some("a"))];
-        let check = check_one_value(&same, "digest", Runs::Passed);
+        let check = check_one_value(&same, "digest", Runs::Completed);
         assert_eq!((check.runs, check.values, check.met), (2, 1, true));
         let two = [run_of(Some(true), Some("a")), run_of(Some(true), Some("b"))];
-        assert!(!check_one_value(&two, "digest", Runs::Passed).met);
+        assert!(!check_one_value(&two, "digest", Runs::Completed).met);
         assert!(
-            !check_one_value(&same, "absent", Runs::Passed).met,
+            !check_one_value(&same, "absent", Runs::Completed).met,
             "no value is not one value"
         );
     }
@@ -1042,7 +1049,7 @@ mod tests {
             run_of(Some(true), Some("a")),
             run_of(Some(false), Some("b")),
         ];
-        assert!(check_one_value(&runs, "digest", Runs::Passed).met);
+        assert!(check_one_value(&runs, "digest", Runs::Completed).met);
         let all = check_one_value(&runs, "digest", Runs::All);
         assert_eq!((all.values, all.met), (2, false));
     }
@@ -1069,7 +1076,7 @@ mod tests {
         assert!(spread_of(None).not_worse(Side::A) && spread_of(None).not_worse(Side::B));
         let flags = |larger: Option<Side>| {
             let summary = || FlagSummary {
-                passed: 1,
+                completed: 1,
                 total: 2,
             };
             GroupComparison::Flags(FlagComparison {
@@ -1291,7 +1298,7 @@ mod tests {
         assert_eq!(all[0].1, summarise(&runs, "prompt_ms", Runs::All).unwrap());
         assert_eq!(all[1].1, summarise(&runs, "ok", Runs::All).unwrap());
         assert_eq!(all[2].1, summarise(&runs, "note", Runs::All).unwrap());
-        assert!(summarise_all(&[], Runs::Passed).unwrap().is_empty());
+        assert!(summarise_all(&[], Runs::Completed).unwrap().is_empty());
     }
 
     #[test]
@@ -1316,12 +1323,12 @@ mod tests {
             timed(2, "g1", 3.0),
             timed(3, "g2", 10.0),
         ];
-        let groups = summarise(&runs, "prompt_ms", Runs::Passed).unwrap();
+        let groups = summarise(&runs, "prompt_ms", Runs::Completed).unwrap();
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0].key, "g1");
         assert_eq!(groups[0].runs, 2);
         assert_eq!(groups[0].number.as_ref().unwrap().spread.median, 2.0);
-        assert!(summarise(&runs, "missing", Runs::Passed)
+        assert!(summarise(&runs, "missing", Runs::Completed)
             .unwrap()
             .is_empty());
     }
@@ -1334,7 +1341,7 @@ mod tests {
         }
         let runs = vec![timed(1, "g1", 1.0), other];
         assert_eq!(
-            summarise(&runs, "prompt_ms", Runs::Passed),
+            summarise(&runs, "prompt_ms", Runs::Completed),
             Err(SummaryError::MixedUnits("prompt_ms".into()))
         );
     }
@@ -1395,7 +1402,7 @@ mod tests {
         flag.data.observations[0].value = Value::Flag(true);
         let runs = vec![timed(1, "g1", 1.0), flag];
         assert_eq!(
-            summarise(&runs, "prompt_ms", Runs::Passed),
+            summarise(&runs, "prompt_ms", Runs::Completed),
             Err(SummaryError::MixedKinds("prompt_ms".into()))
         );
     }
@@ -1453,7 +1460,7 @@ mod tests {
             predicted_run(2, "g", 100.0, 96.0, "GB"),
             predicted_run(3, "g", 100.0, 100.0, "GB"),
         ];
-        let groups = summarise(&runs, "memory", Runs::Passed).unwrap();
+        let groups = summarise(&runs, "memory", Runs::Completed).unwrap();
         assert_eq!(groups.len(), 1);
         let predicted = groups[0].predicted.as_ref().unwrap();
         assert_eq!(predicted.unit, "GB");
@@ -1484,12 +1491,12 @@ mod tests {
             predicted_run(2, "g", 100.0, 101.0, "MB"),
         ];
         assert_eq!(
-            summarise(&runs, "memory", Runs::Passed),
+            summarise(&runs, "memory", Runs::Completed),
             Err(SummaryError::MixedUnits("memory".into()))
         );
         let runs = vec![predicted_run(1, "g", 0.0, 1.0, "GB")];
         assert_eq!(
-            summarise(&runs, "memory", Runs::Passed),
+            summarise(&runs, "memory", Runs::Completed),
             Err(SummaryError::ZeroPrediction("memory".into()))
         );
     }
@@ -1506,7 +1513,7 @@ mod tests {
             },
         });
         assert_eq!(
-            summarise(&[with_number], "memory", Runs::Passed),
+            summarise(&[with_number], "memory", Runs::Completed),
             Err(SummaryError::MixedKinds("memory".into()))
         );
         let mut with_flag = predicted_run(1, "g", 100.0, 101.0, "GB");
@@ -1515,7 +1522,7 @@ mod tests {
             value: Value::Flag(true),
         });
         assert_eq!(
-            summarise(&[with_flag], "memory", Runs::Passed),
+            summarise(&[with_flag], "memory", Runs::Completed),
             Err(SummaryError::MixedKinds("memory".into()))
         );
     }
@@ -1543,7 +1550,7 @@ mod tests {
             .enumerate()
             .map(|(i, t)| run_with(i as i64, "g", None, vec![note(t)]))
             .collect();
-        let groups = summarise(&runs, "note", Runs::Passed).unwrap();
+        let groups = summarise(&runs, "note", Runs::Completed).unwrap();
         assert_eq!(groups.len(), 1);
         assert_eq!(
             counts(&groups[0]),
@@ -1554,14 +1561,14 @@ mod tests {
     }
 
     #[test]
-    fn text_counts_only_the_runs_that_passed_unless_all_are_asked() {
+    fn text_counts_only_the_runs_that_completed_unless_all_are_asked() {
         let runs = vec![
             run_with(1, "g", Some(true), vec![note("exited")]),
             run_with(2, "g", Some(false), vec![note("fault")]),
         ];
-        let read = summarise(&runs, "note", Runs::Passed).unwrap().remove(0);
+        let read = summarise(&runs, "note", Runs::Completed).unwrap().remove(0);
         assert_eq!(counts(&read), [("exited", 1)]);
-        assert_eq!(read.not_passed, 1);
+        assert_eq!(read.not_completed, 1);
         let every = summarise(&runs, "note", Runs::All).unwrap().remove(0);
         assert_eq!(counts(&every), [("exited", 1), ("fault", 1)]);
     }
@@ -1569,8 +1576,8 @@ mod tests {
     #[test]
     fn a_group_whose_texts_were_all_left_out_is_listed_with_no_figures() {
         let runs = vec![run_with(1, "g", Some(false), vec![note("fault")])];
-        let group = summarise(&runs, "note", Runs::Passed).unwrap().remove(0);
-        assert_eq!((group.not_passed, group.texts), (1, None));
+        let group = summarise(&runs, "note", Runs::Completed).unwrap().remove(0);
+        assert_eq!((group.not_completed, group.texts), (1, None));
     }
 
     #[test]
@@ -1587,7 +1594,9 @@ mod tests {
     }
 
     fn predicted_group(runs: &[Run]) -> GroupSummary {
-        summarise(runs, "memory", Runs::Passed).unwrap().remove(0)
+        summarise(runs, "memory", Runs::Completed)
+            .unwrap()
+            .remove(0)
     }
 
     fn by_spread(compared: GroupComparison) -> SpreadComparison {
@@ -1642,7 +1651,7 @@ mod tests {
     #[test]
     fn a_group_of_predictions_is_not_compared_with_numbers() {
         let a = predicted_group(&[predicted_run(1, "a", 100.0, 101.0, "GB")]);
-        let numbers = summarise(&[timed(2, "b", 1.0)], "prompt_ms", Runs::Passed)
+        let numbers = summarise(&[timed(2, "b", 1.0)], "prompt_ms", Runs::Completed)
             .unwrap()
             .remove(0);
         assert_eq!(
@@ -1659,7 +1668,7 @@ mod tests {
         let empty = GroupSummary {
             key: "b".into(),
             runs: 1,
-            not_passed: 1,
+            not_completed: 1,
             number: None,
             flags: None,
             texts: None,
@@ -1754,8 +1763,8 @@ mod tests {
     fn two_groups_of_flags_are_compared_by_their_counts() {
         let compared =
             by_flags(compare_groups("ok", &flags_of("a", 60, 60), &flags_of("b", 56, 60)).unwrap());
-        assert_eq!((compared.a.passed, compared.a.total), (60, 60));
-        assert_eq!((compared.b.passed, compared.b.total), (56, 60));
+        assert_eq!((compared.a.completed, compared.a.total), (60, 60));
+        assert_eq!((compared.b.completed, compared.b.total), (56, 60));
         assert_eq!(compared.rate_a, 100.0);
         assert!((compared.rate_b - 56.0 / 60.0 * 100.0).abs() < 1e-9);
         assert!((compared.difference - -(4.0 / 60.0 * 100.0)).abs() < 1e-9);
@@ -1806,14 +1815,14 @@ mod tests {
         let a = summarise(
             &[timed(1, "a", 1.0), timed(2, "a", 2.0)],
             "prompt_ms",
-            Runs::Passed,
+            Runs::Completed,
         )
         .unwrap()
         .remove(0);
         let b = summarise(
             &[timed(3, "b", 10.0), timed(4, "b", 11.0)],
             "prompt_ms",
-            Runs::Passed,
+            Runs::Completed,
         )
         .unwrap()
         .remove(0);
@@ -1833,7 +1842,7 @@ mod tests {
             run_with(6, "slow", Some(true), vec![ms(24.0)]),
             run_with(7, "none", Some(true), vec![]),
         ];
-        let groups = summarise(&runs, "prompt_ms", Runs::Passed).unwrap();
+        let groups = summarise(&runs, "prompt_ms", Runs::Completed).unwrap();
         let at = check_median_at_most(&groups, "prompt_ms", &Bound::number(22.0)).unwrap();
         assert_eq!(
             (at.groups, at.met, at.over.len()),
@@ -1845,13 +1854,13 @@ mod tests {
         assert_eq!(under.over, ["slow"]);
         let nothing = check_median_at_most(&[], "prompt_ms", &Bound::number(1.0)).unwrap();
         assert!(!nothing.met, "no group with figures never meets a bound");
-        let flags = summarise(&runs, PASSED, Runs::Passed).unwrap();
+        let flags = summarise(&runs, COMPLETED, Runs::Completed).unwrap();
         assert_eq!(
-            check_median_at_most(&flags, PASSED, &Bound::number(1.0)),
-            Err(SummaryError::NotNumeric(PASSED.into()))
+            check_median_at_most(&flags, COMPLETED, &Bound::number(1.0)),
+            Err(SummaryError::NotNumeric(COMPLETED.into()))
         );
         let predicted = [run_with(8, "p", None, vec![memory(10.0, 11.0)])];
-        let predicted = summarise(&predicted, "memory", Runs::Passed).unwrap();
+        let predicted = summarise(&predicted, "memory", Runs::Completed).unwrap();
         assert_eq!(
             check_median_at_most(&predicted, "memory", &Bound::number(1.0)),
             Err(SummaryError::NotNumeric("memory".into()))
@@ -1869,7 +1878,7 @@ mod tests {
             },
         };
         let runs = [run_with(1, "g", Some(true), vec![mib(13_699.0)])];
-        let groups = summarise(&runs, "peak", Runs::Passed).unwrap();
+        let groups = summarise(&runs, "peak", Runs::Completed).unwrap();
         let bound = |bound: Bound| check_median_at_most(&groups, "peak", &bound);
 
         // The bug: 19069665280 as a bare number was always met against figures in MiB.
@@ -1892,7 +1901,7 @@ mod tests {
 
         // A unit that is not a memory unit keeps its bare bound.
         let times = [run_with(2, "t", Some(true), vec![ms(5.0)])];
-        let times = summarise(&times, "prompt_ms", Runs::Passed).unwrap();
+        let times = summarise(&times, "prompt_ms", Runs::Completed).unwrap();
         assert!(
             check_median_at_most(&times, "prompt_ms", &Bound::number(5.0))
                 .unwrap()
@@ -1907,7 +1916,7 @@ mod tests {
     #[test]
     fn a_tolerance_allows_the_other_group_better_by_at_most_that_percent_of_its_median() {
         let group = |runs: &[Run], name: &str, key: &str| {
-            summarise(runs, name, Runs::Passed)
+            summarise(runs, name, Runs::Completed)
                 .unwrap()
                 .into_iter()
                 .find(|g| g.key == key)
@@ -1966,15 +1975,15 @@ mod tests {
             run_with(1, "x", Some(true), vec![]),
             run_with(2, "y", Some(false), vec![]),
         ];
-        let (x, y) = (group(&runs, PASSED, "x"), group(&runs, PASSED, "y"));
-        let compared = compare_groups(PASSED, &x, &y).unwrap();
+        let (x, y) = (group(&runs, COMPLETED, "x"), group(&runs, COMPLETED, "y"));
+        let compared = compare_groups(COMPLETED, &x, &y).unwrap();
         assert_eq!(
-            not_worse_within(PASSED, &x, &y, &compared, Side::B, 10.0),
-            Err(SummaryError::NoTolerance(PASSED.into()))
+            not_worse_within(COMPLETED, &x, &y, &compared, Side::B, 10.0),
+            Err(SummaryError::NoTolerance(COMPLETED.into()))
         );
     }
 
-    /// A run of group `group` with the given observations, and a `passed` flag when `passed` is set.
+    /// A run of group `group` with the given observations, and, when `passed` is set, a `completed` flag.
     fn run_with(
         id: i64,
         group: &str,
@@ -1983,7 +1992,7 @@ mod tests {
     ) -> Run {
         if let Some(flag) = passed {
             observations.push(Observation {
-                name: "passed".into(),
+                name: "completed".into(),
                 value: Value::Flag(flag),
             });
         }
@@ -2029,10 +2038,10 @@ mod tests {
             run_with(2, "g", Some(false), vec![ms(100.0)]),
             run_with(3, "g", None, vec![ms(3.0)]),
         ];
-        let group = summarise(&runs, "prompt_ms", Runs::Passed)
+        let group = summarise(&runs, "prompt_ms", Runs::Completed)
             .unwrap()
             .remove(0);
-        assert_eq!((group.runs, group.not_passed), (3, 1));
+        assert_eq!((group.runs, group.not_completed), (3, 1));
         let spread = group.number.unwrap().spread;
         assert_eq!((spread.count, spread.max, spread.median), (2, 3.0, 2.0));
     }
@@ -2043,14 +2052,16 @@ mod tests {
             run_with(1, "g", Some(true), vec![memory(100.0, 120.0)]),
             run_with(2, "g", Some(false), vec![memory(100.0, 300.0)]),
         ];
-        let group = summarise(&runs, "memory", Runs::Passed).unwrap().remove(0);
-        assert_eq!(group.not_passed, 1);
+        let group = summarise(&runs, "memory", Runs::Completed)
+            .unwrap()
+            .remove(0);
+        assert_eq!(group.not_completed, 1);
         let predicted = group.predicted.unwrap();
         assert_eq!((predicted.error.count, predicted.error.max), (1, 20.0));
     }
 
     #[test]
-    fn flags_other_than_passed_of_failed_runs_are_left_out() {
+    fn flags_other_than_completed_of_failed_runs_are_left_out() {
         let flag = |value| Observation {
             name: "ready".into(),
             value: Value::Flag(value),
@@ -2059,22 +2070,30 @@ mod tests {
             run_with(1, "g", Some(true), vec![flag(true)]),
             run_with(2, "g", Some(false), vec![flag(false)]),
         ];
-        let group = summarise(&runs, "ready", Runs::Passed).unwrap().remove(0);
+        let group = summarise(&runs, "ready", Runs::Completed)
+            .unwrap()
+            .remove(0);
         let flags = group.flags.unwrap();
-        assert_eq!((flags.passed, flags.total, group.not_passed), (1, 1, 1));
+        assert_eq!(
+            (flags.completed, flags.total, group.not_completed),
+            (1, 1, 1)
+        );
     }
 
     #[test]
-    fn the_passed_observation_is_read_over_every_run() {
+    fn the_completed_observation_is_read_over_every_run() {
         let runs = vec![
             run_with(1, "g", Some(true), vec![]),
             run_with(2, "g", Some(false), vec![]),
             run_with(3, "g", Some(false), vec![]),
         ];
-        for which in [Runs::Passed, Runs::All] {
-            let group = summarise(&runs, "passed", which).unwrap().remove(0);
+        for which in [Runs::Completed, Runs::All] {
+            let group = summarise(&runs, "completed", which).unwrap().remove(0);
             let flags = group.flags.unwrap();
-            assert_eq!((flags.passed, flags.total, group.not_passed), (1, 3, 0));
+            assert_eq!(
+                (flags.completed, flags.total, group.not_completed),
+                (1, 3, 0)
+            );
         }
     }
 
@@ -2085,7 +2104,7 @@ mod tests {
             run_with(2, "g", Some(false), vec![ms(100.0)]),
         ];
         let group = summarise(&runs, "prompt_ms", Runs::All).unwrap().remove(0);
-        assert_eq!((group.runs, group.not_passed), (2, 0));
+        assert_eq!((group.runs, group.not_completed), (2, 0));
         assert_eq!(group.number.unwrap().spread.count, 2);
     }
 
@@ -2096,10 +2115,13 @@ mod tests {
             run_with(2, "bad", Some(false), vec![ms(6.0)]),
             run_with(3, "good", Some(true), vec![ms(1.0)]),
         ];
-        let groups = summarise(&runs, "prompt_ms", Runs::Passed).unwrap();
+        let groups = summarise(&runs, "prompt_ms", Runs::Completed).unwrap();
         assert_eq!(groups.len(), 2);
         let bad = &groups[0];
-        assert_eq!((bad.key.as_str(), bad.runs, bad.not_passed), ("bad", 2, 2));
+        assert_eq!(
+            (bad.key.as_str(), bad.runs, bad.not_completed),
+            ("bad", 2, 2)
+        );
         assert!(bad.number.is_none() && bad.flags.is_none() && bad.predicted.is_none());
         // Comparing it is refused as a group with no figures, not as a mix, and not a panic.
         assert_eq!(
@@ -2107,7 +2129,7 @@ mod tests {
             Err(SummaryError::NoFigures("prompt_ms".into()))
         );
         // A group that carried no such observation at all stays unlisted.
-        assert!(summarise(&runs, "missing", Runs::Passed)
+        assert!(summarise(&runs, "missing", Runs::Completed)
             .unwrap()
             .is_empty());
     }

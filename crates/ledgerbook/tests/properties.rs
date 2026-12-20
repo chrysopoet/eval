@@ -157,7 +157,7 @@ fn the_errors_of_predictions_are_never_negative_and_bound_the_signed_errors() {
                     }
                 })
                 .collect();
-            match summarise(&runs, "memory", Runs::Passed) {
+            match summarise(&runs, "memory", Runs::Completed) {
                 Ok(groups) => {
                     prop_assert!(pairs.iter().all(|(predicted, _)| *predicted != 0.0));
                     let predicted = groups[0].predicted.as_ref().unwrap();

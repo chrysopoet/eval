@@ -362,7 +362,7 @@ mod tests {
         "conditions": {"cache": "warm"},
         "observations": [
             {"name": "prompt_ms", "kind": "number", "value": 8944, "unit": "ms", "better": "lower"},
-            {"name": "passed", "kind": "flag", "value": true},
+            {"name": "completed", "kind": "flag", "value": true},
             {"name": "answer", "kind": "text", "value": "ok"},
             {"name": "cold_ready", "kind": "predicted", "predicted": 2.0, "measured": 2.3, "unit": "s"}
         ]
@@ -461,7 +461,7 @@ mod schema_tests {
         "conditions": {"cache": "warm"},
         "observations": [
             {"name": "prompt_ms", "kind": "number", "value": 8944, "unit": "ms", "better": "lower"},
-            {"name": "passed", "kind": "flag", "value": true},
+            {"name": "completed", "kind": "flag", "value": true},
             {"name": "answer", "kind": "text", "value": "ok"},
             {"name": "cold_ready", "kind": "predicted", "predicted": 2.0, "measured": 2.3, "unit": "s"}
         ]

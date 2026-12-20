@@ -142,14 +142,14 @@ enum Command {
         observation: Option<String>,
         #[command(flatten)]
         filter: MeasurementFilter,
-        /// Read every run, including those that failed (`passed` false). Without it, failed runs are
-        /// left out of every observation but `passed`, and each group says how many (`not_passed`).
+        /// Read every run, including those that failed (`completed` false). Without it, failed runs are
+        /// left out of every observation but `completed`, and each group says how many (`not_completed`).
         #[arg(long)]
         include_failed: bool,
-        /// Exit 3 unless at least one run is read and none failed (`passed` false). A run with no
-        /// `passed` observation counts as passed. The summary is printed either way.
+        /// Exit 3 unless at least one run is read and none failed (`completed` false). A run with no
+        /// `completed` observation counts as completed. The summary is printed either way.
         #[arg(long)]
-        require_passed: bool,
+        require_completed: bool,
         /// Exit 3 unless every run read that carries this observation gave the same value, across
         /// every group, and at least one does: the same digest from every install, say. Runs that
         /// failed are left out unless --include-failed. The summary is printed either way.
@@ -182,7 +182,7 @@ enum Command {
         markdown: bool,
         #[command(flatten)]
         filter: MeasurementFilter,
-        /// Read every run, including those that failed (`passed` false).
+        /// Read every run, including those that failed (`completed` false).
         #[arg(long)]
         include_failed: bool,
     },
@@ -228,7 +228,7 @@ enum Command {
     /// Follow the jobs `spec run --background` started.
     ///
     /// For each, or for the one named: running or finished, its exit code, its last line of
-    /// progress and how many runs passed.
+    /// progress and how many runs completed.
     Status {
         /// A job's id, as `spec run --background` printed it.
         job: Option<String>,
@@ -238,7 +238,7 @@ enum Command {
     /// Numbers and predictions are compared by their medians and a rank test (Mann-Whitney,
     /// two-sided): the difference is within the noise when p is above 0.05 and the ranges of the two
     /// groups overlap; the ranges alone decide for groups too small for p to reach 0.05, three runs
-    /// each. Flags, `passed` included, are compared by their counts: the share of
+    /// each. Flags, `completed` included, are compared by their counts: the share of
     /// true in each group, and the p-value of Fisher's exact test, two-sided. The difference is
     /// within the noise when p is above 0.05. The test takes each run as independent; runs of one
     /// case repeated tend to agree, which makes p smaller than the evidence deserves.
@@ -254,8 +254,8 @@ enum Command {
         b: String,
         #[command(flatten)]
         filter: MeasurementFilter,
-        /// Read every run, including those that failed (`passed` false). Without it, failed runs are
-        /// left out of every observation but `passed`, and each group says how many (`not_passed`).
+        /// Read every run, including those that failed (`completed` false). Without it, failed runs are
+        /// left out of every observation but `completed`, and each group says how many (`not_completed`).
         #[arg(long)]
         include_failed: bool,
         /// Exit 3 unless the verdict names this group, one of --a and --b, as better: for numbers
@@ -648,7 +648,7 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             observation,
             filter,
             include_failed,
-            require_passed,
+            require_completed,
             require_one_value,
             require_median_at_most,
         } => {
@@ -686,7 +686,7 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
                 }
                 None => None,
             };
-            let passed = require_passed.then(|| summary::check_passed(&runs));
+            let passed = require_completed.then(|| summary::check_completed(&runs));
             let one_value = require_one_value
                 .as_deref()
                 .map(|name| summary::check_one_value(&runs, name, which));
@@ -867,7 +867,7 @@ fn which_runs(include_failed: bool) -> Runs {
     if include_failed {
         Runs::All
     } else {
-        Runs::Passed
+        Runs::Completed
     }
 }
 
@@ -905,7 +905,7 @@ fn explain_empty(
 fn not_comparable(error: SummaryError, a: &GroupSummary, b: &GroupSummary) -> CliError {
     let side = if has_figures(a) { b } else { a };
     match error {
-        SummaryError::NoFigures(_) => CliError::NoFigures(side.key.clone(), side.not_passed),
+        SummaryError::NoFigures(_) => CliError::NoFigures(side.key.clone(), side.not_completed),
         other => CliError::Summary(other),
     }
 }

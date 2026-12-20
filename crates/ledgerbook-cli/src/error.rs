@@ -51,7 +51,7 @@ pub enum CliError {
     /// `compare --require-better` or `--require-not-worse` found that the verdict did not hold (ADR
     /// j3at). It carries the comparison, which is still printed.
     VerdictNotMet(Box<Unmet>),
-    /// `summary --require-passed` or `--require-one-value` found that what it required did not
+    /// `summary --require-completed` or `--require-one-value` found that what it required did not
     /// hold (ADR j3at). It carries the summary, which is still printed.
     RequirementNotMet(Box<crate::output::Answer>),
 }

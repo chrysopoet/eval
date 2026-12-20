@@ -159,7 +159,7 @@ pub fn all_kinds_run() -> RunData {
                 },
             },
             Observation {
-                name: "passed".into(),
+                name: "completed".into(),
                 value: Value::Flag(false),
             },
             Observation {

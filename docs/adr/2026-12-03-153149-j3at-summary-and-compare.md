@@ -1,4 +1,4 @@
-# ADR j3at: Summary and compare: bounded lists, runs that passed, and every kind of value
+# ADR j3at: Summary and compare: bounded lists, runs that completed, and every kind of value
 
 ## Context
 
@@ -7,7 +7,7 @@ The store only grows: a run is never overwritten, and a single run is removed on
 `summary` and `compare` read runs and give a group's spread. They handle more than numbers:
 
 - **Predictions.** A `predicted` observation holds a predicted number, a measured number and a unit. A program that predicts a value and measures it must read back how far its predictions are from what was measured, and a criterion such as "within 5% on 10 points" must be checkable.
-- **Failed runs.** A spec records a run that fails, with `passed` false, so that a pass rate can be measured. A failed run keeps what was measured before it failed (wall time, memory, the predictions paired with them), so it skews every observation of its group, not only `passed`.
+- **Failed runs.** A spec records a run that fails, with `completed` false, so that a completion rate can be measured. A failed run keeps what was measured before it failed (wall time, memory, the predictions paired with them), so it skews every observation of its group, not only `completed`.
 - **Pass rates.** A pass rate is a count of passes out of a count of runs, and its noise depends on that count. For numbers, a difference is noise unless a rank test, or the ranges not overlapping, says otherwise (below), which does not fit a flag.
 - **Numbers over many runs.** Two groups of 50 runs whose ranges overlap can still differ by 6%: a rule that sees only the extremes of each group cannot confirm it, and a gain of that size is the kind a change is made for. The ranges grow with the runs, so more runs make the rule less able to tell.
 - **Text.** A spec records text with `[[observe]]` and `kind = "text"`, such as how a probe ended. A measurement has to know, for each group, how many runs gave each text. Counting values per group is what a table tool does for a column of categories, and ledgerbook already keeps the groups, the batches and which runs passed.
@@ -26,9 +26,9 @@ The store only grows: a run is never overwritten, and a single run is removed on
 
 ### The runs a summary reads
 
-- **A run counts as failed** when it has the observation `passed` and it is false. A run with no `passed` observation, such as one made by `record` or `run`, has no notion of failing and always counts.
-- **`summary` and `compare` read only the runs that did not fail,** for every observation but `passed`. `passed` is read over every run, since counting failures is its purpose. `--include-failed` reads every run.
-- **What is left out is shown.** Each group of `summary`, and each side of `compare`, gives `not_passed`: how many of its runs were left out, always present, 0 when none. A group whose every run failed is still listed, with no figures, so it is not missing without a reason. `runs` stays the number of runs in the group, failed ones included.
+- **A run counts as failed** when it has the observation `completed` and it is false. A run with no `completed` observation, such as one made by `record` or `run`, has no notion of failing and always counts. New runs record `completed`. A store written before the rename holds the same flag as `passed`; its records are not edited, and the earlier name is listed under the alternatives of [ADR dz8c](2026-12-03-153149-dz8c-spec-and-runner.md).
+- **`summary` and `compare` read only the runs that did not fail,** for every observation but `completed`. `completed` is read over every run, since counting failures is its purpose. `--include-failed` reads every run.
+- **What is left out is shown.** Each group of `summary`, and each side of `compare`, gives `not_completed`: how many of its runs were left out, always present, 0 when none. A group whose every run failed is still listed, with no figures, so it is not missing without a reason. `runs` stays the number of runs in the group, failed ones included.
 - **The choice of runs is made once, in `summarise`,** which takes it as a type. `compare_groups` takes summaries and follows the choice they were made with, so a caller that wants another choice summarises again. The command only passes the flag.
 - **What is recorded is untouched.** `list` and `show` give every run, and a failed run's numbers stay in the store.
 
@@ -60,7 +60,7 @@ The store only grows: a run is never overwritten, and a single run is removed on
   - Two groups that can be compared but are of different kinds (a flag and a number, numbers and predictions) are `mixed_kinds`.
   - A group of text, which has no difference of medians and no pass rate, is `not_numeric` (`SummaryError::NotNumeric`), whatever the other group holds. Two sets of categories are not compared.
 - **The command checks only that the groups exist.** It then calls the library, and turns a `not_numeric` refusal into its own error with the group's name and the number of runs left out. The hint to read them with `--include-failed` stays in the command, since the library's error carries no flag.
-- **`compare` judges groups of flags,** `passed` included. For each group it takes the runs for which the flag is true and the runs it was read from (`passed=14/15`). It gives both counts and rates, the difference in percentage points, and the p-value of Fisher's exact test, two-sided: the chance, if the two groups share one rate, of a split as uneven as this one or more.
+- **`compare` judges groups of flags,** `completed` included. For each group it takes the runs for which the flag is true and the runs it was read from (`completed=14/15`). It gives both counts and rates, the difference in percentage points, and the p-value of Fisher's exact test, two-sided: the chance, if the two groups share one rate, of a split as uneven as this one or more.
 - **The verdict** is `within the noise` when p is above 0.05, and otherwise says which group has the larger share of true. The p-value is always printed, so a reader can judge a result near the line. The 0.05 is a default benchstat uses; there is no flag to change it.
 - **There is no minimum number of runs.** The test is exact for any count. A group of three cannot reach p below 0.05 against another of three, and the verdict says so correctly.
 - **The rule is the library's.** `--json` gives `kind`, the counts, the rates, the difference and `p_value`, described by `schema` and snapshot-tested. No dependency is added: the test needs the logarithms of factorials, a few lines of code.
@@ -84,16 +84,16 @@ The store only grows: a run is never overwritten, and a single run is removed on
 
 ### Required facts of a summary
 
-- **`summary --require-passed` exits 3 unless at least one run is read and none failed.** A run fails as above: it has `passed` and it is false; a run with no `passed` counts as passed. The runs are the ones the filters match, whatever `--include-failed` says, so a failed run is never hidden from the check. No run read does not hold it, so a filter that matches nothing never passes a check.
+- **`summary --require-completed` exits 3 unless at least one run is read and none failed.** A run fails as above: it has `completed` and it is false; a run with no `completed` counts as completed. The runs are the ones the filters match, whatever `--include-failed` says, so a failed run is never hidden from the check. No run read does not hold it, so a filter that matches nothing never passes a check.
 - **`summary --require-one-value OBSERVATION` exits 3 unless every run read that carries it gave the same value, across every group, and at least one does,** such as one digest from every install. A value is the whole value: a number with its unit, a flag, a text or a prediction. Failed runs are left out unless `--include-failed`, as for every observation. A name the measurement does not have is `unknown_observation`, exit 2, as for `--observation`.
-- **The summary is printed either way,** with a line for each requirement, such as `required: every run passed: not met (1 of 10 runs failed)`. The JSON has `required`: null when neither flag is given, else `{"passed", "one_value"}`, each null when not asked for, else what was found and `met`.
+- **The summary is printed either way,** with a line for each requirement, such as `required: every run completed: not met (1 of 10 runs failed)`. The JSON has `required`: null when neither flag is given, else `{"completed", "one_value"}`, each null when not asked for, else what was found and `met`.
 - **When either does not hold the exit code is 3,** with the error `requirement_not_met`: the measurement said no, as for a verdict.
-- **The rules are the library's:** `check_passed` and `check_one_value` give `PassedCheck` and `OneValueCheck`, so a program and the command agree. The command only passes the runs and prints.
-- **A claim that every run of a measurement passed is then a plain command check,** such as `command ledgerbook summary --measurement M --require-passed`.
+- **The rules are the library's:** `check_completed` and `check_one_value` give `CompletedCheck` and `OneValueCheck`, so a program and the command agree. The command only passes the runs and prints.
+- **A claim that every run of a measurement passed is then a plain command check,** such as `command ledgerbook summary --measurement M --require-completed`.
 
 ### The interface
 
-The `--json` output of `summary`, `compare` and `report`, and the `schema` document, carry `not_passed`, `texts`, the `required` of a comparison and of a summary, the error codes and the flag comparison. The schema document is snapshot-tested.
+The `--json` output of `summary`, `compare` and `report`, and the `schema` document, carry `not_completed`, `texts`, the `required` of a comparison and of a summary, the error codes and the flag comparison. The schema document is snapshot-tested.
 
 ## Consequences
 
@@ -109,7 +109,7 @@ The `--json` output of `summary`, `compare` and `report`, and the `schema` docum
 **Negative**
 - A script that treats any non-zero exit as a failure of the tool itself sees exit 3 for a verdict that did not hold; the code and the answer on standard output say which it was.
 - A script that reads `list --json` gets at most 1,000 runs. It must read `truncated`, or pass `--all`. `--all` on a large store can use gigabytes.
-- A summary of a group with failures reports fewer values than runs, which must be read with `not_passed`. The numbers of failed runs can only be seen with `--include-failed` or `show`.
+- A summary of a group with failures reports fewer values than runs, which must be read with `not_completed`. The numbers of failed runs can only be seen with `--include-failed` or `show`.
 - A value predicted as 0 cannot be summarised.
 - The test of flags treats each run as independent. Runs of one case are not: the same case, run again, tends to give the same result, so the p-value is smaller than the evidence deserves. `compare` gives the counts beside it, and the limit is stated in the command's help.
 - A text that differs in every run, such as a path or a message, lists as many values as runs. The text output is bounded to ten values; the JSON is as large as the runs `summary` reads.
