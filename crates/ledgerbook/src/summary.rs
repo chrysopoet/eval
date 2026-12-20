@@ -590,6 +590,13 @@ fn failed(run: &Run) -> bool {
 /// The observation that says whether a run completed.
 const COMPLETED: &str = "completed";
 
+/// How many of `runs` completed and how many did not, by the rule `summary` leaves runs out by: a
+/// run did not complete when its observation `completed` is false.
+pub fn count_completed(runs: &[Run]) -> (usize, usize) {
+    let not_completed = runs.iter().filter(|run| failed(run)).count();
+    (runs.len() - not_completed, not_completed)
+}
+
 /// Summarises one observation of the given runs, one line per group. `which` says whether runs
 /// that failed are read ([`Runs`]). Runs that do not carry the observation are skipped. A text
 /// observation is counted: each distinct text with the runs that gave it (ADR j3at).
@@ -2078,6 +2085,17 @@ mod tests {
             (flags.completed, flags.total, group.not_completed),
             (1, 1, 1)
         );
+    }
+
+    #[test]
+    fn runs_are_counted_as_completed_unless_their_completed_flag_is_false() {
+        let runs = vec![
+            run_with(1, "g", Some(true), vec![]),
+            run_with(2, "g", Some(false), vec![]),
+            run_with(3, "g", None, vec![]),
+        ];
+        assert_eq!(count_completed(&runs), (2, 1));
+        assert_eq!(count_completed(&[]), (0, 0));
     }
 
     #[test]

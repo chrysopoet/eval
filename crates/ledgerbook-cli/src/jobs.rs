@@ -31,8 +31,12 @@ pub struct Job {
     pub exit: Option<u8>,
     /// The last line of progress, if any.
     pub last: Option<String>,
-    pub completed: usize,
-    pub not_completed: usize,
+    /// The batch of its runs, once the job has begun it; `None` for a job that never wrote one.
+    pub batch: Option<String>,
+    /// How many of its runs completed, and did not, counted from the store by the batch; `None`
+    /// until counted, and for a job with no batch.
+    pub completed: Option<usize>,
+    pub not_completed: Option<usize>,
 }
 
 impl Job {
@@ -45,6 +49,7 @@ impl Job {
             "state": if self.exit.is_some() { "finished" } else { "running" },
             "exit": self.exit,
             "last": self.last,
+            "batch": self.batch,
             "completed": self.completed,
             "not_completed": self.not_completed,
         })
@@ -100,8 +105,9 @@ pub fn start(dir: &Path, store: &Path, spec: &Path, cells: &[String]) -> Result<
         started_ms,
         exit: None,
         last: None,
-        completed: 0,
-        not_completed: 0,
+        batch: None,
+        completed: None,
+        not_completed: None,
     };
     let mut record = job.json();
     record["pid"] = json!(child.id());
@@ -120,6 +126,18 @@ pub fn finish_if_job(code: u8) {
     let _ = fs::write(record.with_extension("done"), code.to_string());
 }
 
+/// In a background job, writes `<id>.batch` with the batch its runs are recorded in, so `status`
+/// counts them from the store, not from the log's words.
+pub fn note_batch(batch: &str) {
+    let Ok(id) = std::env::var(JOB_VARIABLE) else {
+        return;
+    };
+    let Ok(record) = find_record(&id) else {
+        return;
+    };
+    let _ = fs::write(record.with_extension("batch"), batch);
+}
+
 /// The record of the job `id`, beside its log: found from the log's place, which the job's
 /// standard error is.
 fn find_record(id: &str) -> io::Result<PathBuf> {
@@ -133,8 +151,8 @@ fn find_record(id: &str) -> io::Result<PathBuf> {
     Ok(dir(&store).join(format!("{id}.json")))
 }
 
-/// Every job in `dir`, the oldest first.
-pub fn list(dir: &Path) -> Result<Vec<Job>, CliError> {
+/// The jobs in `dir`, the newest first: at most `limit` of them, or every one.
+pub fn list(dir: &Path, limit: Option<usize>) -> Result<Vec<Job>, CliError> {
     let mut ids: Vec<String> = match fs::read_dir(dir) {
         Ok(entries) => entries
             .filter_map(Result::ok)
@@ -146,7 +164,9 @@ pub fn list(dir: &Path) -> Result<Vec<Job>, CliError> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => vec![],
         Err(error) => return Err(CliError::Io(error)),
     };
-    ids.sort();
+    // An id starts with the time it was started, in UTC, so the order of names is that of time.
+    ids.sort_unstable_by(|a, b| b.cmp(a));
+    ids.truncate(limit.unwrap_or(usize::MAX));
     ids.iter().map(|id| read(dir, id)).collect()
 }
 
@@ -179,14 +199,12 @@ pub fn read(dir: &Path, id: &str) -> Result<Job, CliError> {
             .rev()
             .find(|line| !line.trim().is_empty())
             .map(str::to_string),
-        completed: lines
-            .lines()
-            .filter(|l| l.contains(": completed recorded as"))
-            .count(),
-        not_completed: lines
-            .lines()
-            .filter(|l| l.contains(": not completed ("))
-            .count(),
+        batch: fs::read_to_string(record.with_extension("batch"))
+            .ok()
+            .map(|text| text.trim().to_string())
+            .filter(|batch| !batch.is_empty()),
+        completed: None,
+        not_completed: None,
     })
 }
 
@@ -202,26 +220,39 @@ mod tests {
         assert_eq!(batch.len(), "20261206T153012-0000".len());
     }
 
-    #[test]
-    fn a_job_is_read_from_its_record_log_and_done_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let id = "20261206T153012-4f2a-1";
+    fn write_job(dir: &Path, id: &str, log: &str) {
         fs::write(
-            dir.path().join(format!("{id}.json")),
+            dir.join(format!("{id}.json")),
             json!({"spec": "/s.toml", "started_ms": 5}).to_string(),
         )
         .unwrap();
-        fs::write(
-            dir.path().join(format!("{id}.log")),
+        fs::write(dir.join(format!("{id}.log")), log).unwrap();
+    }
+
+    #[test]
+    fn a_job_is_read_from_its_record_log_batch_and_done_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = "20261206T153012-4f2a-1";
+        write_job(
+            dir.path(),
+            id,
             "batch x\ncell 1/1 run 1/2: completed recorded as 1\ncell 1/1 run 2/2: not completed (exit code 1) recorded as 2\n",
+        );
+        let job = read(dir.path(), id).unwrap();
+        // The log is progress for a person: the runs are counted from the store, by the batch.
+        assert_eq!((job.batch.as_deref(), job.exit), (None, None));
+        assert_eq!((job.completed, job.not_completed), (None, None));
+        assert!(job.last.unwrap().contains("not completed"));
+        fs::write(
+            dir.path().join(format!("{id}.batch")),
+            "20261206T153012-77aa\n",
         )
         .unwrap();
-        let job = read(dir.path(), id).unwrap();
-        assert_eq!((job.completed, job.not_completed, job.exit), (1, 1, None));
-        assert!(job.last.unwrap().contains("not completed"));
         fs::write(dir.path().join(format!("{id}.done")), "0").unwrap();
-        assert_eq!(read(dir.path(), id).unwrap().exit, Some(0));
-        assert_eq!(list(dir.path()).unwrap().len(), 1);
+        let job = read(dir.path(), id).unwrap();
+        assert_eq!(job.batch.as_deref(), Some("20261206T153012-77aa"));
+        assert_eq!(job.exit, Some(0));
+        assert_eq!(list(dir.path(), None).unwrap().len(), 1);
         assert!(matches!(
             read(dir.path(), "../x"),
             Err(CliError::NoSuchJob(_))
@@ -230,5 +261,30 @@ mod tests {
             read(dir.path(), "nope"),
             Err(CliError::NoSuchJob(_))
         ));
+    }
+
+    #[test]
+    fn jobs_are_listed_newest_first_and_a_limit_keeps_the_newest() {
+        let dir = tempfile::tempdir().unwrap();
+        for id in [
+            "20261206T153012-aaaa-1",
+            "20261208T090000-cccc-3",
+            "20261207T120000-bbbb-2",
+        ] {
+            write_job(dir.path(), id, "");
+        }
+        let ids = |jobs: Vec<Job>| jobs.into_iter().map(|j| j.id).collect::<Vec<_>>();
+        assert_eq!(
+            ids(list(dir.path(), None).unwrap()),
+            [
+                "20261208T090000-cccc-3",
+                "20261207T120000-bbbb-2",
+                "20261206T153012-aaaa-1"
+            ]
+        );
+        assert_eq!(
+            ids(list(dir.path(), Some(2)).unwrap()),
+            ["20261208T090000-cccc-3", "20261207T120000-bbbb-2"]
+        );
     }
 }

@@ -696,11 +696,15 @@ fn job_line(job: &crate::jobs::Job) -> String {
         None => "running".to_string(),
         Some(code) => format!("finished, exit {code}"),
     };
+    let runs = match (job.completed, job.not_completed) {
+        (Some(completed), Some(not_completed)) => {
+            format!("{completed} completed, {not_completed} not completed")
+        }
+        _ => "runs not counted (no batch)".to_string(),
+    };
     format!(
-        "{}\t{state}\t{} completed, {} not completed\t{}\t{}\n",
+        "{}\t{state}\t{runs}\t{}\t{}\n",
         job.id,
-        job.completed,
-        job.not_completed,
         job.spec,
         job.last.as_deref().unwrap_or("")
     )

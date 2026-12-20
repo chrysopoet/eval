@@ -3177,9 +3177,25 @@ fn a_background_run_is_followed_with_status_until_it_ends() {
     let job = wait_for_job(&store, &id);
     assert_eq!(job["exit"], 0, "{job}");
     assert_eq!(job["completed"], 4, "{job}");
+    assert_eq!(job["not_completed"], 0, "{job}");
     assert_eq!(listed_runs(&store), 4);
+    // The counts are the runs of the job's batch in the store.
+    let batch = job["batch"].as_str().expect("the job names its batch");
+    let of_batch = store.run(&["--json", "list", "--batch", batch], "");
+    assert_eq!(
+        json_of(&stdout(&of_batch))["runs"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
     let all = store.run(&["--json", "status"], "");
     assert_matches(&schema_document(), "status", &stdout(&all));
+    let every = store.run(&["--json", "status", "--all"], "");
+    assert_eq!(code(&every), Some(0), "{}", stderr(&every));
+    assert_matches(&schema_document(), "status", &stdout(&every));
+    let both = store.run(&["status", "--all", &id], "");
+    assert_eq!(code(&both), Some(2), "--all names no job");
     let unknown = store.run(&["--json", "status", "no-such-job"], "");
     assert_eq!(code(&unknown), Some(2));
     let jobs = store.path.parent().unwrap().join("jobs");

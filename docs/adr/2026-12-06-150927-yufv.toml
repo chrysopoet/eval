@@ -75,3 +75,13 @@ check = "test crates/ledgerbook-cli/tests/cli.rs::a_report_flags_drift_from_eigh
 id = "c15"
 text = "measurement list shows each measurement's batch count and last batch"
 check = "test crates/ledgerbook-cli/tests/cli.rs::measurement_list_names_the_last_batch_of_a_spec_run"
+
+[[claim]]
+id = "c16"
+text = "status counts a job's runs from the store by its batch, not from its log"
+check = "test crates/ledgerbook-cli/tests/cli.rs::a_background_run_is_followed_with_status_until_it_ends"
+
+[[claim]]
+id = "c17"
+text = "status lists the jobs newest first, at most ten unless --all"
+check = "test crates/ledgerbook-cli/src/jobs.rs::jobs_are_listed_newest_first_and_a_limit_keeps_the_newest"

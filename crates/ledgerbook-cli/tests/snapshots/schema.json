@@ -277,8 +277,27 @@
       "additionalProperties": false,
       "description": "A job of `spec run --background` (ADR yufv).",
       "properties": {
+        "batch": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "description": "The batch of its runs, once the job has begun it; null for a job that wrote none.",
+              "type": "string"
+            }
+          ]
+        },
         "completed": {
-          "type": "integer"
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "description": "The runs of its batch in the store that completed; null without a batch.",
+              "type": "integer"
+            }
+          ]
         },
         "exit": {
           "anyOf": [
@@ -310,7 +329,15 @@
           "type": "string"
         },
         "not_completed": {
-          "type": "integer"
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "description": "The runs of its batch in the store that did not complete; null without a batch.",
+              "type": "integer"
+            }
+          ]
         },
         "spec": {
           "description": "The spec file's path.",
@@ -335,6 +362,7 @@
         "state",
         "exit",
         "last",
+        "batch",
         "completed",
         "not_completed"
       ],
