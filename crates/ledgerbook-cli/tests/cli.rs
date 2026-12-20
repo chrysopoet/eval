@@ -16,6 +16,14 @@ impl Store {
         Store { path }
     }
 
+    /// A store in the test's own folder, so the jobs a background run writes beside it are that
+    /// test's alone.
+    fn in_dir(dir: &std::path::Path) -> Self {
+        Store {
+            path: dir.join("store.db"),
+        }
+    }
+
     fn run(&self, args: &[&str], stdin: &str) -> Output {
         let mut child = Command::new(env!("CARGO_BIN_EXE_ledgerbook"))
             .arg("--db")
@@ -1249,7 +1257,7 @@ fn spec_run_with_a_cell_records_only_that_cells_runs() {
 #[test]
 fn a_background_run_with_a_cell_records_only_that_cells_runs() {
     let dir = spec_dir("cell-background");
-    let store = Store::new("spec-cell-background");
+    let store = Store::in_dir(&dir);
     let script = write_script(&dir, "ok", COLD_LOAD, 0);
     let spec = write_spec(&dir, "cell-background", &script, "");
     let started = store.run(
@@ -1309,7 +1317,7 @@ fn spec_check_with_a_cell_lists_only_that_cell() {
 #[test]
 fn a_cell_no_spec_has_is_refused_before_anything_runs() {
     let dir = spec_dir("cell-unknown");
-    let store = Store::new("spec-cell-unknown");
+    let store = Store::in_dir(&dir);
     let script = write_script(&dir, "ok", COLD_LOAD, 0);
     let spec = write_spec(&dir, "cell-unknown", &script, "");
     let document = schema_document();
@@ -3198,7 +3206,7 @@ fn status_lists_the_jobs_newest_first_at_most_ten_unless_all() {
 #[test]
 fn a_background_run_is_followed_with_status_until_it_ends() {
     let dir = spec_dir("background");
-    let store = Store::new("background");
+    let store = Store::in_dir(&dir);
     let script = write_script(&dir, "ok", COLD_LOAD, 0);
     let spec = write_spec(&dir, "background", &script, "");
     let started = store.run(
@@ -3241,8 +3249,6 @@ fn a_background_run_is_followed_with_status_until_it_ends() {
     assert_eq!(code(&both), Some(2), "--all names no job");
     let unknown = store.run(&["--json", "status", "no-such-job"], "");
     assert_eq!(code(&unknown), Some(2));
-    let jobs = store.path.parent().unwrap().join("jobs");
-    let _ = std::fs::remove_dir_all(jobs);
 }
 
 // ---- ADR yufv: what a store holds, wrong names, and plain text ----
