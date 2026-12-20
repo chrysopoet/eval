@@ -3151,6 +3151,49 @@ fn wait_for_job(store: &Store, id: &str) -> serde_json::Value {
     }
 }
 
+/// `status` lists the ten newest jobs, the newest first, and `--all` every one; a job that wrote
+/// no batch has no counts, and its text says so.
+#[test]
+fn status_lists_the_jobs_newest_first_at_most_ten_unless_all() {
+    let folder = std::env::temp_dir().join(format!("ledgerbook-status-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let jobs = folder.join("jobs");
+    std::fs::create_dir_all(&jobs).unwrap();
+    let store = Store {
+        path: folder.join("ledgerbook.db"),
+    };
+    let ids: Vec<String> = (1..=12)
+        .map(|day| format!("202612{day:02}T120000-aaaa-{day}"))
+        .collect();
+    for id in &ids {
+        std::fs::write(
+            jobs.join(format!("{id}.json")),
+            serde_json::json!({"spec": "/s.toml", "started_ms": 1}).to_string(),
+        )
+        .unwrap();
+        std::fs::write(jobs.join(format!("{id}.done")), "0").unwrap();
+    }
+    let listed = |args: &[&str]| -> Vec<serde_json::Value> {
+        let output = store.run(args, "");
+        assert_eq!(code(&output), Some(0), "{}", stderr(&output));
+        assert_matches(&schema_document(), "status", &stdout(&output));
+        json_of(&stdout(&output))["jobs"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let newest = listed(&["--json", "status"]);
+    assert_eq!(newest.len(), 10);
+    assert_eq!(newest[0]["id"], ids[11].as_str());
+    assert_eq!(newest[9]["id"], ids[2].as_str());
+    assert_eq!(newest[0]["batch"], serde_json::Value::Null);
+    assert_eq!(newest[0]["completed"], serde_json::Value::Null);
+    assert_eq!(listed(&["--json", "status", "--all"]).len(), 12);
+    let text = stdout(&store.run(&["status"], ""));
+    assert!(text.contains("runs not counted"), "{text}");
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_background_run_is_followed_with_status_until_it_ends() {

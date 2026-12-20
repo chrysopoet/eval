@@ -84,4 +84,4 @@ check = "test crates/ledgerbook-cli/tests/cli.rs::a_background_run_is_followed_w
 [[claim]]
 id = "c17"
 text = "status lists the jobs newest first, at most ten unless --all"
-check = "test crates/ledgerbook-cli/src/jobs.rs::jobs_are_listed_newest_first_and_a_limit_keeps_the_newest"
+check = "test crates/ledgerbook-cli/tests/cli.rs::status_lists_the_jobs_newest_first_at_most_ten_unless_all"
