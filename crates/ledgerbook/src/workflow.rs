@@ -228,7 +228,7 @@ fn failed(run: &Run) -> bool {
     run.data
         .observations
         .iter()
-        .any(|o| o.name == "passed" && o.value == Value::Flag(false))
+        .any(|o| o.name == "completed" && o.value == Value::Flag(false))
 }
 
 /// The order in which a spec runs its cells (ADR yufv).
@@ -374,14 +374,14 @@ mod tests {
         for (n, v) in [100.5, 101.5, 99.0].iter().enumerate() {
             runs.push(run(20 + n as i64, "same", 20 + n as i64, *v, None));
         }
-        let rows = report(&runs, "t", Runs::Passed, Some("host")).unwrap();
+        let rows = report(&runs, "t", Runs::Completed, Some("host")).unwrap();
         let row = |key: &str| rows.iter().find(|r| r.summary.key == key).unwrap();
         assert_eq!(row("host").percent, None, "the baseline has no difference");
         let slow = row("slow");
         assert!((slow.percent.unwrap() - 49.50495).abs() < 0.001);
         assert_eq!(slow.within_spread, Some(false));
         assert_eq!(row("same").within_spread, Some(true));
-        let none = report(&runs, "t", Runs::Passed, None).unwrap();
+        let none = report(&runs, "t", Runs::Completed, None).unwrap();
         assert!(none
             .iter()
             .all(|r| r.percent.is_none() && r.within_spread.is_none()));
@@ -398,17 +398,17 @@ mod tests {
     #[test]
     fn a_group_drifts_when_its_earlier_and_later_halves_do_not_overlap() {
         let steady = group_of(&[10.0, 11.0, 10.5, 10.8, 10.2, 10.9, 10.4, 10.7]);
-        let verdict = drift(&steady, "g", "t", Runs::Passed).unwrap();
+        let verdict = drift(&steady, "g", "t", Runs::Completed).unwrap();
         assert!(!verdict.apart);
         let climbing = group_of(&[10.0, 11.0, 10.5, 10.8, 20.0, 21.0, 20.5, 20.8]);
-        let verdict = drift(&climbing, "g", "t", Runs::Passed).unwrap();
+        let verdict = drift(&climbing, "g", "t", Runs::Completed).unwrap();
         assert!(verdict.apart);
         // The halves' medians are 10.65 and 20.65: the later moved by 10 / 10.65.
         let percent = verdict.percent.unwrap();
         assert!((percent - 10.0 / 10.65 * 100.0).abs() < 1e-9, "{percent}");
         let falling = group_of(&[0.0, 0.0, 0.0, 0.0, -1.0, -1.0, -1.0, -1.0]);
         assert_eq!(
-            drift(&falling, "g", "t", Runs::Passed),
+            drift(&falling, "g", "t", Runs::Completed),
             Some(Drift {
                 apart: true,
                 percent: None
@@ -421,9 +421,13 @@ mod tests {
     fn too_few_numbers_give_no_drift_verdict() {
         let climbing = group_of(&[10.0, 11.0, 20.0, 21.0, 22.0, 23.0, 24.0, 25.0]);
         for n in 0..DRIFT_MIN_NUMBERS {
-            assert_eq!(drift(&climbing[..n], "g", "t", Runs::Passed), None, "{n}");
+            assert_eq!(
+                drift(&climbing[..n], "g", "t", Runs::Completed),
+                None,
+                "{n}"
+            );
         }
-        assert!(drift(&climbing, "g", "t", Runs::Passed).is_some());
+        assert!(drift(&climbing, "g", "t", Runs::Completed).is_some());
     }
 
     /// The reason for [`DRIFT_MIN_NUMBERS`] (ADR yufv): of every order of eight different numbers,
@@ -448,7 +452,7 @@ mod tests {
             &mut Vec::new(),
             &mut |values| {
                 total += 1;
-                if drift(&group_of(values), "g", "t", Runs::Passed)
+                if drift(&group_of(values), "g", "t", Runs::Completed)
                     .unwrap()
                     .apart
                 {

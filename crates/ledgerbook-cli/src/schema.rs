@@ -129,21 +129,21 @@ fn required_verdict() -> Json {
     })
 }
 
-/// The `required` field of a summary: what --require-passed, --require-one-value (ADR j3at) and
+/// The `required` field of a summary: what --require-completed, --require-one-value (ADR j3at) and
 /// --require-median-at-most (ADR 2etn) found, or null when none was given.
 fn required_summary() -> Json {
     json!({
         "type": ["object", "null"],
-        "description": "What --require-passed, --require-one-value and --require-median-at-most found: null when none was given. When one is not met the exit code is 3.",
-        "required": ["passed", "one_value", "median_at_most"],
+        "description": "What --require-completed, --require-one-value and --require-median-at-most found: null when none was given. When one is not met the exit code is 3.",
+        "required": ["completed", "one_value", "median_at_most"],
         "additionalProperties": false,
         "properties": {
-            "passed": { "type": ["object", "null"], "description": "--require-passed: null when not given.",
+            "completed": { "type": ["object", "null"], "description": "--require-completed: null when not given.",
                 "required": ["met", "runs", "failed"], "additionalProperties": false,
                 "properties": {
                     "met": { "type": "boolean", "description": "Whether at least one run was read and none failed." },
                     "runs": { "type": "integer", "minimum": 0, "description": "The runs read." },
-                    "failed": { "type": "integer", "minimum": 0, "description": "The runs read whose passed is false." }
+                    "failed": { "type": "integer", "minimum": 0, "description": "The runs read whose completed is false." }
                 } },
             "one_value": { "type": ["object", "null"], "description": "--require-one-value: null when not given.",
                 "required": ["observation", "met", "runs", "values"], "additionalProperties": false,
@@ -251,16 +251,16 @@ fn definitions() -> Json {
                         "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "The variables of the cell's command and steps." },
                     } } },
             } },
-        "spec_run": { "type": "object", "required": ["runs", "passed", "not_passed", "batch"], "additionalProperties": false,
+        "spec_run": { "type": "object", "required": ["runs", "completed", "not_completed", "batch"], "additionalProperties": false,
             "properties": {
-                "runs": { "type": "array", "items": { "type": "object", "required": ["id", "cell", "passed"],
+                "runs": { "type": "array", "items": { "type": "object", "required": ["id", "cell", "completed"],
                     "additionalProperties": false,
-                    "properties": { "id": { "type": "integer" }, "cell": { "type": "integer" }, "passed": { "type": "boolean" } } } },
-                "passed": { "type": "integer" },
-                "not_passed": { "type": "integer" },
+                    "properties": { "id": { "type": "integer" }, "cell": { "type": "integer" }, "completed": { "type": "boolean" } } } },
+                "completed": { "type": "integer" },
+                "not_completed": { "type": "integer" },
                 "batch": { "type": "string", "description": "The batch of these runs (ADR yufv), the condition batch of each; --batch selects them." },
             } },
-        "job": { "type": "object", "required": ["id", "spec", "log", "started_ms", "state", "exit", "last", "passed", "not_passed"], "additionalProperties": false,
+        "job": { "type": "object", "required": ["id", "spec", "log", "started_ms", "state", "exit", "last", "completed", "not_completed"], "additionalProperties": false,
             "description": "A job of `spec run --background` (ADR yufv).",
             "properties": {
                 "id": { "type": "string" },
@@ -270,8 +270,8 @@ fn definitions() -> Json {
                 "state": { "enum": ["running", "finished"], "description": "running until the job has written its end." },
                 "exit": nullable(json!({ "type": "integer", "description": "The job's exit code, once finished." })),
                 "last": nullable(json!({ "type": "string", "description": "The last line of its output." })),
-                "passed": { "type": "integer" },
-                "not_passed": { "type": "integer" },
+                "completed": { "type": "integer" },
+                "not_completed": { "type": "integer" },
             } },
         "recorded": { "type": "object", "required": ["id"], "additionalProperties": false,
             "properties": { "id": { "type": "integer" } } },
@@ -302,17 +302,17 @@ fn definitions() -> Json {
             } },
         "error_spread": { "type": "object", "required": ["min", "median", "max"], "additionalProperties": false,
             "properties": { "min": { "type": "number" }, "median": { "type": "number" }, "max": { "type": "number" } } },
-        "group": { "type": "object", "required": ["group", "runs", "not_passed", "number", "flags", "texts", "predicted"], "additionalProperties": false,
+        "group": { "type": "object", "required": ["group", "runs", "not_completed", "number", "flags", "texts", "predicted"], "additionalProperties": false,
             "properties": {
                 "group": { "type": "string" },
                 "runs": { "type": "integer", "description": "How many runs the group has, the ones left out included." },
-                "not_passed": { "type": "integer", "description": "How many runs were left out because they failed (the observation `passed` is false); 0 when none, and with --include-failed. The figures below count the other runs. The observation `passed` is always read over every run. A group whose every run was left out has null figures." },
+                "not_completed": { "type": "integer", "description": "How many runs were left out because they failed (the observation `completed` is false); 0 when none, and with --include-failed. The figures below count the other runs. The observation `passed` is always read over every run. A group whose every run was left out has null figures." },
                 "number": nullable(json!({ "type": "object", "required": ["unit", "better", "count", "min", "median", "max"],
                     "additionalProperties": false,
                     "properties": { "unit": { "type": "string" }, "better": direction, "count": { "type": "integer" },
                                     "min": { "type": "number" }, "median": { "type": "number" }, "max": { "type": "number" } } })),
-                "flags": nullable(json!({ "type": "object", "required": ["passed", "total"], "additionalProperties": false,
-                    "properties": { "passed": { "type": "integer" }, "total": { "type": "integer" } } })),
+                "flags": nullable(json!({ "type": "object", "required": ["completed", "total"], "additionalProperties": false,
+                    "properties": { "completed": { "type": "integer" }, "total": { "type": "integer" } } })),
                 "texts": nullable(json!({ "type": "object", "required": ["total", "values"], "additionalProperties": false,
                     "description": "For a text observation (ADR j3at): how many runs gave a text, and every distinct text with the runs that gave it, the largest count first, then by text.",
                     "properties": {

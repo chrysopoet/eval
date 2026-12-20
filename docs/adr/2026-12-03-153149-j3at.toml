@@ -28,7 +28,7 @@ check = "test crates/ledgerbook-cli/tests/cli.rs::a_prediction_of_zero_is_refuse
 
 [[claim]]
 id = "c6"
-text = "summary and compare read only runs that did not fail, and count the failed runs as not passed"
+text = "summary and compare read only runs that did not fail, and count the failed runs as not completed"
 check = "test crates/ledgerbook/src/summary.rs::numbers_of_failed_runs_are_left_out_and_counted"
 
 [[claim]]
@@ -103,8 +103,8 @@ check = "test crates/ledgerbook-consumer/tests/consumer.rs::predictions_are_summ
 
 [[claim]]
 id = "c21"
-text = "Every run read passed holds only when some run was read and none failed"
-check = "test crates/ledgerbook/src/summary.rs::every_run_read_passed_holds_only_when_some_run_was_read_and_none_failed"
+text = "Every run read completed holds only when some run was read and none failed"
+check = "test crates/ledgerbook/src/summary.rs::every_run_read_completed_holds_only_when_some_run_was_read_and_none_failed"
 
 [[claim]]
 id = "c22"
@@ -113,8 +113,8 @@ check = "test crates/ledgerbook/src/summary.rs::one_value_leaves_out_failed_runs
 
 [[claim]]
 id = "c23"
-text = "summary --require-passed exits 0 only when none failed, prints the summary either way, and exits 3 with requirement_not_met"
-check = "test crates/ledgerbook-cli/tests/cli.rs::summary_requiring_every_run_passed_exits_0_only_when_none_failed_and_prints_the_summary_either_way"
+text = "summary --require-completed exits 0 only when none failed, prints the summary either way, and exits 3 with requirement_not_met"
+check = "test crates/ledgerbook-cli/tests/cli.rs::summary_requiring_every_run_completed_exits_0_only_when_none_failed_and_prints_the_summary_either_way"
 
 [[claim]]
 id = "c24"
@@ -128,8 +128,8 @@ check = "test crates/ledgerbook-cli/tests/cli.rs::summary_requiring_one_value_of
 
 [[claim]]
 id = "c26"
-text = "A program checks through the library that every run passed and gave one value"
-check = "test crates/ledgerbook-consumer/tests/consumer.rs::a_program_checks_through_the_library_that_every_run_passed_and_gave_one_digest"
+text = "A program checks through the library that every run completed and gave one value"
+check = "test crates/ledgerbook-consumer/tests/consumer.rs::a_program_checks_through_the_library_that_every_run_completed_and_gave_one_digest"
 
 [[claim]]
 id = "c27"

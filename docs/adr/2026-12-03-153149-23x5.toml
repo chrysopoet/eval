@@ -13,7 +13,7 @@ check = "test crates/ledgerbook-runner/src/lib.rs::a_passing_run_with_a_url_reco
 
 [[claim]]
 id = "c3"
-text = "A non-2xx HTTP status makes the run not passed and records no http_total"
+text = "A non-2xx HTTP status makes the run not completed and records no http_total"
 check = "test crates/ledgerbook-runner/src/lib.rs::a_status_outside_2xx_is_not_a_pass"
 
 [[claim]]
@@ -33,8 +33,8 @@ check = "test crates/ledgerbook-runner/src/lib.rs::the_runner_waits_until_the_re
 
 [[claim]]
 id = "c7"
-text = "A service that never becomes ready makes its runs not passed, without running the command"
-check = "test crates/ledgerbook-runner/src/lib.rs::a_service_that_is_never_ready_makes_not_passed_runs_without_running_the_command"
+text = "A service that never becomes ready makes its runs not completed, without running the command"
+check = "test crates/ledgerbook-runner/src/lib.rs::a_service_that_is_never_ready_makes_not_completed_runs_without_running_the_command"
 
 [[claim]]
 id = "c8"

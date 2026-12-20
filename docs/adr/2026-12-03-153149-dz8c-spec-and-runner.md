@@ -54,9 +54,9 @@ For each cell, in the order the spec's `order` gives (cell by cell by default, [
 
 **Every recorded run carries these observations from the runner,** beside the memory and request figures of [ADR 23x5](2026-12-03-153149-23x5-services-observers-and-predictions.md):
 - `wall_time`: number, `ms`, lower is better, the time from start to exit.
-- `passed`: flag, true when the command exited with 0 within the time limit and its output was read as the spec says.
+- `completed`: flag, true when the command exited with 0 within the time limit and its output was read as the spec says. A store written before the rename holds the same flag as `passed`; its records are not edited.
 
-- **A failed run is still recorded,** with `passed` false and `wall_time` set (exit code not 0, a time limit, output that cannot be read). Its observations from the output are absent. The reason goes to standard error. A spec exists to count failures, so this differs from `ledgerbook run`, which records nothing on failure.
+- **A failed run is still recorded,** with `completed` false and `wall_time` set (exit code not 0, a time limit, output that cannot be read). Its observations from the output are absent. The reason goes to standard error. A spec exists to count failures, so this differs from `ledgerbook run`, which records nothing on failure.
 - **A run that cannot be started at all** (the program is not found) stops the spec with exit 1. Nothing is recorded for that run, and the runs recorded before it stay.
 - **Groups.** A run's group is `group` with its placeholders filled in, or, without `group`, the cell's grid values joined by `_` in name order. A group must be a valid name, so a grid whose values make an invalid default group is refused before anything runs, and the error asks for `group`.
 - **Conditions of a run,** in order of precedence: the output's conditions, the machine's, the spec's `conditions` and the grid values, then `command`, `spec_sha256` and `spec_version`, which the runner sets. The runner also sets the conditions of [ADR 23x5](2026-12-03-153149-23x5-services-observers-and-predictions.md) and [ADR yufv](2026-12-06-150927-yufv-measurement-workflow-and-discovery.md), such as `service`, `batch` and `order`. The output's measurement and group are ignored: the spec names them.
@@ -72,21 +72,21 @@ A spec reads its command's standard output in one of four ways.
   - Each entry has `name` (the observation recorded; a valid name, unique, and neither an observation the runner records nor a prediction's name) and `pointer` (a JSON Pointer, [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901), into the output; no placeholders, since what a field is called does not change from cell to cell). `kind` is `number`, `flag` or `text`, default `number`. `unit` is required for a number and refused for a flag or text. `better` is `lower`, `higher` or `none` (default `none`), refused for a flag or text.
   - A JSON number is recorded as a number, `true` or `false` as a flag, a string as text.
   - **`equals`** names the value the pointer must find, of the entry's kind: a number for a number, `true` or `false` for a flag, a string for text. A number is compared as a number, so `0` and `0.0` are the same. Without `equals`, any value of the kind passes.
-  - **A run passes** only when the command exits 0 in time, its output is JSON, every pointer finds a value of its entry's kind, and every `equals` finds its value. Otherwise the run is recorded as not passed, and the reason names each pointer that found nothing, found another kind, or found a value other than the one it must be (`'/status' is 1 where observe 'status' must be 0`). A field that a tool renamed is a failure, never a gap. A program that reports its own failure as a field is a failed run.
+  - **A run passes** only when the command exits 0 in time, its output is JSON, every pointer finds a value of its entry's kind, and every `equals` finds its value. Otherwise the run is recorded as not completed, and the reason names each pointer that found nothing, found another kind, or found a value other than the one it must be (`'/status' is 1 where observe 'status' must be 0`). A field that a tool renamed is a failure, never a gap. A program that reports its own failure as a field is a failed run.
   - `spec check` refuses an invalid entry with `spec_invalid`, the detail naming the entry: a pointer that is not valid RFC 6901, a duplicate or reserved name, a unit or direction on a flag or text, a number without a unit, an `equals` of another kind.
   - The pointer lookup is in `ledgerbook-spec`, so a product that uses the libraries reads the same entries. No dependency is added.
 - **`output = "lines"`: many runs from one command.** The command prints JSON Lines: one JSON document on each non-empty line.
   - Each line is read as the output would be read (a run, or any JSON read by the `[[observe]]` entries) and recorded as one run of the cell, with the cell's group and conditions. A line's `recorded_at_ms` is the time the line was read, unless the line gives its own.
   - **A line is recorded when it is read,** so a command that is interrupted, killed or timed out keeps the runs it had printed.
   - A line that is not valid JSON is recorded as a run that did not pass, naming the line's number, and the lines after it are still read.
-  - **A failed execution is never a gap.** When the command exits with a code other than 0, or runs past its time limit, one more run is recorded as not passed, with the reason. The runs before it stay.
+  - **A failed execution is never a gap.** When the command exits with a code other than 0, or runs past its time limit, one more run is recorded as not completed, with the reason. The runs before it stay.
   - `repeat` and `warmup` count executions of the command. Lines of a warm-up execution are not recorded. `prepare` and `cleanup` run once for each execution, not for each line.
   - The process's own time and memory are not recorded for a line, since they are not true of one of its runs. A command that wants a time for each run prints it as an observation of its own.
   - **Limits:** 10,000 lines for each execution, and a line of at most 1 MiB. A command that goes past either stops being read and gets the run that did not pass, with the limit named. The limits are in `schema`.
   - `spec check` refuses `"lines"` with `copies`, a `service` of lifetime `run`, `http` or a `[[prediction]]` (`spec_invalid`, naming both), since each of those gives meaning to one execution, one run. A `service` of lifetime `cell` serves every line of its cell, so its lines are the cell's runs; each is recorded once the service has stopped, with its peak memory (ADR 23x5).
   - The runner reads the lines, so a product that uses the libraries gets the same runs. A parser of another program's output never panics on any bytes.
 - **`output = "none"`: the output is not read.** It is discarded as it comes, so a command that prints a great deal holds no memory.
-  - A run passes when the command exits 0 within its time limit. It holds what the runner records: `wall_time`, `peak_memory` and `passed`, with copies their combined forms, and the timings of an `http` request when the spec has one.
+  - A run passes when the command exits 0 within its time limit. It holds what the runner records: `wall_time`, `peak_memory` and `completed`, with copies their combined forms, and the timings of an `http` request when the spec has one.
   - A run that does not pass gives its reason: its exit code, its time limit or a signal.
   - `spec check` refuses `"none"` with `[[observe]]` (`spec_invalid`, naming both): the entries would read an output that is not read. Copies, a service, `http` and a `[[prediction]]` of a recorded observation are allowed. `spec check`'s text says the runs record only what the runner measures.
 
@@ -100,8 +100,8 @@ Without `[[observe]]`, `"lines"` or `"none"`, nothing changes: the command print
 - **One run is recorded per repetition, not per copy.** It records:
   - `wall_time`: from releasing the copies until the last one ended, in `ms`, lower is better.
   - `copy_time_median` and `copy_time_max`: the median and the largest of the copies' times, in `ms`, lower is better. A copy's time is the one the runner measured, from its start until it ended.
-  - `copies_passed`: how many copies passed, in `copies`, higher is better.
-  - `passed`: true only when every copy passed.
+  - `copies_passed`: how many copies completed, in `copies`, higher is better.
+  - `completed`: true only when every copy completed.
   - For each number observation that every copy that passed gave, with one unit among them: `NAME_median`, `NAME_max` and `NAME_sum`, in that unit, with the direction the copies gave. A copy's text, flag and predicted observations are not recorded, nor a number that some copies left out or gave in another unit, so a run never mixes what the copies measured differently.
 - **`copies` is a condition** of every run of a spec that names it, so N = 1 against N = 4 is one `compare` of two groups.
 - **A spec with `copies` refuses** a `service`, `http` and `prediction` with `spec_invalid`: each would need its own rule for several copies, and no measurement needs one.
@@ -148,6 +148,7 @@ Each has its own code. Exit 1 is for a program the measurement depends on that f
 - **Piping only, with no `run`.** Starting, failure handling and the command condition are then written in every script. Rejected.
 - **A JSON spec.** Harder to write and to comment. Rejected by the user.
 - **Failed runs not recorded.** A pass rate could not be measured. Rejected.
+- **The flag named `passed`.** It says what the run did, not whether the case passed: a command that exits 0 is not a pass of the case, so the name is `completed`. Stores written under `passed` keep it and are not edited. Rejected for new runs.
 - **A shell string as the command.** Quoting differs between systems. Rejected.
 - **Keep the time as a condition,** or **a flag on `record` only.** A time in conditions makes every run's conditions differ, and an import of many lines would start `record` once per line. Rejected.
 - **A wrapper script per tool,** or **a shell wrapper that prints a run.** One script to keep and test for each tool, with the tool's names copied into it, and a shell's start in every run. Rejected.

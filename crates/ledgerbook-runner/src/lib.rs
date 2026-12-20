@@ -99,7 +99,7 @@ const HTTP_BODY_FILE: &str = "http_body_file";
 
 /// The observation names the runner records itself.
 const WALL_TIME: &str = "wall_time";
-const PASSED: &str = "passed";
+const COMPLETED: &str = "completed";
 const PEAK_MEMORY: &str = "peak_memory";
 const HTTP_FIRST_BYTE: &str = "http_first_byte";
 const HTTP_TOTAL: &str = "http_total";
@@ -234,7 +234,7 @@ pub const RECORDED: &[Recorded] = &[
         in_spec: has_command_without_copies,
     },
     Recorded {
-        name: PASSED,
+        name: COMPLETED,
         kind: "flag",
         unit: None,
         better: "none",
@@ -279,7 +279,7 @@ pub const RECORDED: &[Recorded] = &[
         unit: Some(MS),
         better: "lower",
         copies: CopiesRule::Without,
-        when: "When the spec has http and the run passed: the time from sending the request until the response headers arrived.",
+        when: "When the spec has http and the run completed: the time from sending the request until the response headers arrived.",
         os: None,
         in_spec: has_request,
     },
@@ -289,7 +289,7 @@ pub const RECORDED: &[Recorded] = &[
         unit: Some(MS),
         better: "lower",
         copies: CopiesRule::Without,
-        when: "When the spec has http and the run passed: the time from sending the request until the whole body was read.",
+        when: "When the spec has http and the run completed: the time from sending the request until the whole body was read.",
         os: None,
         in_spec: has_request,
     },
@@ -380,8 +380,8 @@ pub struct RecordedRun {
     pub id: RunId,
     /// The cell's position in grid order, from 1.
     pub cell: usize,
-    /// Whether the run passed.
-    pub passed: bool,
+    /// Whether the run completed.
+    pub completed: bool,
 }
 
 #[derive(Debug)]
@@ -948,15 +948,15 @@ impl Runner<'_> {
             "cell {position}/{total} run {repetition}/{}{line}: {} recorded as {}",
             spec.repeat,
             match &reason {
-                None => "passed".to_string(),
-                Some(reason) => format!("not passed ({reason})"),
+                None => "completed".to_string(),
+                Some(reason) => format!("not completed ({reason})"),
             },
             id.0
         ));
         Ok(RecordedRun {
             id,
             cell: position,
-            passed,
+            completed: passed,
         })
     }
 
@@ -1566,7 +1566,7 @@ impl Runner<'_> {
             observations.push(number(WALL_TIME, elapsed.as_secs_f64() * 1000.0, MS));
         }
         observations.push(Observation {
-            name: PASSED.to_string(),
+            name: COMPLETED.to_string(),
             value: Value::Flag(passed),
         });
         observations.extend(copied.own);
@@ -2335,7 +2335,7 @@ mod tests {
         assert_eq!(program.calls.lock().unwrap().len(), 6);
         assert_eq!(recorded.len(), 4);
         assert_eq!(store.list(&Filter::default()).unwrap().len(), 4);
-        assert!(recorded.iter().all(|run| run.passed));
+        assert!(recorded.iter().all(|run| run.completed));
         assert_eq!(
             recorded.iter().map(|run| run.cell).collect::<Vec<_>>(),
             [1, 1, 2, 2]
@@ -2418,7 +2418,10 @@ mod tests {
             .iter()
             .map(|o| o.name.as_str())
             .collect();
-        assert_eq!(names, ["prompt_ms", "wall_time", "passed", "peak_memory"]);
+        assert_eq!(
+            names,
+            ["prompt_ms", "wall_time", "completed", "peak_memory"]
+        );
         assert_eq!(
             run.data.observations[3].value,
             Value::Number {
@@ -2439,7 +2442,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_run_is_recorded_as_not_passed_with_its_time() {
+    fn a_failed_run_is_recorded_as_not_completed_with_its_time() {
         let program = Scripted::with(vec![
             ok(OUTPUT),
             Reply::Finished {
@@ -2455,7 +2458,7 @@ mod tests {
         ]);
         let mut store = InMemoryStore::default();
         let recorded = run_all(&spec(""), &program, &mut store).unwrap();
-        assert!(!recorded[0].passed);
+        assert!(!recorded[0].completed);
         let run = store.get(recorded[0].id).unwrap();
         let names: Vec<&str> = run
             .data
@@ -2463,7 +2466,7 @@ mod tests {
             .iter()
             .map(|o| o.name.as_str())
             .collect();
-        assert_eq!(names, ["wall_time", "passed", "peak_memory"]);
+        assert_eq!(names, ["wall_time", "completed", "peak_memory"]);
         assert_eq!(run.data.observations[1].value, Value::Flag(false));
     }
 
@@ -2483,7 +2486,7 @@ mod tests {
             ok(OUTPUT),
         ]);
         let recorded = run_all(&spec(""), &program, &mut InMemoryStore::default()).unwrap();
-        assert!(!recorded[0].passed);
+        assert!(!recorded[0].completed);
     }
 
     #[test]
@@ -2504,15 +2507,14 @@ mod tests {
                 messages.push(line.to_string())
             })
             .unwrap();
-        assert!(!recorded[0].passed);
+        assert!(!recorded[0].completed);
         assert_eq!(messages.len(), 6);
-        assert!(messages[1].contains("not passed"), "{messages:?}");
+        assert!(messages[1].contains("not completed"), "{messages:?}");
     }
 
     #[test]
     fn output_that_uses_a_runner_name_is_a_failure() {
-        let clash =
-            r#"{"measurement":"x","observations":[{"name":"passed","kind":"flag","value":true}]}"#;
+        let clash = r#"{"measurement":"x","observations":[{"name":"completed","kind":"flag","value":true}]}"#;
         let program = Scripted::with(vec![
             ok(OUTPUT),
             ok(clash),
@@ -2523,7 +2525,7 @@ mod tests {
             ok(OUTPUT),
         ]);
         let recorded = run_all(&spec(""), &program, &mut InMemoryStore::default()).unwrap();
-        assert!(!recorded[0].passed);
+        assert!(!recorded[0].completed);
     }
 
     #[test]
@@ -2606,7 +2608,7 @@ mod tests {
         let recorded = runner_with(&program, &http)
             .run(&http_spec(), &mut store, &mut |_| {})
             .unwrap();
-        assert!(recorded.iter().all(|run| run.passed));
+        assert!(recorded.iter().all(|run| run.completed));
         let run = store.get(recorded[0].id).unwrap();
         let names: Vec<&str> = run
             .data
@@ -2635,7 +2637,7 @@ mod tests {
         let recorded = runner_with(&program, &http)
             .run(&http_spec(), &mut store, &mut |_| {})
             .unwrap();
-        assert!(recorded.iter().all(|run| !run.passed));
+        assert!(recorded.iter().all(|run| !run.completed));
         let run = store.get(recorded[0].id).unwrap();
         assert!(run.data.observations.iter().all(|o| o.name != "http_total"));
     }
@@ -2819,7 +2821,7 @@ mod tests {
         let mut store = InMemoryStore::default();
         let recorded =
             run_with_http(&spec_with_service("cell"), &program, &http, &mut store).unwrap();
-        assert!(recorded.iter().all(|run| run.passed));
+        assert!(recorded.iter().all(|run| run.completed));
     }
 
     #[test]
@@ -2840,7 +2842,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(recorded.len(), 2);
-        assert!(recorded.iter().all(|run| run.passed));
+        assert!(recorded.iter().all(|run| run.completed));
         // The service is started once for the cell, and stopped after its command's runs.
         assert_eq!(program.events(), ["start srv a", "run", "run", "stop"]);
         for run in &recorded {
@@ -2852,13 +2854,13 @@ mod tests {
     }
 
     #[test]
-    fn a_service_that_is_never_ready_makes_not_passed_runs_without_running_the_command() {
+    fn a_service_that_is_never_ready_makes_not_completed_runs_without_running_the_command() {
         let program = Scripted::default();
         let text = format!("{SERVICE}lifetime = \"cell\"\n").replace("5m", "1ms");
         let mut store = InMemoryStore::default();
         let recorded = run_with_http(&spec(&text), &program, &NeverReady, &mut store).unwrap();
         assert_eq!(recorded.len(), 4);
-        assert!(recorded.iter().all(|run| !run.passed));
+        assert!(recorded.iter().all(|run| !run.completed));
         assert!(
             !program.events().contains(&"run".to_string()),
             "{:?}",
@@ -2866,7 +2868,7 @@ mod tests {
         );
         assert_eq!(
             names(&store, recorded[0].id),
-            ["passed", "service_peak_memory", "service_peak_footprint"]
+            ["completed", "service_peak_memory", "service_peak_footprint"]
         );
         // The service of each cell was started and stopped, and the spec went on to the next cell.
         assert_eq!(
@@ -2876,7 +2878,7 @@ mod tests {
     }
 
     #[test]
-    fn a_service_that_exits_before_it_is_ready_makes_not_passed_runs_with_the_reason() {
+    fn a_service_that_exits_before_it_is_ready_makes_not_completed_runs_with_the_reason() {
         let program = Scripted::default().with_services(vec![Svc::Exits(Some(3)), Svc::Up]);
         let mut messages = Vec::new();
         let mut store = InMemoryStore::default();
@@ -2889,9 +2891,9 @@ mod tests {
                 messages.push(line.to_string())
             })
             .unwrap();
-        assert!(recorded[..2].iter().all(|run| !run.passed));
+        assert!(recorded[..2].iter().all(|run| !run.completed));
         assert!(
-            recorded[2..].iter().all(|run| run.passed),
+            recorded[2..].iter().all(|run| run.completed),
             "the next cell has its own service"
         );
         assert!(
@@ -3206,7 +3208,7 @@ mod tests {
             &mut store,
         )
         .unwrap();
-        assert!(recorded.iter().all(|run| run.passed));
+        assert!(recorded.iter().all(|run| run.completed));
         assert_eq!(
             observation(&store, recorded[0].id, "estimate"),
             Some(Value::Predicted {
@@ -3307,8 +3309,8 @@ mod tests {
                     messages.push(line.to_string())
                 })
                 .unwrap();
-            assert!(!recorded[0].passed, "{messages:?}");
-            assert!(recorded[1].passed, "the next run has its own prediction");
+            assert!(!recorded[0].completed, "{messages:?}");
+            assert!(recorded[1].completed, "the next run has its own prediction");
             let names = names(&store, recorded[0].id);
             assert!(!names.contains(&"estimate".to_string()), "{names:?}");
             assert!(
@@ -3356,10 +3358,10 @@ mod tests {
         let text = spec(&predictor);
         let mut store = InMemoryStore::default();
         let recorded = run_all(&text, &program, &mut store).unwrap();
-        assert!(!recorded[0].passed);
+        assert!(!recorded[0].completed);
         assert_eq!(
             names(&store, recorded[0].id),
-            ["wall_time", "passed", "peak_memory"]
+            ["wall_time", "completed", "peak_memory"]
         );
     }
 
@@ -3380,7 +3382,7 @@ mod tests {
             .run(&serviced_spec("run", ""), &mut store, &mut |_| {})
             .unwrap();
         assert_eq!(recorded.len(), 4);
-        assert!(recorded.iter().all(|run| run.passed));
+        assert!(recorded.iter().all(|run| run.completed));
         assert_eq!(
             &program.events()[..4],
             [
@@ -3397,7 +3399,7 @@ mod tests {
         assert_eq!(
             names(&store, recorded[0].id),
             [
-                "passed",
+                "completed",
                 "service_ready",
                 "service_peak_memory",
                 "service_peak_footprint",
@@ -3431,7 +3433,7 @@ mod tests {
         let recorded = runner_with(&program, &ReadyButRefused)
             .run(&serviced_spec("cell", ""), &mut store, &mut |_| {})
             .unwrap();
-        assert!(recorded.iter().all(|run| !run.passed));
+        assert!(recorded.iter().all(|run| !run.completed));
     }
 
     #[test]
@@ -3480,10 +3482,10 @@ mod tests {
         let text = format!("{SERVICE}lifetime = \"run\"\n").replace("5m", "1ms");
         let mut store = InMemoryStore::default();
         let recorded = run_with_http(&spec(&text), &program, &NeverReady, &mut store).unwrap();
-        assert!(recorded.iter().all(|run| !run.passed));
+        assert!(recorded.iter().all(|run| !run.completed));
         assert_eq!(
             names(&store, recorded[0].id),
-            ["passed", "service_peak_memory", "service_peak_footprint"]
+            ["completed", "service_peak_memory", "service_peak_footprint"]
         );
     }
 
@@ -3503,7 +3505,7 @@ mod tests {
         .unwrap();
         assert!(!recorded.is_empty());
         for run in &recorded {
-            assert!(run.passed);
+            assert!(run.completed);
             let names = names(&store, run.id);
             assert!(
                 !names.contains(&"service_peak_memory".to_string()),
@@ -3554,7 +3556,7 @@ mod tests {
             &mut store,
         )
         .unwrap();
-        assert!(!recorded[0].passed);
+        assert!(!recorded[0].completed);
     }
 
     #[test]
@@ -3565,10 +3567,10 @@ mod tests {
                 "{SERVICE}lifetime = \"run\"\n{}",
                 PREDICTOR.replace("name = \"estimate\"", "name = \"wall_time\"")
             ),
-            // `passed` is a flag, not a number.
+            // `completed` is a flag, not a number.
             (format!(
                 "{SERVICE}lifetime = \"run\"\n{}",
-                PREDICTOR.replace("of = \"service_peak_memory\"", "of = \"passed\"")
+                PREDICTOR.replace("of = \"service_peak_memory\"", "of = \"completed\"")
             )),
             // No request, so no request times.
             (format!(
@@ -3659,9 +3661,14 @@ mod tests {
             .map(|r| r.name)
             .collect();
         let expected_plain: &[&str] = if cfg!(target_os = "macos") {
-            &["wall_time", "peak_memory", "tree_peak_footprint", "passed"]
+            &[
+                "wall_time",
+                "peak_memory",
+                "tree_peak_footprint",
+                "completed",
+            ]
         } else {
-            &["wall_time", "peak_memory", "passed"]
+            &["wall_time", "peak_memory", "completed"]
         };
         assert_eq!(in_plain, expected_plain);
     }
@@ -3762,7 +3769,7 @@ mod tests {
         let recorded = runner_with(&program, &http)
             .run(&body_file_spec(&dir), &mut store, &mut |_| {})
             .unwrap();
-        assert!(recorded.iter().all(|run| run.passed));
+        assert!(recorded.iter().all(|run| run.completed));
         let events = program.events();
         assert!(
             events.contains(&"request Post application/json {\"prompt\": \"aaa\"}".to_string()),
@@ -3804,7 +3811,7 @@ mod tests {
                 messages.push(line.to_string())
             })
             .unwrap();
-        assert!(recorded.iter().all(|run| !run.passed), "{messages:?}");
+        assert!(recorded.iter().all(|run| !run.completed), "{messages:?}");
         assert!(
             messages[1].contains("body-a.json") && messages[1].contains("could not be read"),
             "{messages:?}"
@@ -3815,7 +3822,7 @@ mod tests {
         );
         let names = names(&store, recorded[0].id);
         // As with any request that fails, the command's own output is not kept.
-        assert_eq!(names, ["wall_time", "passed", "peak_memory"]);
+        assert_eq!(names, ["wall_time", "completed", "peak_memory"]);
         assert!(store
             .get(recorded[0].id)
             .unwrap()
@@ -3838,7 +3845,7 @@ mod tests {
         let recorded = runner_with(&program, &FixedHttp(200))
             .run(&body_file_spec(&dir), &mut store, &mut |_| {})
             .unwrap();
-        assert!(recorded.iter().all(|run| run.passed));
+        assert!(recorded.iter().all(|run| run.completed));
     }
 
     // ---- concurrent copies and observations read from JSON (ADR dz8c) ----
@@ -3917,7 +3924,7 @@ mod tests {
             "the four copies ran at once"
         );
         assert_eq!(recorded.len(), 2, "one run per repetition, none per copy");
-        assert!(recorded.iter().all(|run| run.passed));
+        assert!(recorded.iter().all(|run| run.completed));
         assert_eq!(store.list(&Filter::default()).unwrap().len(), 2);
     }
 
@@ -3930,7 +3937,7 @@ mod tests {
         ]);
         let mut store = InMemoryStore::default();
         let recorded = run_all(&copies_spec(3, ""), &program, &mut store).unwrap();
-        assert!(recorded[0].passed);
+        assert!(recorded[0].completed);
         assert!(program
             .calls
             .lock()
@@ -3951,7 +3958,7 @@ mod tests {
                 "prompt_ms_max",
                 "prompt_ms_sum",
                 "wall_time",
-                "passed",
+                "completed",
                 "copy_time_median",
                 "copy_time_max",
                 "copies_passed"
@@ -3972,7 +3979,7 @@ mod tests {
                 better: Direction::HigherIsBetter,
             }
         );
-        assert_eq!(value("passed"), Value::Flag(true));
+        assert_eq!(value("completed"), Value::Flag(true));
         let conditions = &run.data.conditions;
         assert_eq!(conditions.get("copies").map(String::as_str), Some("3"));
         assert_eq!(conditions.get("command").map(String::as_str), Some("bench"));
@@ -4000,13 +4007,13 @@ mod tests {
                 messages.push(line.to_string())
             })
             .unwrap();
-        assert!(!recorded[0].passed);
+        assert!(!recorded[0].completed);
         assert!(
             messages[0].contains("of 3: exit code 3"),
             "the reason names the copy: {messages:?}"
         );
         let value = |name| observation(&store, recorded[0].id, name);
-        assert_eq!(value("passed"), Some(Value::Flag(false)));
+        assert_eq!(value("completed"), Some(Value::Flag(false)));
         assert_eq!(value("prompt_ms_sum"), Some(lower(400.0, "ms")));
         assert_eq!(value("prompt_ms_median"), Some(lower(200.0, "ms")));
         assert_eq!(
@@ -4040,7 +4047,7 @@ mod tests {
             let program = Scripted::with(vec![took(both(4000.0, "ms"), 10), took(second, 10)]);
             let mut store = InMemoryStore::default();
             let recorded = run_all(&copies_spec(2, ""), &program, &mut store).unwrap();
-            assert!(recorded[0].passed);
+            assert!(recorded[0].completed);
             let expected: Vec<String> = combined
                 .iter()
                 .flat_map(|name| {
@@ -4120,7 +4127,7 @@ mod tests {
                     &mut |line| messages.push(line.to_string()),
                 )
                 .unwrap();
-            assert!(!recorded[0].passed, "{name}");
+            assert!(!recorded[0].completed, "{name}");
             assert!(
                 messages[0].contains("its output uses the name"),
                 "{messages:?}"
@@ -4133,7 +4140,7 @@ mod tests {
             &mut InMemoryStore::default(),
         );
         assert!(
-            recorded.unwrap()[0].passed,
+            recorded.unwrap()[0].completed,
             "without copies, copy_time combines into nothing"
         );
     }
@@ -4159,10 +4166,17 @@ mod tests {
         let program = Scripted::with(vec![took(json_output(812.5), 1), took(json_output(1.0), 1)]);
         let mut store = InMemoryStore::default();
         let recorded = run_all(&spec_without_grid(OBSERVE), &program, &mut store).unwrap();
-        assert!(recorded.iter().all(|run| run.passed));
+        assert!(recorded.iter().all(|run| run.completed));
         assert_eq!(
             names(&store, recorded[0].id),
-            ["peak", "ok", "engine", "wall_time", "passed", "peak_memory"]
+            [
+                "peak",
+                "ok",
+                "engine",
+                "wall_time",
+                "completed",
+                "peak_memory"
+            ]
         );
         assert_eq!(
             observation(&store, recorded[0].id, "peak"),
@@ -4179,7 +4193,7 @@ mod tests {
     }
 
     #[test]
-    fn a_run_whose_equals_value_differs_is_not_passed_and_says_what_it_must_be() {
+    fn a_run_whose_equals_value_differs_is_not_completed_and_says_what_it_must_be() {
         let spec = spec_without_grid(
             "[[observe]]\nname = \"status\"\npointer = \"/status\"\nunit = \"code\"\nequals = 0\n",
         );
@@ -4194,7 +4208,7 @@ mod tests {
                 messages.push(line.to_string())
             })
             .unwrap();
-        let passed: Vec<bool> = recorded.iter().map(|run| run.passed).collect();
+        let passed: Vec<bool> = recorded.iter().map(|run| run.completed).collect();
         assert_eq!(passed, [true, false]);
         assert!(
             messages[1].contains("'/status' is 1 where observe 'status' must be 0"),
@@ -4222,7 +4236,7 @@ mod tests {
                 messages.push(line.to_string())
             })
             .unwrap();
-        assert!(recorded.iter().all(|run| !run.passed));
+        assert!(recorded.iter().all(|run| !run.completed));
         assert!(
             messages[0].contains("'/memory/peak' found nothing"),
             "{messages:?}"
@@ -4230,7 +4244,7 @@ mod tests {
         assert!(messages[1].contains("not JSON"), "{messages:?}");
         assert_eq!(
             names(&store, recorded[0].id),
-            ["wall_time", "passed", "peak_memory"],
+            ["wall_time", "completed", "peak_memory"],
             "what the pointers did find is not kept"
         );
     }
@@ -4249,11 +4263,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(recorded.len(), 2);
-        assert!(recorded.iter().all(|run| run.passed));
+        assert!(recorded.iter().all(|run| run.completed));
         for run in &recorded {
             assert_eq!(
                 names(&store, run.id),
-                ["wall_time", "passed", "peak_memory"]
+                ["wall_time", "completed", "peak_memory"]
             );
         }
         assert!(program
@@ -4281,8 +4295,8 @@ mod tests {
                 &mut |line| messages.push(line.to_string()),
             )
             .unwrap();
-        assert!(!recorded[0].passed);
-        assert!(recorded[1].passed);
+        assert!(!recorded[0].completed);
+        assert!(recorded[1].completed);
         assert!(messages[0].contains("exit code 1"), "{messages:?}");
     }
 
@@ -4316,7 +4330,7 @@ mod tests {
         let mut store = InMemoryStore::default();
         let recorded = run_all(&copies_spec(3, OBSERVE), &program, &mut store).unwrap();
         assert!(
-            !recorded[0].passed,
+            !recorded[0].completed,
             "a copy whose pointer found nothing failed"
         );
         assert_eq!(
@@ -4326,7 +4340,7 @@ mod tests {
                 "peak_max",
                 "peak_sum",
                 "wall_time",
-                "passed",
+                "completed",
                 "copy_time_median",
                 "copy_time_max",
                 "copies_passed"
@@ -4510,7 +4524,7 @@ mod tests {
         let spec = workflow("prepare = [\"fresh\"]\ncleanup = [\"tidy\"]");
         let recorded = run_all(&spec, &program, &mut store).unwrap();
         assert_eq!(
-            recorded.iter().map(|r| r.passed).collect::<Vec<_>>(),
+            recorded.iter().map(|r| r.completed).collect::<Vec<_>>(),
             [false, false, true, true]
         );
         assert_eq!(
@@ -4808,21 +4822,21 @@ mod tests {
         let mut store = InMemoryStore::default();
         let recorded = run_printing(&lines_spec(""), &printer, &mut store).unwrap();
         assert_eq!(recorded.len(), 2);
-        assert!(recorded.iter().all(|run| run.passed && run.cell == 1));
+        assert!(recorded.iter().all(|run| run.completed && run.cell == 1));
         let events = printer.events();
         assert_eq!(events[0], "command");
         assert_eq!(events[1], "piece");
         assert!(
-            events[2].starts_with("recorded: ") && events[2].contains("line 1: passed"),
+            events[2].starts_with("recorded: ") && events[2].contains("line 1: completed"),
             "{events:?}"
         );
         assert_eq!(
             events[3], "piece",
             "the first line is recorded before the next piece comes"
         );
-        assert!(events[4].contains("line 2: passed"), "{events:?}");
+        assert!(events[4].contains("line 2: completed"), "{events:?}");
         let run = store.get(recorded[0].id).unwrap();
-        assert_eq!(names_of(&store, recorded[0].id), ["ok", "passed"]);
+        assert_eq!(names_of(&store, recorded[0].id), ["ok", "completed"]);
         assert_eq!(run.data.group.as_deref(), Some("g"));
         assert_eq!(run.data.measurement, "cases");
         for key in ["case", "batch", "command", "spec_sha256", "os"] {
@@ -4841,18 +4855,18 @@ mod tests {
         let printer = Printer::with(vec![(vec![&output], End::Exit(0))]);
         let mut store = InMemoryStore::default();
         let recorded = run_printing(&lines_spec(""), &printer, &mut store).unwrap();
-        let passed: Vec<bool> = recorded.iter().map(|run| run.passed).collect();
+        let passed: Vec<bool> = recorded.iter().map(|run| run.completed).collect();
         assert_eq!(passed, [true, false, true]);
-        assert_eq!(names_of(&store, recorded[1].id), ["passed"]);
+        assert_eq!(names_of(&store, recorded[1].id), ["completed"]);
         let events = printer.events();
         assert!(
             events
                 .iter()
-                .any(|e| e.contains("line 3: not passed (line 3: its output is not a run")),
+                .any(|e| e.contains("line 3: not completed (line 3: its output is not a run")),
             "{events:?}"
         );
         assert!(
-            events.iter().any(|e| e.contains("line 4: passed")),
+            events.iter().any(|e| e.contains("line 4: completed")),
             "{events:?}"
         );
     }
@@ -4867,23 +4881,24 @@ mod tests {
         ]);
         let mut store = InMemoryStore::default();
         let recorded = run_printing(&lines_spec("repeat = 2\n"), &printer, &mut store).unwrap();
-        let passed: Vec<bool> = recorded.iter().map(|run| run.passed).collect();
+        let passed: Vec<bool> = recorded.iter().map(|run| run.completed).collect();
         assert_eq!(
             passed,
             [true, true, false, true, false],
             "a line cut by the limit is not read"
         );
-        assert_eq!(names_of(&store, recorded[2].id), ["passed"]);
+        assert_eq!(names_of(&store, recorded[2].id), ["completed"]);
         let events = printer.events();
         assert!(
             events
                 .iter()
-                .any(|e| e.contains("not passed (the command exited with code 3)")),
+                .any(|e| e.contains("not completed (the command exited with code 3)")),
             "{events:?}"
         );
         assert!(
-            events.iter().any(|e| e
-                .contains("not passed (the command was stopped after its time limit of 10 min)")),
+            events.iter().any(|e| e.contains(
+                "not completed (the command was stopped after its time limit of 10 min)"
+            )),
             "{events:?}"
         );
     }
@@ -4933,7 +4948,7 @@ mod tests {
         let mut store = InMemoryStore::default();
         let recorded = run_printing(&lines_spec(""), &printer, &mut store).unwrap();
         assert_eq!(recorded.len(), 1);
-        assert!(!recorded[0].passed);
+        assert!(!recorded[0].completed);
         assert!(printer
             .events()
             .iter()
@@ -4944,14 +4959,14 @@ mod tests {
         let recorded =
             run_printing(&lines_spec("prepare = [\"fail\"]\n"), &printer, &mut store).unwrap();
         assert_eq!(recorded.len(), 1, "the command did not run");
-        assert!(!recorded[0].passed);
+        assert!(!recorded[0].completed);
 
         let one = case(true);
         let printer = Printer::with(vec![(vec![&one], End::Exit(0))]);
         let mut store = InMemoryStore::default();
         let recorded =
             run_printing(&lines_spec("cleanup = [\"fail\"]\n"), &printer, &mut store).unwrap();
-        let passed: Vec<bool> = recorded.iter().map(|run| run.passed).collect();
+        let passed: Vec<bool> = recorded.iter().map(|run| run.completed).collect();
         assert_eq!(passed, [true, false]);
     }
 
@@ -4976,13 +4991,13 @@ mod tests {
         let mut store = InMemoryStore::default();
         let spec = lines_spec("[[observe]]\nname = \"ok\"\npointer = \"/ok\"\nkind = \"flag\"\n");
         let recorded = run_printing(&spec, &printer, &mut store).unwrap();
-        let passed: Vec<bool> = recorded.iter().map(|run| run.passed).collect();
+        let passed: Vec<bool> = recorded.iter().map(|run| run.completed).collect();
         assert_eq!(
             passed,
             [true, false],
             "a pointer that finds no flag fails its line"
         );
-        assert_eq!(names_of(&store, recorded[0].id), ["ok", "passed"]);
+        assert_eq!(names_of(&store, recorded[0].id), ["ok", "completed"]);
     }
 
     #[test]
@@ -4993,7 +5008,7 @@ mod tests {
         let mut store = InMemoryStore::default();
         let recorded = run_printing(&lines_spec(""), &printer, &mut store).unwrap();
         assert_eq!(recorded.len(), MAX_LINES + 1);
-        assert!(!recorded[MAX_LINES].passed);
+        assert!(!recorded[MAX_LINES].completed);
         assert!(printer
             .events()
             .iter()
@@ -5003,7 +5018,7 @@ mod tests {
         let printer = Printer::with(vec![(vec![&long], End::Exit(0))]);
         let mut store = InMemoryStore::default();
         let recorded = run_printing(&lines_spec(""), &printer, &mut store).unwrap();
-        let passed: Vec<bool> = recorded.iter().map(|run| run.passed).collect();
+        let passed: Vec<bool> = recorded.iter().map(|run| run.completed).collect();
         assert_eq!(
             passed,
             [true, false],
@@ -5023,6 +5038,6 @@ mod tests {
             .filter(|r| r.recorded_by(&lines))
             .map(|r| r.name)
             .collect();
-        assert_eq!(listed, ["passed"]);
+        assert_eq!(listed, ["completed"]);
     }
 }

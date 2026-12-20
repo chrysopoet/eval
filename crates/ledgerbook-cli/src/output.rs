@@ -121,12 +121,12 @@ pub fn summary(measurement: &str, summaries: &[(String, Vec<GroupSummary>)]) -> 
     }
 }
 
-/// What `summary --require-passed`, `--require-one-value` (ADR j3at) and
+/// What `summary --require-completed`, `--require-one-value` (ADR j3at) and
 /// `--require-median-at-most` (ADR 2etn) found: a line for each in the text, and `required` in the
 /// JSON, null when none was asked for.
 pub fn summary_required(
     answer: &mut Answer,
-    passed: Option<&ledgerbook::summary::PassedCheck>,
+    passed: Option<&ledgerbook::summary::CompletedCheck>,
     one_value: Option<&ledgerbook::summary::OneValueCheck>,
     median_at_most: Option<&ledgerbook::summary::MedianBoundCheck>,
 ) {
@@ -134,7 +134,7 @@ pub fn summary_required(
     if let Some(c) = passed {
         let _ = writeln!(
             answer.text,
-            "required: every run passed: {} ({} of {} runs failed)",
+            "required: every run completed: {} ({} of {} runs failed)",
             word(c.met),
             c.failed,
             c.runs
@@ -170,7 +170,7 @@ pub fn summary_required(
         Json::Null
     } else {
         json!({
-            "passed": passed.map(|c| json!({ "met": c.met, "runs": c.runs, "failed": c.failed })),
+            "completed": passed.map(|c| json!({ "met": c.met, "runs": c.runs, "failed": c.failed })),
             "one_value": one_value.map(|c| json!({
                 "observation": c.observation, "met": c.met, "runs": c.runs, "values": c.values,
             })),
@@ -529,20 +529,20 @@ pub fn spec_checked(
     }
 }
 
-/// The runs a spec recorded, with how many passed, and their batch.
+/// The runs a spec recorded, with how many completed, and their batch.
 pub fn spec_run(recorded: &[RecordedRun], batch: &str) -> Answer {
-    let passed = recorded.iter().filter(|run| run.passed).count();
-    let not_passed = recorded.len() - passed;
+    let completed = recorded.iter().filter(|run| run.completed).count();
+    let not_completed = recorded.len() - completed;
     let runs: Vec<Json> = recorded
         .iter()
-        .map(|run| json!({ "id": run.id.0, "cell": run.cell, "passed": run.passed }))
+        .map(|run| json!({ "id": run.id.0, "cell": run.cell, "completed": run.completed }))
         .collect();
     Answer {
         text: format!(
-            "recorded {} runs: {passed} passed, {not_passed} not passed, batch {batch}\n",
+            "recorded {} runs: {completed} completed, {not_completed} not completed, batch {batch}\n",
             recorded.len()
         ),
-        json: json!({ "runs": runs, "passed": passed, "not_passed": not_passed, "batch": batch }),
+        json: json!({ "runs": runs, "completed": completed, "not_completed": not_completed, "batch": batch }),
     }
 }
 
@@ -697,10 +697,10 @@ fn job_line(job: &crate::jobs::Job) -> String {
         Some(code) => format!("finished, exit {code}"),
     };
     format!(
-        "{}\t{state}\t{} passed, {} not passed\t{}\t{}\n",
+        "{}\t{state}\t{} completed, {} not completed\t{}\t{}\n",
         job.id,
-        job.passed,
-        job.not_passed,
+        job.completed,
+        job.not_completed,
         job.spec,
         job.last.as_deref().unwrap_or("")
     )
@@ -710,7 +710,7 @@ fn group_json(group: &GroupSummary) -> Json {
     json!({
         "group": group.key,
         "runs": group.runs,
-        "not_passed": group.not_passed,
+        "not_completed": group.not_completed,
         "number": group.number.as_ref().map(|n| json!({
             "unit": n.unit,
             "better": direction_name(n.better),
@@ -719,7 +719,7 @@ fn group_json(group: &GroupSummary) -> Json {
             "median": n.spread.median,
             "max": n.spread.max,
         })),
-        "flags": group.flags.as_ref().map(|f| json!({ "passed": f.passed, "total": f.total })),
+        "flags": group.flags.as_ref().map(|f| json!({ "completed": f.completed, "total": f.total })),
         "texts": group.texts.as_ref().map(|t| json!({
             "total": t.total,
             "values": t.values.iter().map(|v| json!({ "value": v.value, "count": v.count })).collect::<Vec<_>>(),
@@ -739,8 +739,8 @@ fn group_json(group: &GroupSummary) -> Json {
 
 fn group_line(group: &GroupSummary) -> String {
     let mut parts = vec![group.key.clone(), format!("runs={}", group.runs)];
-    if group.not_passed > 0 {
-        parts.push(format!("not_passed={}", group.not_passed));
+    if group.not_completed > 0 {
+        parts.push(format!("not_completed={}", group.not_completed));
     }
     if let Some(number) = &group.number {
         let spread = &number.spread;
@@ -763,7 +763,7 @@ fn group_line(group: &GroupSummary) -> String {
         parts.push(format!("% of predicted {}", predicted.unit));
     }
     if let Some(flags) = &group.flags {
-        parts.push(format!("passed={}/{}", flags.passed, flags.total));
+        parts.push(format!("completed={}/{}", flags.completed, flags.total));
     }
     if let Some(texts) = &group.texts {
         parts.push(texts_text(texts));

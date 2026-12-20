@@ -73,12 +73,12 @@ pub fn pairs(
         .collect()
 }
 
-/// Whether a run failed: it has the observation `passed` and that is false.
+/// Whether a run failed: it has the observation `completed` and that is false.
 fn failed(run: &Run) -> bool {
     run.data
         .observations
         .iter()
-        .any(|o| o.name == "passed" && matches!(o.value, Value::Flag(false)))
+        .any(|o| o.name == "completed" && matches!(o.value, Value::Flag(false)))
 }
 
 /// The fewest differing pairs for the exact two-sided test to reach the significance level. With
