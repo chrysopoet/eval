@@ -131,3 +131,11 @@ adr = ["j3at"]
 design = '''
 An interval for the difference (Wilson, Newcombe) gives its size, which Fisher's exact test does not. The counts and rates are shown, and the verdict stays one answer.
 '''
+
+[[item]]
+id = "gridless-spec-group"
+horizon = "later"
+title = "Give the runs of a spec with no grid one group, so summary reads them together"
+design = '''
+Seen on a spec of 30 runs with no grid and no `group`: `Spec::group_for` (crates/ledgerbook-spec/src/lib.rs) gives such a run no group, and `summarise` (crates/ledgerbook/src/summary.rs) then lists each run as its own group, `run <id>`, so `summary --batch` shows 30 lines of one run each and no spread. The caller worked around it by setting `group` in the spec. Options: default the group to the measurement's name when the grid is empty, or have `summary` put every run without a group in one line; either changes the spec schema's description of the default and a snapshot, and needs a test of a gridless spec read by `summary`. Small: one function and its test.
+'''
