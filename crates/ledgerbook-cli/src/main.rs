@@ -34,6 +34,8 @@ use workroom_fs::FsHold;
 
 /// The exit code when standard output is closed before everything was written (principle 0005).
 const EXIT_OUTPUT_CLOSED: u8 = 141;
+/// How many jobs `status` lists without `--all`: the newest.
+const STATUS_JOBS: usize = 10;
 
 /// The root help ends with this: what the product is for, and how to start. A test checks that each
 /// command in it is a real command, so it cannot go stale unseen.
@@ -228,10 +230,14 @@ enum Command {
     /// Follow the jobs `spec run --background` started.
     ///
     /// For each, or for the one named: running or finished, its exit code, its last line of
-    /// progress and how many runs completed.
+    /// progress, its batch and how many of the batch's runs in the store completed. Without a job,
+    /// the newest first, at most ten.
     Status {
         /// A job's id, as `spec run --background` printed it.
         job: Option<String>,
+        /// List every job, not only the ten newest.
+        #[arg(long, conflicts_with = "job")]
+        all: bool,
     },
     /// Compare two groups of one observation, and say whether the difference is noise.
     ///
@@ -566,12 +572,34 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             let removed = store.delete(&ids)?;
             Ok(output::removed(removed))
         }
-        Command::Status { job } => {
+        Command::Status { job, all } => {
+            let store = open()?;
             let (file, _hold) = store_file(db.clone())?;
             let dir = jobs::dir(&file);
+            let count = |mut job: jobs::Job| -> Result<jobs::Job, CliError> {
+                if let Some(batch) = &job.batch {
+                    let filter = Filter {
+                        conditions: [(ledgerbook::workflow::BATCH.to_string(), batch.clone())]
+                            .into(),
+                        ..Filter::default()
+                    };
+                    let (completed, not_completed) =
+                        ledgerbook::summary::count_completed(&store.list(&filter)?);
+                    job.completed = Some(completed);
+                    job.not_completed = Some(not_completed);
+                }
+                Ok(job)
+            };
             match job {
-                Some(id) => Ok(output::job(&jobs::read(&dir, &id)?)),
-                None => Ok(output::jobs(&jobs::list(&dir)?)),
+                Some(id) => Ok(output::job(&count(jobs::read(&dir, &id)?)?)),
+                None => {
+                    let limit = (!all).then_some(STATUS_JOBS);
+                    let listed = jobs::list(&dir, limit)?
+                        .into_iter()
+                        .map(count)
+                        .collect::<Result<Vec<_>, _>>()?;
+                    Ok(output::jobs(&listed))
+                }
             }
         }
         Command::Record { file, conditions } => {
@@ -1119,6 +1147,7 @@ fn spec_command(
                 spec_dir,
             };
             eprintln!("batch {batch}");
+            jobs::note_batch(&batch);
             let recorded = runner
                 .run_cells(&spec, &cell, &mut store, &mut |line| eprintln!("{line}"))
                 .map_err(runner_error)?;

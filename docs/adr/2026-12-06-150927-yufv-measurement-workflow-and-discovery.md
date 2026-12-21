@@ -59,7 +59,7 @@ The tool hyperfine has `--setup`, `--prepare`, `--conclude` and `--cleanup`, non
 
 ### Background runs
 
-- **`ledgerbook spec run --background FILE`** starts the same command as a process of its own, detached from the terminal, with its output in a log of the workspace's ledgerbook folder, and prints the job's identifier. **`ledgerbook status [JOB]`** lists the jobs, or one: running or finished, the exit code, the last progress line, and how many runs passed. A job is the command starting itself, not a measured program, so it does not go through the program port, whose programs end with the process that started them.
+- **`ledgerbook spec run --background FILE`** starts the same command as a process of its own, detached from the terminal, with its output in a log of the workspace's ledgerbook folder, and prints the job's identifier. **`ledgerbook status [JOB]`** lists the jobs, the newest first and at most ten unless `--all`, or one: running or finished, the exit code, the last progress line, its batch, and how many of the batch's runs in the store completed and did not, by the core's rule. The job writes its batch beside its record when it begins it; a job with no batch has no counts. A job is the command starting itself, not a measured program, so it does not go through the program port, whose programs end with the process that started them.
 
 ### Reports and drift
 
@@ -130,3 +130,5 @@ The core (`ledgerbook`) has the report's rows, the drift rule, the batch rule an
 - **Local time in text.** Rejected: UTC needs no time-zone data.
 - **Keep only the summary line of batches and tell readers to use `list --batch`,** or **put the batch in the run's observations.** A reader who does not know the ID cannot find it, and a batch is part of a run's identity, not a measured value. Rejected.
 - **Search every workspace for every lookup.** It reads every store on the machine on each miss. Rejected.
+- **Counting a job's runs from the words of its log.** It was used first. A change of wording, such as the flag's rename to `completed`, made every older job show none, with no test failing. Rejected: the runs are counted from the store.
+- **Listing every job, the oldest first.** The list grows with every job, and the running one sinks to its end. Rejected.

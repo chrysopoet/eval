@@ -9,11 +9,6 @@ date = 2026-12-14
 digest = "3a74f86f458e16a1a027cadf4089deec344706107174f6bdd3d8ed2644ebcf2f"
 
 [[approval]]
-id = "yufv"
-date = 2026-12-15
-digest = "7130ebb50e1385e094dc5d43d2aebcda41600f0cac527d8cb6f5bc6283a5a068"
-
-[[approval]]
 id = "3e7w"
 date = 2026-12-16
 digest = "5a2d77dc62fda13e2756cf104c0bbff0c5e9501ce92ff7457e3c89cc99f7cfee"
@@ -43,3 +38,8 @@ digest = "69ec97bbf07e7ee512aaf726e7de7f73d0042816039225dab60a79d6f1082776"
 id = "23x5"
 date = 2026-12-20
 digest = "615d87d7544d52058f4420a08d6ff1868fc1b7cd3b86630555ce428744ac3bfa"
+
+[[approval]]
+id = "yufv"
+date = 2026-12-20
+digest = "1424d149c16ac4479e3064caeba3b8185032f2cfdef8f3de5d47a24a0d422525"

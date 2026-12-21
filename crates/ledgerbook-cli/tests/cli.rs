@@ -16,6 +16,14 @@ impl Store {
         Store { path }
     }
 
+    /// A store in the test's own folder, so the jobs a background run writes beside it are that
+    /// test's alone.
+    fn in_dir(dir: &std::path::Path) -> Self {
+        Store {
+            path: dir.join("store.db"),
+        }
+    }
+
     fn run(&self, args: &[&str], stdin: &str) -> Output {
         let mut child = Command::new(env!("CARGO_BIN_EXE_ledgerbook"))
             .arg("--db")
@@ -1249,7 +1257,7 @@ fn spec_run_with_a_cell_records_only_that_cells_runs() {
 #[test]
 fn a_background_run_with_a_cell_records_only_that_cells_runs() {
     let dir = spec_dir("cell-background");
-    let store = Store::new("spec-cell-background");
+    let store = Store::in_dir(&dir);
     let script = write_script(&dir, "ok", COLD_LOAD, 0);
     let spec = write_spec(&dir, "cell-background", &script, "");
     let started = store.run(
@@ -1309,7 +1317,7 @@ fn spec_check_with_a_cell_lists_only_that_cell() {
 #[test]
 fn a_cell_no_spec_has_is_refused_before_anything_runs() {
     let dir = spec_dir("cell-unknown");
-    let store = Store::new("spec-cell-unknown");
+    let store = Store::in_dir(&dir);
     let script = write_script(&dir, "ok", COLD_LOAD, 0);
     let spec = write_spec(&dir, "cell-unknown", &script, "");
     let document = schema_document();
@@ -3151,11 +3159,54 @@ fn wait_for_job(store: &Store, id: &str) -> serde_json::Value {
     }
 }
 
+/// `status` lists the ten newest jobs, the newest first, and `--all` every one; a job that wrote
+/// no batch has no counts, and its text says so.
+#[test]
+fn status_lists_the_jobs_newest_first_at_most_ten_unless_all() {
+    let folder = std::env::temp_dir().join(format!("ledgerbook-status-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let jobs = folder.join("jobs");
+    std::fs::create_dir_all(&jobs).unwrap();
+    let store = Store {
+        path: folder.join("ledgerbook.db"),
+    };
+    let ids: Vec<String> = (1..=12)
+        .map(|day| format!("202612{day:02}T120000-aaaa-{day}"))
+        .collect();
+    for id in &ids {
+        std::fs::write(
+            jobs.join(format!("{id}.json")),
+            serde_json::json!({"spec": "/s.toml", "started_ms": 1}).to_string(),
+        )
+        .unwrap();
+        std::fs::write(jobs.join(format!("{id}.done")), "0").unwrap();
+    }
+    let listed = |args: &[&str]| -> Vec<serde_json::Value> {
+        let output = store.run(args, "");
+        assert_eq!(code(&output), Some(0), "{}", stderr(&output));
+        assert_matches(&schema_document(), "status", &stdout(&output));
+        json_of(&stdout(&output))["jobs"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let newest = listed(&["--json", "status"]);
+    assert_eq!(newest.len(), 10);
+    assert_eq!(newest[0]["id"], ids[11].as_str());
+    assert_eq!(newest[9]["id"], ids[2].as_str());
+    assert_eq!(newest[0]["batch"], serde_json::Value::Null);
+    assert_eq!(newest[0]["completed"], serde_json::Value::Null);
+    assert_eq!(listed(&["--json", "status", "--all"]).len(), 12);
+    let text = stdout(&store.run(&["status"], ""));
+    assert!(text.contains("runs not counted"), "{text}");
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_background_run_is_followed_with_status_until_it_ends() {
     let dir = spec_dir("background");
-    let store = Store::new("background");
+    let store = Store::in_dir(&dir);
     let script = write_script(&dir, "ok", COLD_LOAD, 0);
     let spec = write_spec(&dir, "background", &script, "");
     let started = store.run(
@@ -3177,13 +3228,27 @@ fn a_background_run_is_followed_with_status_until_it_ends() {
     let job = wait_for_job(&store, &id);
     assert_eq!(job["exit"], 0, "{job}");
     assert_eq!(job["completed"], 4, "{job}");
+    assert_eq!(job["not_completed"], 0, "{job}");
     assert_eq!(listed_runs(&store), 4);
+    // The counts are the runs of the job's batch in the store.
+    let batch = job["batch"].as_str().expect("the job names its batch");
+    let of_batch = store.run(&["--json", "list", "--batch", batch], "");
+    assert_eq!(
+        json_of(&stdout(&of_batch))["runs"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
     let all = store.run(&["--json", "status"], "");
     assert_matches(&schema_document(), "status", &stdout(&all));
+    let every = store.run(&["--json", "status", "--all"], "");
+    assert_eq!(code(&every), Some(0), "{}", stderr(&every));
+    assert_matches(&schema_document(), "status", &stdout(&every));
+    let both = store.run(&["status", "--all", &id], "");
+    assert_eq!(code(&both), Some(2), "--all names no job");
     let unknown = store.run(&["--json", "status", "no-such-job"], "");
     assert_eq!(code(&unknown), Some(2));
-    let jobs = store.path.parent().unwrap().join("jobs");
-    let _ = std::fs::remove_dir_all(jobs);
 }
 
 // ---- ADR yufv: what a store holds, wrong names, and plain text ----
