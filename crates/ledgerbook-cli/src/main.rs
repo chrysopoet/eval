@@ -75,6 +75,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Show the selected store path and source without creating a database or running work.
+    Store,
     /// Record one run from JSON, read from a file or from standard input.
     ///
     /// The format is in `ledgerbook schema`, under input.run.
@@ -299,6 +301,9 @@ enum MeasurementAction {
     ///
     /// The names it shows are the ones summary, compare and report take.
     List {
+        /// Omit individual batch rows and keep the count and last ID.
+        #[arg(long)]
+        compact: bool,
         #[command(flatten)]
         filter: ListFilter,
     },
@@ -430,6 +435,13 @@ fn write_out(text: &str) -> ExitCode {
 fn report(error: &CliError, as_json: bool) {
     let line = if as_json {
         let mut body = serde_json::json!({ "code": error.code(), "message": error.to_string() });
+        if let CliError::BatchMissing(id, places) = error {
+            body["batch"] = serde_json::json!(id);
+            body["workspaces"] = serde_json::json!(places
+                .iter()
+                .map(|(name, folder)| serde_json::json!({"name":name,"folder":folder}))
+                .collect::<Vec<_>>());
+        }
         if let Some(known) = error.known() {
             body["known"] = serde_json::json!(known);
         }
@@ -494,8 +506,34 @@ fn usage_message(rendered: &str) -> String {
 
 fn run(cli: Cli) -> Result<Answer, CliError> {
     let Cli { db, command, .. } = cli;
+    let batch = match &command {
+        Command::List { filter, .. }
+        | Command::Measurement {
+            action: MeasurementAction::List { filter, .. },
+        } => filter.narrow.batch.clone(),
+        Command::Summary { filter, .. }
+        | Command::Report { filter, .. }
+        | Command::Compare { filter, .. } => filter.narrow.batch.clone(),
+        _ => None,
+    };
     // The hold on the store's workspace lasts until the command ends.
     let hold: std::cell::RefCell<Option<FsHold>> = std::cell::RefCell::new(None);
+    let read = || -> Result<(SqliteStore, PathBuf), CliError> {
+        let (file, held) = inspection_file(db.as_deref())?;
+        *hold.borrow_mut() = held;
+        let store = SqliteStore::inspect(&file)?;
+        if let Some(id) = batch.as_deref().filter(|id| *id != "last") {
+            if !store.contains_batch(id)? {
+                let places = if db.is_none() {
+                    batch_locations(&file, id)
+                } else {
+                    Vec::new()
+                };
+                return Err(CliError::BatchMissing(id.into(), places));
+            }
+        }
+        Ok((store, file))
+    };
     let open = || -> Result<SqliteStore, CliError> {
         let (file, held) = store_file(db.clone())?;
         *hold.borrow_mut() = held;
@@ -503,6 +541,29 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
     };
     match command {
         Command::Spec { action } => spec_command(action, &open, db.as_deref()),
+        Command::Store => {
+            let (source, workspace, path) = if let Some(path) = db {
+                ("standalone", None, std::path::absolute(path)?)
+            } else {
+                let place = workroom_fs::here()?;
+                let room = workroom_fs::workroom(&place);
+                let name = room.locate(&place.working_dir)?.name;
+                let path = room
+                    .show(name.as_str())?
+                    .folder
+                    .join(ledgerbook_sqlite::PRODUCT)
+                    .join(ledgerbook_sqlite::FILE_NAME);
+                ("workspace", Some(name.to_string()), path)
+            };
+            Ok(Answer {
+                text: format!(
+                    "{source} {} {}\n",
+                    workspace.as_deref().unwrap_or("-"),
+                    path.display()
+                ),
+                json: serde_json::json!({"source":source,"workspace":workspace,"path":path.display().to_string(),"exists":path.is_file()}),
+            })
+        }
         Command::Report {
             observation,
             baseline,
@@ -510,7 +571,7 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             filter,
             include_failed,
         } => {
-            let store = open()?;
+            let (store, _) = read()?;
             let filter = FilterArgs::from(filter);
             let runs = measurement_runs(&store, &filter)?;
             let rows = ledgerbook::workflow::report(
@@ -576,8 +637,7 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             Ok(output::removed(removed))
         }
         Command::Status { job, all } => {
-            let store = open()?;
-            let (file, _hold) = store_file(db.clone())?;
+            let (store, file) = read()?;
             let dir = jobs::dir(&file);
             let count = |mut job: jobs::Job| -> Result<jobs::Job, CliError> {
                 if let Some(batch) = &job.batch {
@@ -622,26 +682,33 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
         } => {
             // Flags are checked before the command starts, so a bad flag runs nothing.
             let from_flags = parse_conditions(&conditions)?;
+            if command.first().is_none_or(|name| name.is_empty()) {
+                return Err(CliError::Usage("run needs a program name".into()));
+            }
+            let mut store = open()?;
             let program = System::new(interrupt_flag());
             let mut data = ledgerbook_run::measure(&program, &command, now_ms()?)?;
-            let mut store = open()?;
             data.conditions = layer_conditions(machine_conditions(), data.conditions, from_flags);
-            Ok(output::recorded(record(&mut store, data)?))
+            let id = record(&mut store, data).map_err(|error| match error {
+                ledgerbook::error::RecordError::Store(e) => CliError::AfterRun(e),
+                other => CliError::Record(other),
+            })?;
+            Ok(output::recorded(id))
         }
         Command::Schema => Ok(Answer {
             text: output::json_text(&schema::document()),
             json: schema::document(),
         }),
         Command::Measurement {
-            action: MeasurementAction::List { filter },
+            action: MeasurementAction::List { filter, compact },
         } => {
-            let store = open()?;
+            let (store, _) = read()?;
             let filter = resolve_batch(&store, filter.into())?;
             let all = ledgerbook::overview::describe(&store, &filter_from(&filter)?)?;
-            Ok(output::measurements(&all))
+            Ok(output::measurements(&all, compact))
         }
         Command::List { filter, limit, all } => {
-            let store = open()?;
+            let (store, _) = read()?;
             let filter = resolve_batch(&store, filter.into())?;
             let shown = if all {
                 None
@@ -670,7 +737,7 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             Ok(output::runs(&runs, &tags, truncated))
         }
         Command::Show { id } => {
-            let store = open()?;
+            let (store, _) = read()?;
             let run = store.get(RunId(id))?;
             let tags = store.tags_of(run.id)?;
             Ok(output::run(&run, &tags))
@@ -683,7 +750,7 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             require_one_value,
             require_median_at_most,
         } => {
-            let store = open()?;
+            let (store, _) = read()?;
             let filter = FilterArgs::from(filter);
             let runs = measurement_runs(&store, &filter)?;
             let which = which_runs(include_failed);
@@ -760,7 +827,7 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
                     )));
                 }
             }
-            let store = open()?;
+            let (store, _) = read()?;
             let filter = FilterArgs::from(filter);
             let runs = measurement_runs(&store, &filter)?;
             if let Some(key) = pair_by {
@@ -815,8 +882,61 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
     }
 }
 
-/// The store file: the one asked for, else the one of the workspace, with the hold on that workspace.
-/// Its directory is created.
+/// Inspection does not initialize a missing product directory or database.
+fn inspection_file(asked_for: Option<&Path>) -> Result<(PathBuf, Option<FsHold>), CliError> {
+    if let Some(path) = asked_for {
+        return Ok((path.to_owned(), None));
+    }
+    let place = workroom_fs::here()?;
+    let room = workroom_fs::workroom(&place);
+    let workspace = room.locate(&place.working_dir)?;
+    let file = room
+        .show(workspace.name.as_str())?
+        .folder
+        .join(ledgerbook_sqlite::PRODUCT)
+        .join(ledgerbook_sqlite::FILE_NAME);
+    if !file.is_file() {
+        return Err(ledgerbook::error::StoreError::Unreachable(format!(
+            "no readable store at {}",
+            file.display()
+        ))
+        .into());
+    }
+    let found = ledgerbook_sqlite::locate_store(&room, &place.working_dir)?;
+    Ok((found.file, Some(found.hold)))
+}
+
+fn batch_locations(local: &Path, id: &str) -> Vec<(String, String)> {
+    let Ok(place) = workroom_fs::here() else {
+        return vec![];
+    };
+    let Ok(entries) = workroom_fs::workroom(&place).list() else {
+        return vec![];
+    };
+    entries
+        .into_iter()
+        .filter_map(|entry| {
+            let file = entry
+                .folder
+                .join(ledgerbook_sqlite::PRODUCT)
+                .join(ledgerbook_sqlite::FILE_NAME);
+            if file == local || !file.is_file() {
+                return None;
+            }
+            SqliteStore::inspect(&file)
+                .ok()?
+                .contains_batch(id)
+                .ok()?
+                .then(|| {
+                    (
+                        entry.workspace.name.to_string(),
+                        entry.workspace.dir.display().to_string(),
+                    )
+                })
+        })
+        .collect()
+}
+
 fn store_file(asked_for: Option<PathBuf>) -> Result<(PathBuf, Option<FsHold>), CliError> {
     let (path, hold) = match asked_for {
         Some(path) => (path, None),
@@ -1092,6 +1212,7 @@ fn spec_command(
             let (spec, _) = load_spec(&file)?;
             spec.cells_named(&cell)?;
             let (store, _hold) = store_file(db.map(Path::to_path_buf))?;
+            drop(SqliteStore::open(&store)?);
             let job = jobs::start(&jobs::dir(&store), &store, &file, &cell)?;
             Ok(output::job_started(&job))
         }
@@ -1112,7 +1233,10 @@ fn spec_command(
             let is_interrupted = || interrupted.load(Ordering::SeqCst);
             let mut machine = machine_conditions();
             machine.extend(machine_details(&program));
-            let ledgerbook::workflow::Batch { id: batch, seed } = jobs::new_batch(now_ms()?);
+            let started = now_ms()?;
+            let candidate = jobs::new_batch(started);
+            let batch = store.reserve_batch(started, &candidate)?;
+            let seed = candidate.seed;
             let spec_dir = fs::canonicalize(&file)
                 .ok()
                 .and_then(|path| path.parent().map(Path::to_path_buf));
@@ -1200,15 +1324,18 @@ fn parse_tolerance(text: &str) -> Result<f64, String> {
 }
 
 fn parse_conditions(items: &[String]) -> Result<Conditions, CliError> {
-    items
-        .iter()
-        .map(|item| match item.split_once('=') {
-            Some((key, value)) if !key.is_empty() => Ok((key.to_string(), value.to_string())),
-            _ => Err(CliError::Usage(format!(
+    let mut result = Conditions::new();
+    for item in items {
+        let Some((key, value)) = item.split_once('=').filter(|(k, _)| !k.is_empty()) else {
+            return Err(CliError::Usage(format!(
                 "condition '{item}' must be KEY=VALUE"
-            ))),
-        })
-        .collect()
+            )));
+        };
+        if result.insert(key.into(), value.into()).is_some() {
+            return Err(CliError::Usage(format!("duplicate condition '{key}'")));
+        }
+    }
+    Ok(result)
 }
 
 fn read_input(file: Option<PathBuf>) -> Result<String, CliError> {

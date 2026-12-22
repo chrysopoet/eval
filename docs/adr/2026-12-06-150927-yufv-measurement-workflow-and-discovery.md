@@ -31,7 +31,7 @@ The tool hyperfine has `--setup`, `--prepare`, `--conclude` and `--cleanup`, non
 - **The core makes the identifier,** with `workflow::new_batch(now_ms, entropy)`, which also gives the seed of a shuffled order, and `workflow::utc(ms)` for the date and time the id and the text use. The command gives the entropy it reads from the system; a test gives a fixed one. A product that runs a spec through the libraries gets the same ids.
 - **`--batch ID` and `--batch last`** select the runs of one batch in `list`, `summary`, `compare`, `report` and `measurement list`. `last` is the batch of the newest run of the measurement; the rule is the core library's, so every caller picks the same.
 - **Each run carries its batch.** `list` and `show` print it, and `list --json` and `show --json` have a `batch` field, the batch ID or null. The schema describes it.
-- **A `--batch` lookup that finds nothing names the workspace that has the batch,** when another workspace of this machine holds it. The error keeps its code and says where the batch is, with the workspace name and folder. It reads no other workspace's data beyond the batch IDs, and only when the batch is not found in the current one.
+- **A `--batch` lookup that finds nothing names the workspace that has the batch,** when another workspace registered by Workroom for the current user holds it. Standalone databases stay local. The error keeps its code and says where the batch is, with the workspace name and folder. It reads no other workspace's data beyond the batch IDs, and only when the batch is not found in the current one.
 
 ### Order of runs
 
@@ -72,7 +72,7 @@ The tool hyperfine has `--setup`, `--prepare`, `--conclude` and `--cleanup`, non
 ### Discovery: what a store holds
 
 - **`ledgerbook measurement list`** gives one entry per measurement of the runs that match the usual filters (`--measurement`, `--group`, `--condition`, `--batch`, `--without-tag`): the number of runs, when the first and the last were recorded, the groups, the number of batches, and each observation with its kind, unit, direction and the number of runs that carry it. A name recorded with two units or kinds is listed once for each, so a mix shows.
-- **Every batch is shown,** each with its ID, its run count and its time. The one-line summary with the last batch is kept, and the full list is shown with `--json`, or with a flag the command help names.
+- **Every batch is shown,** each with its ID, its run count and its time. The one-line summary with the last batch is kept, and the full list follows by default in text and JSON. `--compact` omits the per-batch details.
 - **The rows are the core's** (`overview::describe`). It reads runs one at a time through a method of the store port, `scan`, which visits the runs that match, oldest first. Its default reads `list`; the SQLite store streams its rows, so the memory held is the overview's, not the store's. A store passes the contract: `scan` visits the same runs as `list`.
 - **The command is a noun and a verb** (principle 0005): `measurement list`. `list` keeps listing runs.
 - **A wrong name is refused with the names that exist.** When `summary`, `compare` or `report` find no runs that carry the observation, the core says why (`overview::check_names`): no run of the store has the measurement (`unknown_measurement`), or no run of the measurement has the observation (`unknown_observation`). Each carries the names that exist, sorted, and the exit code is 2. A group that is not there (`no_such_group`) also lists the groups that are.

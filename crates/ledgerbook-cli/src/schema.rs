@@ -25,6 +25,8 @@ pub fn document() -> Json {
         "observations": observations(),
         "$defs": definitions(),
         "outputs": {
+            "store":{"type":"object","additionalProperties":false,"required":["source","workspace","path","exists"],
+                "properties":{"source":{"enum":["standalone","workspace"]},"workspace":{"type":["string","null"]},"path":{"type":"string"},"exists":{"type":"boolean"}}},
             "record": { "$ref": "#/$defs/recorded" },
             "run": { "$ref": "#/$defs/recorded" },
             "show": { "$ref": "#/$defs/run" },
@@ -208,6 +210,9 @@ fn measurement_list() -> Json {
                             "groups": { "type": "array", "items": { "type": "string" }, "description": "Sorted. Runs with no group are in none." },
                             "batches": { "type": "integer", "description": "How many batches the runs belong to." },
                             "last_batch": nullable(json!({ "type": "string", "description": "The batch --batch last selects." })),
+                            "batch_details": { "type":"array", "description":"Each matching batch by ID, omitted with --compact.",
+                                "items":{"type":"object","additionalProperties":false,"required":["id","first_recorded_ms","runs"],
+                                "properties":{"id":{"type":"string"},"first_recorded_ms":{"type":"integer"},"runs":{"type":"integer","minimum":1}}}},
                             "observations": { "type": "array", "description": "In the order they first appear. A name recorded as two kinds, or with two units or directions, is listed once for each.",
                                 "items": { "type": "object", "required": ["name", "kind", "unit", "better", "runs"], "additionalProperties": false,
                                     "properties": {
@@ -361,6 +366,10 @@ fn definitions() -> Json {
                 "properties": {
                     "code": { "enum": CODES, "description": "Stable. Scripts match this, never the message." },
                     "message": { "type": "string", "description": "For people; its wording may change." },
+                    "batch": {"type":"string","description":"The absent batch identifier."},
+                    "workspaces":{"type":"array","description":"Registered workspaces holding this batch, only on a local miss.",
+                        "items":{"type":"object","additionalProperties":false,"required":["name","folder"],
+                            "properties":{"name":{"type":"string"},"folder":{"type":"string"}}}},
                     "known": { "type": "array", "items": { "type": "string" }, "description": "For unknown_measurement, unknown_observation, no_such_group and no_such_cell only: the names that are there, sorted, to choose from." },
                 } } } },
     })

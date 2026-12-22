@@ -20,26 +20,31 @@ pub struct Batch {
 }
 
 /// A new batch, started at `now_ms` (milliseconds since 1970). `entropy` is any number the caller
-/// reads from its system, such as the clock's nanoseconds and its process id, so two batches
-/// started in one millisecond differ; the same inputs give the same batch (ADR yufv).
+/// reads from its system. The same inputs give the same candidate (ADR yufv).
+/// Reserve the identifier in the destination before starting a new execution.
 pub fn new_batch(now_ms: i64, entropy: u64) -> Batch {
     let seed = (now_ms as u64)
         .wrapping_mul(6_364_136_223_846_793_005)
         .wrapping_add(entropy);
-    let t = utc(now_ms);
     Batch {
-        id: format!(
-            "{:04}{:02}{:02}T{:02}{:02}{:02}-{:04x}",
-            t.year,
-            t.month,
-            t.day,
-            t.hour,
-            t.minute,
-            t.second,
-            seed >> 48
-        ),
+        id: batch_candidate(now_ms, seed, 0),
         seed,
     }
+}
+
+/// Enumerate every suffix once for this second. A collision never changes the shuffle seed.
+pub fn batch_candidate(now_ms: i64, seed: u64, offset: u16) -> String {
+    let t = utc(now_ms);
+    format!(
+        "{:04}{:02}{:02}T{:02}{:02}{:02}-{:04x}",
+        t.year,
+        t.month,
+        t.day,
+        t.hour,
+        t.minute,
+        t.second,
+        ((seed >> 48) as u16).wrapping_add(offset)
+    )
 }
 
 /// A date and time in UTC.

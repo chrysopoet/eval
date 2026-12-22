@@ -37,7 +37,9 @@ text = '''
 [[question]]
 id = "Q7"
 adr = "yufv"
-state = "open"
+state = "answered"
+answered = 2026-12-22
+answer_in = "yufv"
 text = '''
 **Which other workspaces are searched.** All workspaces under the chrysopoet workspaces folder, or only those the workroom lists for the same user. The proposal is the workroom list. (From ADR yufv.)
 '''
@@ -45,7 +47,9 @@ text = '''
 [[question]]
 id = "Q8"
 adr = "yufv"
-state = "open"
+state = "answered"
+answered = 2026-12-22
+answer_in = "yufv"
 text = '''
 **Whether `measurement list` shows every batch by default** or only with a flag. The proposal is every batch, since the summary line already hides them. (From ADR yufv.)
 '''
