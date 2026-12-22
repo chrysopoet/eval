@@ -1,5 +1,40 @@
 # Measurement workflow
 
+## Try a disposable measurement
+
+Run from the product root on Unix with Ledgerbook and jq on PATH. The [example](examples/review.toml) deliberately adds a short sleep to one group. It records fourteen executions and limits each to two seconds. Use a fresh directory so cleanup affects only the demo.
+
+```sh
+demo=$(mktemp -d)
+export LEDGERBOOK_DB="$demo/demo.db"
+ledgerbook store --json
+ledgerbook spec check docs/examples/review.toml --cell fast --cell slow
+ledgerbook spec run docs/examples/review.toml --cell fast --cell slow --background --json > "$demo/job.json"
+job=$(jq -er .id "$demo/job.json")
+ledgerbook status "$job"
+```
+
+Once status says finished with exit 0, pin its batch. Inspect the result on stdout even if the last command exits 3. This example asks for the delayed group to win, which normally fails the requirement.
+
+```sh
+batch=$(ledgerbook status "$job" --json | jq -er .batch)
+ledgerbook summary --measurement review-demo --batch "$batch" --require-coverage wall_time --expect-group fast --expect-group slow
+ledgerbook compare --measurement review-demo --batch "$batch" --observation wall_time --a fast --b slow --pair-by case --pair-coverage --selection --require-better slow --json > "$demo/verdict.json"
+```
+
+For failed or interrupted work inspect `ledgerbook list --batch "$batch" --all` and `ledgerbook show RUN_ID`. Check the job log and successful cases before retrying. `--cell` selects every matching grid entry. For a partially completed group, narrow a copy of the grid to the missing cases and check that copy first. A retry creates a new batch.
+
+## Review and remove the demo
+
+```sh
+ledgerbook rm --batch "$batch" --measurement review-demo --dry-run --json > "$demo/remove.json"
+jq . "$demo/remove.json"
+```
+
+After reviewing the IDs, use `ledgerbook rm --batch "$batch" --measurement review-demo --expect "$demo/remove.json" --yes --non-interactive`. Unset `LEDGERBOOK_DB` when done. The same preview applies to `tag --tag NAME` and `tag --tag NAME --remove`. Explicit IDs and batch members form a union. The measurement limits both. A changed selection requires a new preview.
+
+Read `ledgerbook schema` before using closed validators. Version 2 publishes command inputs, constraints, exits and recovery fields. JSON mode keeps progress off stderr and includes up to 16 final progress lines of 1,024 characters each in `spec_run.progress_tail`. Look for `truncated` on lists and `drifted` on report rows. Exit 3 preserves the result on stdout and supplies a machine error on stderr.
+
 ## Background measurements
 
 Check the spec from the directory in which you plan to run it. `spec check` reports the working directory, spec revision, ordering, original cell indices, group matches, hooks, service lifetime and limits. Environment values and command arguments after the executable are redacted. Keep public names, group labels and grid parameters free of private values. Line output can produce several rows per execution.

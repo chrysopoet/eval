@@ -130,32 +130,3 @@ title = "Give the runs of a spec with no grid one group, so summary reads them t
 design = '''
 Seen on a spec of 30 runs with no grid and no `group`: `Spec::group_for` (crates/ledgerbook-spec/src/lib.rs) gives such a run no group, and `summarise` (crates/ledgerbook/src/summary.rs) then lists each run as its own group, `run <id>`, so `summary --batch` shows 30 lines of one run each and no spread. The caller worked around it by setting `group` in the spec. Options: default the group to the measurement's name when the grid is empty, or have `summary` put every run without a group in one line; either changes the spec schema's description of the default and a snapshot, and needs a test of a gridless spec read by `summary`. Small: one function and its test.
 '''
-
-[[item]]
-id = "safe-mutations"
-horizon = "later"
-title = "Preview and bind tag and removal operations"
-adr = ["yufv"]
-design = '''
-Show the store, resolved batch, measurements, deduplicated IDs and count for tag, untag and rm. Make the scope of --measurement explicit when IDs and batches are combined. Bind --dry-run to --expect and recheck before commit. Respect the approved confirmation policy and never prompt in unattended mode. Test changing last, cancellation, unknown IDs and rollback.
-'''
-
-[[item]]
-id = "automation"
-horizon = "later"
-title = "Make command discovery and failures usable without parsing prose"
-after = ["safe-mutations"]
-adr = ["bdbx", "yufv"]
-design = '''
-Extend schema beyond run and spec payloads with command arguments, constraints, exits, prompts, effects, versions and recovery details. Support --non-interactive. Separate progress and warnings from machine errors. Exercise invalid flags, truncation, drift, refusal, closed output and unmet checks. Preserve result stdout on exit 3 and test compatibility with closed schemas.
-'''
-
-[[item]]
-id = "workflow-guide"
-horizon = "later"
-title = "Document a reproducible measurement from preview through recovery"
-after = ["automation"]
-adr = ["yufv", "3e7w", "2etn"]
-design = '''
-Link short tested human and automation examples from the README. Cover store selection, spec check, selected cells, background status, pinning a batch, paired coverage, verdicts, exit 3, inspection of failed runs and safe cleanup. Show recovery after interruption and avoid rerunning successful work. Align claims about noise with the actual decision rule.
-'''

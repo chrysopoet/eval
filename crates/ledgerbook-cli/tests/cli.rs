@@ -1216,6 +1216,22 @@ fn schema_prints_the_same_document_in_text_and_json_form() {
 /// The whole schema document is stored, so any change to an interface shows up in review.
 /// Set UPDATE_SNAPSHOTS=1 to write the stored copy after an intended change.
 #[test]
+fn machine_discovery_describes_visible_flags_and_closed_errors() {
+    let contract = schema_document();
+    assert_eq!(contract["interface_version"], 2);
+    assert_eq!(contract["product_version"], env!("CARGO_PKG_VERSION"));
+    assert!(contract["commands"]["rm"]["prompt"].is_string());
+    assert!(!contract["commands"].to_string().contains("worker-id"));
+    assert!(contract["commands"]["spec run"]["arguments"]
+        .to_string()
+        .contains("--non-interactive"));
+    let store = Store::new("bad-argument");
+    let out = store.run(&["--json", "list", "--unexpected"], "");
+    assert_matches(&contract, "error", &stderr(&out));
+    assert!(json_of(&stderr(&out))["error"]["recovery"].is_string());
+}
+
+#[test]
 fn the_schema_document_matches_its_snapshot() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/snapshots/schema.json");
     let document = Command::new(env!("CARGO_BIN_EXE_ledgerbook"))
@@ -1620,7 +1636,10 @@ fn spec_run_with_lines_records_a_run_for_each_line() {
     assert!(!stdout(&shown).contains("wall_time"), "{}", stdout(&shown));
     assert!(stdout(&shown).contains("ok"), "{}", stdout(&shown));
     assert!(
-        stderr(&output).contains("line 3: completed"),
+        stderr(&output).is_empty()
+            && value["progress_tail"]
+                .to_string()
+                .contains("line 3: completed"),
         "{}",
         stderr(&output)
     );
@@ -2350,7 +2369,10 @@ mod services {
             stdout(&output)
         );
         assert!(
-            stderr(&output).contains("not ready after 1 s"),
+            stderr(&output).is_empty()
+                && value["progress_tail"]
+                    .to_string()
+                    .contains("not ready after 1 s"),
             "{}",
             stderr(&output)
         );
@@ -2656,7 +2678,10 @@ fn a_spec_with_observe_alone_reads_the_commands_json_and_fails_on_a_renamed_fiel
     let value: serde_json::Value = serde_json::from_str(&stdout(&ran)).unwrap();
     assert_eq!(value["not_completed"], serde_json::json!(4), "{value}");
     assert!(
-        stderr(&ran).contains("'/memory/peak_mib' found nothing"),
+        stderr(&ran).is_empty()
+            && value["progress_tail"]
+                .to_string()
+                .contains("'/memory/peak_mib' found nothing"),
         "{}",
         stderr(&ran)
     );
@@ -3064,11 +3089,7 @@ mod list_limit {
             "the oldest run is the one left out, and the rest keep their order"
         );
         assert!(truncated);
-        assert!(
-            stderr(&output).contains("showing the newest 1000 runs"),
-            "{}",
-            stderr(&output)
-        );
+        assert!(stderr(&output).is_empty());
         // The text form says the same on the standard error, and prints 1000 lines.
         let text = store.run(&["list"], "");
         assert_eq!(stdout(&text).lines().count(), 1000);
@@ -3252,6 +3273,77 @@ fn a_spec_run_is_one_batch_that_report_and_list_select() {
 }
 
 #[test]
+fn reviewed_mutations_are_store_bound_and_refuse_changed_last() {
+    let store = Store::new("reviewed");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preview.json");
+    let file = path.to_str().unwrap();
+    let record = |batch: &str| {
+        let run = format!(
+            r#"{{"measurement":"m","conditions":{{"batch":"{batch}"}},"observations":[{{"name":"x","kind":"flag","value":true}}]}}"#
+        );
+        assert!(store.run(&["record"], &run).status.success());
+    };
+    record("old");
+    let preview = store.run(
+        &["rm", "--json", "--dry-run", "--batch", "last", "1", "1"],
+        "",
+    );
+    assert_eq!(code(&preview), Some(0), "{}", stderr(&preview));
+    assert_matches(&schema_document(), "mutation_preview", &stdout(&preview));
+    assert_eq!(json_of(&stdout(&preview))["count"], 1);
+    std::fs::write(&path, preview.stdout).unwrap();
+    record("new");
+    let refused = store.run(
+        &[
+            "--non-interactive",
+            "rm",
+            "--yes",
+            "--batch",
+            "last",
+            "1",
+            "--expect",
+            file,
+        ],
+        "",
+    );
+    assert_eq!(code(&refused), Some(2));
+    assert_eq!(
+        code(&store.run(&["--non-interactive", "rm", "1"], "")),
+        Some(2)
+    );
+    assert_eq!(listed_runs(&store), 2);
+    assert_eq!(
+        code(&store.run(&["rm", "--yes", "--measurement", "x", "1"], "")),
+        Some(2)
+    );
+    assert_eq!(
+        code(&store.run(&["tag", "--tag", "keep", "1", "999"], "")),
+        Some(2)
+    );
+    for operation in ["tag", "untag", "rm"] {
+        let mut args = if operation == "rm" {
+            vec!["rm", "--yes"]
+        } else {
+            vec!["tag", "--tag", "keep"]
+        };
+        if operation == "untag" {
+            args.push("--remove");
+        }
+        args.extend(["--json", "--batch", "old", "1", "--dry-run"]);
+        let preview = store.run(&args, "");
+        assert_matches(&schema_document(), "mutation_preview", &stdout(&preview));
+        assert_eq!(json_of(&stdout(&preview))["operation"], operation);
+        std::fs::write(&path, preview.stdout).unwrap();
+        args.pop();
+        args.extend(["--expect", file]);
+        let result = store.run(&args, "");
+        assert_eq!(code(&result), Some(0), "{}", stderr(&result));
+    }
+    assert_eq!(listed_runs(&store), 1);
+}
+
+#[test]
 fn runs_are_tagged_left_out_and_removed_with_confirmation() {
     let store = Store::new("tags");
     for value in [1.0, 2.0, 3.0] {
@@ -3426,6 +3518,87 @@ fn status_lists_the_jobs_newest_first_at_most_ten_unless_all() {
     let text = stdout(&store.run(&["status"], ""));
     assert!(text.contains("runs not counted"), "{text}");
     let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[cfg(unix)]
+#[test]
+fn workflow_guide_selects_both_groups_and_pins_the_job_batch() {
+    let dir = spec_dir("workflow-guide");
+    let store = Store::in_dir(&dir);
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/examples/review.toml"
+    );
+    let checked = store.run(
+        &[
+            "--json", "spec", "check", path, "--cell", "fast", "--cell", "slow",
+        ],
+        "",
+    );
+    assert_eq!(code(&checked), Some(0), "{}", stderr(&checked));
+    assert_eq!(
+        json_of(&stdout(&checked))["execution"]["recorded_executions"],
+        14
+    );
+    let started = store.run(
+        &[
+            "--json",
+            "spec",
+            "run",
+            path,
+            "--cell",
+            "fast",
+            "--cell",
+            "slow",
+            "--background",
+        ],
+        "",
+    );
+    let job = wait_for_job(&store, json_of(&stdout(&started))["id"].as_str().unwrap());
+    let batch = job["batch"].as_str().unwrap();
+    let result = store.run(
+        &[
+            "summary",
+            "--measurement",
+            "review-demo",
+            "--batch",
+            batch,
+            "--require-coverage",
+            "wall_time",
+            "--expect-group",
+            "fast",
+            "--expect-group",
+            "slow",
+        ],
+        "",
+    );
+    assert_eq!(code(&result), Some(0), "{}", stderr(&result));
+    let out = store.run(
+        &[
+            "--json",
+            "compare",
+            "--measurement",
+            "review-demo",
+            "--batch",
+            batch,
+            "--observation",
+            "wall_time",
+            "--a",
+            "fast",
+            "--b",
+            "slow",
+            "--pair-by",
+            "case",
+            "--pair-coverage",
+            "--selection",
+            "--require-better",
+            "slow",
+        ],
+        "",
+    );
+    assert!(matches!(code(&out), Some(0 | 3)), "{}", stderr(&out));
+    assert_matches(&schema_document(), "compare_paired_coverage", &stdout(&out));
+    assert_eq!(json_of(&stdout(&out))["pairs"], 7);
 }
 
 #[cfg(unix)]
@@ -3733,11 +3906,9 @@ fn names_that_exist_with_filters_that_leave_no_run_are_an_empty_answer() {
         "",
     );
     assert_eq!(code(&empty), Some(0), "{}", stderr(&empty));
-    assert!(
-        stderr(&empty).contains("no run of 'm'"),
-        "{}",
-        stderr(&empty)
-    );
+    assert!(stderr(&empty).is_empty());
+    let text = store.run(&["summary", "--measurement", "m", "--group", "nope"], "");
+    assert!(stderr(&text).contains("no run of 'm'"));
     assert_matches(&schema_document(), "summary", &stdout(&empty));
 }
 

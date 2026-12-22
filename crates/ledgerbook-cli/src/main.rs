@@ -4,6 +4,7 @@
 
 mod error;
 mod jobs;
+mod mutation;
 mod output;
 mod schema;
 mod selection;
@@ -71,6 +72,9 @@ struct Cli {
     /// Print the result, or the error, as JSON.
     #[arg(long, global = true)]
     json: bool,
+    /// Refuse any operation requiring terminal confirmation unless --yes was supplied.
+    #[arg(long, global = true)]
+    non_interactive: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -209,30 +213,16 @@ enum Command {
         /// Take the tag off instead.
         #[arg(long)]
         remove: bool,
-        /// The runs' ids, as `list` prints them.
-        #[arg(value_name = "RUN")]
-        ids: Vec<i64>,
-        /// Every run of this batch, as `--batch` of list names it: an id, or `last`.
-        #[arg(long)]
-        batch: Option<String>,
-        /// With --batch last: the measurement whose last batch is meant.
-        #[arg(long)]
-        measurement: Option<String>,
+        #[command(flatten)]
+        scope: mutation::Scope,
     },
     /// Remove runs, by id or by batch.
     ///
     /// On a terminal the user types the number of runs to confirm; --yes skips that. Without a
     /// terminal and without --yes nothing is removed (exit 2).
     Rm {
-        /// The runs' ids, as `list` prints them.
-        #[arg(value_name = "RUN")]
-        ids: Vec<i64>,
-        /// Every run of this batch: an id, or `last`.
-        #[arg(long)]
-        batch: Option<String>,
-        /// With --batch last: the measurement whose last batch is meant.
-        #[arg(long)]
-        measurement: Option<String>,
+        #[command(flatten)]
+        scope: mutation::Scope,
         /// Remove without asking.
         #[arg(long)]
         yes: bool,
@@ -440,6 +430,18 @@ fn write_out(text: &str) -> ExitCode {
 fn report(error: &CliError, as_json: bool) {
     let line = if as_json {
         let mut body = serde_json::json!({ "code": error.code(), "message": error.to_string() });
+        body["recovery"] = serde_json::json!(match error {
+            CliError::NotConfirmed => "Review rm --dry-run before passing --yes.",
+            CliError::VerdictNotMet(_) | CliError::RequirementNotMet(_) =>
+                "Inspect the result on stdout and the selected evidence.",
+            CliError::NoBatch | CliError::BatchMissing(..) =>
+                "Inspect measurement list for batch IDs.",
+            CliError::AfterRun(_) =>
+                "Inspect program effects and the destination store before retrying.",
+            CliError::NoSuchJob(_) => "Check status --all in the same store.",
+            CliError::Usage(_) => "Check command arguments with ledgerbook schema.",
+            _ => "Check the error code and ledgerbook store before retrying.",
+        });
         if let CliError::BatchMissing(id, places) = error {
             body["batch"] = serde_json::json!(id);
             body["workspaces"] = serde_json::json!(places
@@ -510,7 +512,12 @@ fn usage_message(rendered: &str) -> String {
 }
 
 fn run(cli: Cli) -> Result<Answer, CliError> {
-    let Cli { db, command, .. } = cli;
+    let Cli {
+        db,
+        command,
+        json: machine_output,
+        non_interactive,
+    } = cli;
     let batch = match &command {
         Command::List { filter, .. }
         | Command::Measurement {
@@ -545,7 +552,7 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
         Ok(SqliteStore::open(&file)?)
     };
     match command {
-        Command::Spec { action } => spec_command(action, db.as_deref()),
+        Command::Spec { action } => spec_command(action, db.as_deref(), machine_output),
         Command::Store => {
             let (source, workspace, path) = if let Some(path) = db {
                 ("standalone", None, std::path::absolute(path)?)
@@ -592,14 +599,17 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
                 baseline.as_deref(),
             )?;
             if rows.is_empty() {
-                explain_empty(&store, &filter, Some(&observation))?;
+                explain_empty(&store, &filter, Some(&observation), machine_output)?;
             }
             if let Some(base) = &baseline {
                 if !rows.iter().any(|row| row.summary.key == *base) {
                     return Err(no_such_group(base, rows.iter().map(|row| &row.summary)));
                 }
             }
-            for row in rows.iter().filter(|row| row.drifted == Some(true)) {
+            for row in rows
+                .iter()
+                .filter(|row| !machine_output && row.drifted == Some(true))
+            {
                 let size = row.drift_percent.map_or(String::new(), |p| {
                     format!(", by {}", output::percent_text(p))
                 });
@@ -631,48 +641,30 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             }
             Ok(answer)
         }
-        Command::Tag {
-            tag,
-            remove,
-            ids,
-            batch,
-            measurement,
-        } => {
+        Command::Tag { tag, remove, scope } => {
             ledgerbook::domain::check_name(&tag)
                 .map_err(|_| CliError::Usage(format!("'{tag}' is not a tag name")))?;
-            let mut store = open()?;
-            let ids = chosen_runs(&store, ids, batch, measurement)?;
-            let changed = if remove {
-                store.untag(&ids, &tag)?
-            } else {
-                store.tag(&ids, &tag)?
-            };
-            Ok(output::tagged(&tag, remove, ids.len(), changed))
+            scope.execute(db.as_deref(), mutation::Action::Tag(tag, remove))
         }
-        Command::Rm {
-            ids,
-            batch,
-            measurement,
-            yes,
-        } => {
-            let mut store = open()?;
-            let ids = chosen_runs(&store, ids, batch, measurement)?;
-            if !yes && !confirmed(ids.len())? {
-                return Err(CliError::NotConfirmed);
-            }
-            let removed = store.delete(&ids)?;
-            Ok(output::removed(removed))
-        }
+        Command::Rm { scope, yes } => scope.execute(
+            db.as_deref(),
+            mutation::Action::Remove {
+                yes,
+                unattended: non_interactive,
+            },
+        ),
         Command::Status { job, all } => {
             let (store, file) = read()?;
             let file = fs::canonicalize(file)?;
             let dir = jobs::dir(&file);
             let legacy = file.with_file_name("jobs");
-            if legacy.read_dir().is_ok_and(|mut entries| {
-                entries.any(|entry| {
-                    entry.is_ok_and(|e| e.path().extension().is_some_and(|ext| ext == "json"))
+            if !machine_output
+                && legacy.read_dir().is_ok_and(|mut entries| {
+                    entries.any(|entry| {
+                        entry.is_ok_and(|e| e.path().extension().is_some_and(|ext| ext == "json"))
+                    })
                 })
-            }) {
+            {
                 eprintln!(
                     "ledgerbook: older records in {} have no store identity and are excluded",
                     legacy.display()
@@ -761,7 +753,9 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
                     1 => "the newest run".to_string(),
                     n => format!("the newest {n} runs"),
                 };
-                eprintln!("ledgerbook: showing {shown}; more match. Use --limit N or --all");
+                if !machine_output {
+                    eprintln!("ledgerbook: showing {shown}; more match. Use --limit N or --all");
+                }
             }
             let tags = runs
                 .iter()
@@ -801,7 +795,7 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             };
             if require_coverage.is_empty() && summaries.iter().all(|(_, groups)| groups.is_empty())
             {
-                explain_empty(&store, &filter, observation.as_deref())?;
+                explain_empty(&store, &filter, observation.as_deref(), machine_output)?;
             }
             let mut answer = output::summary(
                 filter.measurement.as_deref().unwrap_or_default(),
@@ -907,7 +901,7 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             summary::check_comparable(&runs, &observation)?;
             let groups = summary::summarise(&runs, &observation, which_runs(include_failed))?;
             if groups.is_empty() {
-                explain_empty(&store, &filter, Some(&observation))?;
+                explain_empty(&store, &filter, Some(&observation), machine_output)?;
             }
             let group_a = find_group(&groups, &a)?;
             let group_b = find_group(&groups, &b)?;
@@ -1099,9 +1093,13 @@ fn explain_empty(
     store: &impl RunStore,
     filter: &FilterArgs,
     observation: Option<&str>,
+    machine_output: bool,
 ) -> Result<(), CliError> {
     let measurement = filter.measurement.as_deref().unwrap_or_default();
     ledgerbook::overview::check_names(store, measurement, observation)?;
+    if machine_output {
+        return Ok(());
+    }
     let what = match observation {
         Some(name) => format!("a number, flag, text or prediction of '{name}'"),
         None => "a number, flag, text or prediction".to_string(),
@@ -1162,37 +1160,6 @@ fn resolve_batch(store: &impl RunStore, mut args: FilterArgs) -> Result<FilterAr
             Some(ledgerbook::workflow::latest_batch(&runs).ok_or(CliError::NoBatch)?);
     }
     Ok(args)
-}
-
-/// The runs a `tag` or `rm` names: the ids given, and every run of `--batch`.
-fn chosen_runs(
-    store: &impl RunStore,
-    ids: Vec<i64>,
-    batch: Option<String>,
-    measurement: Option<String>,
-) -> Result<Vec<RunId>, CliError> {
-    let mut chosen: Vec<RunId> = ids.into_iter().map(RunId).collect();
-    if let Some(batch) = batch {
-        let args = resolve_batch(
-            store,
-            FilterArgs {
-                measurement,
-                narrow: NarrowArgs {
-                    batch: Some(batch),
-                    ..NarrowArgs::default()
-                },
-            },
-        )?;
-        chosen.extend(store.list(&filter_from(&args)?)?.iter().map(|run| run.id));
-    }
-    chosen.sort_unstable();
-    chosen.dedup();
-    if chosen.is_empty() {
-        return Err(CliError::Usage(
-            "name the runs: their ids, or --batch".into(),
-        ));
-    }
-    Ok(chosen)
 }
 
 /// Asks, on a terminal, for the number of runs to be typed. Without a terminal nothing is asked,
@@ -1267,7 +1234,11 @@ fn load_spec(file: &Path) -> Result<(Spec, String), CliError> {
     Ok((spec, text))
 }
 
-fn spec_command(action: SpecAction, db: Option<&Path>) -> Result<Answer, CliError> {
+fn spec_command(
+    action: SpecAction,
+    db: Option<&Path>,
+    machine_output: bool,
+) -> Result<Answer, CliError> {
     match action {
         SpecAction::Check { file, cell } => {
             let (spec, text) = load_spec(&file)?;
@@ -1346,14 +1317,30 @@ fn spec_command(action: SpecAction, db: Option<&Path>) -> Result<Answer, CliErro
                     seed,
                     spec_dir,
                 };
-                eprintln!("batch {batch}");
+                if !machine_output {
+                    eprintln!("batch {batch}");
+                }
                 if let Some(worker) = &worker {
                     worker.batch(&batch)?;
                 }
+                let mut progress = std::collections::VecDeque::new();
                 let recorded = runner
-                    .run_cells(&spec, &cell, &mut store, &mut |line| eprintln!("{line}"))
+                    .run_cells(&spec, &cell, &mut store, &mut |line| {
+                        if machine_output {
+                            if progress.len() == 16 {
+                                progress.pop_front();
+                            }
+                            progress.push_back(line.chars().take(1024).collect::<String>());
+                        } else {
+                            eprintln!("{line}");
+                        }
+                    })
                     .map_err(runner_error)?;
-                Ok(output::spec_run(&recorded, &batch))
+                let mut result = output::spec_run(&recorded, &batch);
+                if machine_output {
+                    result.json["progress_tail"] = serde_json::json!(progress);
+                }
+                Ok(result)
             })();
             if let Some(worker) = worker {
                 worker.finish(result.as_ref().err().map_or(0, CliError::exit_code))?;

@@ -10,6 +10,59 @@ use serde_json::{json, Value as Json};
 
 use crate::error::CODES;
 
+fn commands() -> Json {
+    use clap::CommandFactory;
+    fn add(result: &mut Json, parent: &clap::Command, prefix: &str) {
+        for command in parent.get_subcommands().filter(|c| c.get_name() != "help") {
+            let name = format!("{prefix}{}", command.get_name());
+            if command.has_subcommands() {
+                add(result, command, &format!("{name} "));
+                continue;
+            }
+            let args:Vec<_>=command.get_arguments().filter(|a|!a.is_hide_set() && !matches!(a.get_id().as_str(),"help"|"version")).map(|arg|{
+                let id=arg.get_id().as_str();
+                let kind=if !arg.get_action().takes_values(){"boolean"}else{match id{
+                    "dir"|"db"|"file"|"expect"=>"path","ids"|"id"|"limit"=>"integer","tolerance"=>"percent",_=>"string"
+                }};
+                let conflicts:Vec<_>=command.get_arg_conflicts_with(arg).iter().filter(|a|!a.is_hide_set()).map(|a|a.get_id().to_string()).collect();
+                json!({"id":id,"flag":arg.get_long().map(|s|format!("--{s}")),"type":kind,"required":arg.is_required_set(),
+                    "repeatable":matches!(arg.get_action(),clap::ArgAction::Append),
+                    "conflicts":conflicts,"help":arg.get_help().map(ToString::to_string)})
+            }).collect();
+            let constraints: &[&str] = match name.as_str() {
+                "compare" => &[
+                    "distinct --a and --b, no --group",
+                    "--tolerance requires --require-not-worse",
+                    "--pair-coverage requires --pair-by",
+                ],
+                "summary" => &["--expect-group requires --require-coverage"],
+                "rm" | "tag" => &["IDs or --batch required", "--measurement applies to both"],
+                _ => &[],
+            };
+            let outputs = match name.as_str() {
+                "compare" => vec!["compare", "compare_paired", "compare_paired_coverage"],
+                "spec run" => vec!["spec_run", "spec_run_background"],
+                "tag" => vec!["tag", "mutation_preview"],
+                "rm" => vec!["rm", "mutation_preview"],
+                "status" => vec!["status", "status_job"],
+                "schema" => vec!["document"],
+                "spec check" => vec!["spec_check"],
+                "measurement list" => vec!["measurement_list"],
+                _ => vec![name.as_str()],
+            };
+            result[&name] = json!({"arguments":args,"constraints":constraints,"outputs":outputs,
+                "effect":command.get_about().map(ToString::to_string),
+                "writes":matches!(name.as_str(),"run"|"record"|"spec run"|"rm"|"tag"),
+                "prompt":if name=="rm"{Some("Type the count on a terminal or pass --yes. Dry runs skip confirmation.")}else{None}});
+        }
+    }
+    let mut root = crate::Cli::command();
+    root.build();
+    let mut result = json!({});
+    add(&mut result, &root, "");
+    result
+}
+
 /// The whole document: one schema per input, the shared definitions, one schema per output, and
 /// the observations a spec run records.
 pub fn document() -> Json {
@@ -113,6 +166,18 @@ pub fn document() -> Json {
             "error": { "$ref": "#/$defs/error" },
         },
     });
+    document["$defs"]["spec_run"]["properties"]["progress_tail"] =
+        json!({"type":"array","maxItems":16,"items":{"type":"string","maxLength":1024}});
+    document["interface_version"] = json!(2);
+    document["product_version"] = json!(env!("CARGO_PKG_VERSION"));
+    document["commands"] = commands();
+    document["exits"] = json!({"0":"success","1":"execution or storage failure","2":"usage or refusal","3":"requirement unmet, result on stdout","130":"interrupted","141":"closed stdout"});
+    document["streams"] = json!({"stdout":"result","stderr":"error JSON on failure","progress":"stderr in text mode, spec_run.progress_tail in JSON","recovery":"error.recovery"});
+    document["outputs"]["mutation_preview"] = json!({"type":"object","additionalProperties":false,
+        "required":["operation","tag","store","batch","measurement","measurements","ids","count"],
+        "properties":{"operation":{"enum":["tag","untag","rm"]},"tag":{"type":["string","null"]},"store":{"type":"string"},
+            "batch":{"type":["string","null"]},"measurement":{"type":["string","null"]},"measurements":{"type":"array","items":{"type":"string"}},
+            "ids":{"type":"array","uniqueItems":true,"items":{"type":"integer"}},"count":{"type":"integer"}}});
     let count = json!({"type": "integer", "minimum": 0});
     let exclusions = json!({
         "type": "object", "additionalProperties": false,
@@ -402,6 +467,7 @@ fn definitions() -> Json {
                     "code": { "enum": CODES, "description": "Stable. Scripts match this, never the message." },
                     "message": { "type": "string", "description": "For people; its wording may change." },
                     "batch": {"type":"string","description":"The absent batch identifier."},
+                    "recovery":{"type":"string"},
                     "workspaces":{"type":"array","description":"Registered workspaces holding this batch, only on a local miss.",
                         "items":{"type":"object","additionalProperties":false,"required":["name","folder"],
                             "properties":{"name":{"type":"string"},"folder":{"type":"string"}}}},
