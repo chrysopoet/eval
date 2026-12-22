@@ -316,6 +316,72 @@ impl Store {
 }
 
 #[test]
+fn strict_coverage_reports_missing_failed_and_unreported_evidence() {
+    let store = Store::new("evidence");
+    store.record_with_completed("a", 1.0, true);
+    store.record_with_completed("b", 2.0, false);
+    store.record_ms("m", "c", 3.0);
+    let args = ["--require-coverage", "prompt_ms", "--expect-group", "d"];
+    let result = store.summary_of("prompt_ms", &args);
+    assert_eq!(code(&result), Some(3), "{}", stderr(&result));
+    assert_matches(&schema_document(), "summary", &stdout(&result));
+    let selection = &json_of(&stdout(&result))["selection"];
+    assert_eq!(selection["selected"], 3);
+    let rows = &selection["coverage"];
+    assert_eq!(rows[0]["completed"], 1);
+    assert_eq!(rows[1]["failed"], 1);
+    assert_eq!(rows[1]["usable"], 0);
+    assert_eq!(rows[2]["unreported"], 1);
+    assert_eq!(rows[3]["selected"], 0);
+    for (group, name, exit) in [
+        ("a", "prompt_ms", 0),
+        ("a", "absent", 3),
+        ("b", "prompt_ms", 3),
+        ("d", "prompt_ms", 3),
+    ] {
+        let out = store.summary_of(name, &["--group", group, "--require-coverage", name]);
+        assert_eq!(code(&out), Some(exit), "{}", stderr(&out));
+        assert_eq!(json_of(&stdout(&out))["selection"]["met"], exit == 0);
+    }
+}
+
+#[test]
+fn selection_pins_the_filtered_batch_and_rejects_conflicts() {
+    let store = Store::new("effective");
+    for (group, batch) in [("a", "old"), ("b", "other"), ("a", "new"), ("b", "last-b")] {
+        let run = format!(
+            r#"{{"measurement":"m","group":"{group}","conditions":{{"batch":"{batch}"}},"observations":[{{"name":"x","kind":"flag","value":true}}]}}"#
+        );
+        assert!(store.run(&["record"], &run).status.success());
+    }
+    store.record_ms("m", "a", 1.0);
+    let out = store.summary_of("x", &["--selection", "--batch", "last", "--group", "a"]);
+    assert_eq!(code(&out), Some(0), "{}", stderr(&out));
+    let selection = &json_of(&stdout(&out))["selection"];
+    assert_eq!(selection["batch"], "new");
+    assert_eq!(selection["selected"], 1);
+    for args in [
+        ["--condition", "batch=x", "--batch", "last"],
+        ["--condition", "k=x", "--condition", "k=y"],
+    ] {
+        assert_eq!(code(&store.summary_of("x", &args)), Some(2));
+    }
+    for rest in [vec!["--b", "a"], vec!["--b", "b", "--group", "a"]] {
+        let mut args = vec![
+            "compare",
+            "--measurement",
+            "m",
+            "--observation",
+            "x",
+            "--a",
+            "a",
+        ];
+        args.extend(rest);
+        assert_eq!(code(&store.run(&args, "")), Some(2));
+    }
+}
+
+#[test]
 fn summary_leaves_out_failed_runs_and_says_how_many() {
     let store = Store::new("summary-failed");
     store.record_with_completed("g", 1.0, true);
@@ -4305,6 +4371,98 @@ fn a_median_bound_on_a_memory_size_needs_its_unit() {
     let wrong = bounded("peak=5ms");
     assert_eq!(code(&wrong), Some(2));
     assert_eq!(code_of(&wrong), "unit_mismatch");
+}
+
+#[test]
+fn explained_verdict_separates_evidence_and_acceptance() {
+    let store = Store::new("evidence-verdict");
+    for (group, value) in [("a", 2.0), ("b", 3.0), ("c", 2.0), ("zero", 0.0)] {
+        store.record_ms("m", group, value);
+    }
+    for (group, tolerance, exit, reason) in [
+        ("b", "50", 0, "within_tolerance"),
+        ("b", "49", 3, "requirement_failed"),
+        ("c", "1", 0, "no_opposing_winner"),
+    ] {
+        let out = store.run(
+            &[
+                "--json",
+                "compare",
+                "--selection",
+                "--measurement",
+                "m",
+                "--observation",
+                "prompt_ms",
+                "--a",
+                "a",
+                "--b",
+                group,
+                "--require-not-worse",
+                group,
+                "--tolerance",
+                tolerance,
+            ],
+            "",
+        );
+        assert_eq!(code(&out), Some(exit), "{}", stderr(&out));
+        assert_matches(&schema_document(), "compare", &stdout(&out));
+        let decision = &json_of(&stdout(&out))["selection"]["decisions"][0];
+        assert_eq!(decision["acceptance"], reason);
+        assert_eq!(decision["n_a"], 1);
+        assert_eq!(
+            decision["reason"],
+            if group == "b" {
+                "disjoint_ranges"
+            } else {
+                "tied_effect"
+            }
+        );
+    }
+    for (group, value) in [("low", 1), ("high", 20)] {
+        let run = format!(
+            r#"{{"measurement":"m","group":"{group}","observations":[{{"name":"size","kind":"number","value":{value},"unit":"items","better":"none"}}]}}"#
+        );
+        assert!(store.run(&["record"], &run).status.success());
+    }
+    let no_preference = store.run(
+        &[
+            "--json",
+            "compare",
+            "--selection",
+            "--measurement",
+            "m",
+            "--observation",
+            "size",
+            "--a",
+            "low",
+            "--b",
+            "high",
+        ],
+        "",
+    );
+    assert_eq!(
+        json_of(&stdout(&no_preference))["selection"]["decisions"][0]["reason"],
+        "no_preference"
+    );
+    let report = store.run(
+        &[
+            "--json",
+            "report",
+            "--measurement",
+            "m",
+            "--observation",
+            "prompt_ms",
+            "--baseline",
+            "zero",
+            "--selection",
+        ],
+        "",
+    );
+    assert_matches(&schema_document(), "report", &stdout(&report));
+    assert_eq!(
+        json_of(&stdout(&report))["selection"]["decisions"][0]["effect"],
+        2.0
+    );
 }
 
 #[test]

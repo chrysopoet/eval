@@ -413,6 +413,7 @@ pub fn required(answer: &mut Answer, rule: Rule, group: &str, met: bool, toleran
     answer.json["required"] = json!({
         "group": group, "rule": name, "met": met, "tolerance_percent": tolerance,
     });
+    crate::verdict::acceptance(answer, group, met);
 }
 
 /// Two groups of numbers or predictions: the difference of medians, and whether it is beyond the

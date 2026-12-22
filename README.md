@@ -73,6 +73,14 @@ p (Mann-Whitney rank test, two-sided): 0.008
 verdict: qwen is better, and p is at most 0.05
 ```
 
+## Check the evidence
+
+Add `--selection` to summary, report or compare to inspect resolved filters and counts. `--batch last` picks the newest batched run after filtering, breaking timestamp ties by greater run ID. Unbatched runs cannot win. Pin the returned ID for subsequent commands.
+
+`summary --measurement m --require-coverage latency --expect-group a --expect-group b` requires each named group and explicit `completed=true` plus latency on every selected run. Repeat either flag. Missing evidence yields exit 3 with the result on stdout. Default summaries still include runs without a completion flag. Counts for missing observations and failed runs can overlap.
+
+With `--selection`, compare and report against a baseline show effects (B minus A), sample sizes, units, direction, method, p-value and decision reason. Numeric groups can win on disjoint ranges even when p exceeds 0.05. Paired comparisons use the exact test alone for significance. `--require-not-worse` passes when the other side has no win, including ties and observations without a preferred direction. It does not establish equivalence. A tolerance can separately accept an otherwise losing effect.
+
 ## Explore further
 
 For matched experiments, add `--pair-by case` to compare groups by a shared condition. The checked library entry point `pairing::analyse` and CLI require consistent numeric units and directions and 6 to 512 differing cases. Text output shows excluded runs, unmatched keys and the median of case differences. Add `--pair-coverage` for the same counts and unit in JSON. Default JSON keeps its closed schema.

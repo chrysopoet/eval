@@ -137,6 +137,34 @@ pub fn document() -> Json {
         },
     });
     document["outputs"]["compare_paired_coverage"] = covered;
+    let strings = json!({"type":"array","items":{"type":"string"}});
+    let row = json!({"type":"object","additionalProperties":false,
+        "required":["group","observation","selected","completed","failed","unreported","missing","usable"],
+        "properties":{"group":{"type":"string"},"observation":{"type":"string"},"selected":count,
+            "completed":count,"failed":count,"unreported":count,"missing":count,"usable":count}});
+    let decision = json!({"type":"object","additionalProperties":false,
+        "required":["a","b","method","unit","direction","n_a","n_b","effect","p_value","threshold","reason","winner","acceptance"],
+        "properties":{"a":{"type":"string"},"b":{"type":"string"},"method":{"type":"string"},"unit":{"type":"string"},
+            "direction":{"enum":["higher","lower","none"]},"n_a":count,"n_b":count,"effect":{"type":"number"},
+            "p_value":{"type":"number"},"threshold":{"type":"number"},"reason":{"type":"string"},
+            "winner":{"type":["string","null"]},"acceptance":{"type":["string","null"]}}});
+    document["$defs"]["selection"] = json!({
+        "type":"object","additionalProperties":false,
+        "required":["decisions","measurement","batch","group","conditions","without_tags","include_failed","selected","groups","coverage","met","expected_groups","required_observations"],
+        "properties":{"decisions":{"type":"array","items":decision},"measurement":{"type":"string"},"batch":{"type":["string","null"]},"group":{"type":["string","null"]},
+            "conditions":{"type":"object","additionalProperties":{"type":"string"}},"without_tags":strings,
+            "include_failed":{"type":"boolean"},"selected":count,"groups":strings,"coverage":{"type":"array","items":row},
+            "met":{"type":["boolean","null"]},"expected_groups":strings,"required_observations":strings}
+    });
+    for name in [
+        "summary",
+        "report",
+        "compare",
+        "compare_paired",
+        "compare_paired_coverage",
+    ] {
+        document["outputs"][name]["properties"]["selection"] = json!({"$ref":"#/$defs/selection"});
+    }
     document
 }
 

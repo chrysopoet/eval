@@ -562,6 +562,209 @@
       ],
       "type": "object"
     },
+    "selection": {
+      "additionalProperties": false,
+      "properties": {
+        "batch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "conditions": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "coverage": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "completed": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "failed": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "group": {
+                "type": "string"
+              },
+              "missing": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "observation": {
+                "type": "string"
+              },
+              "selected": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "unreported": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "usable": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "group",
+              "observation",
+              "selected",
+              "completed",
+              "failed",
+              "unreported",
+              "missing",
+              "usable"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "decisions": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "a": {
+                "type": "string"
+              },
+              "acceptance": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "b": {
+                "type": "string"
+              },
+              "direction": {
+                "enum": [
+                  "higher",
+                  "lower",
+                  "none"
+                ]
+              },
+              "effect": {
+                "type": "number"
+              },
+              "method": {
+                "type": "string"
+              },
+              "n_a": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "n_b": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "p_value": {
+                "type": "number"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "threshold": {
+                "type": "number"
+              },
+              "unit": {
+                "type": "string"
+              },
+              "winner": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "a",
+              "b",
+              "method",
+              "unit",
+              "direction",
+              "n_a",
+              "n_b",
+              "effect",
+              "p_value",
+              "threshold",
+              "reason",
+              "winner",
+              "acceptance"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "expected_groups": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "group": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "groups": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "include_failed": {
+          "type": "boolean"
+        },
+        "measurement": {
+          "type": "string"
+        },
+        "met": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "required_observations": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "selected": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "without_tags": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "decisions",
+        "measurement",
+        "batch",
+        "group",
+        "conditions",
+        "without_tags",
+        "include_failed",
+        "selected",
+        "groups",
+        "coverage",
+        "met",
+        "expected_groups",
+        "required_observations"
+      ],
+      "type": "object"
+    },
     "spec_checked": {
       "additionalProperties": false,
       "properties": {
@@ -1966,6 +2169,9 @@
             "null"
           ]
         },
+        "selection": {
+          "$ref": "#/$defs/selection"
+        },
         "signed_difference": {
           "description": "For a predicted observation: the median of the signed error of b minus that of a. It never decides `better`. Null otherwise.",
           "type": [
@@ -2072,6 +2278,9 @@
             "object",
             "null"
           ]
+        },
+        "selection": {
+          "$ref": "#/$defs/selection"
         },
         "within_noise": {
           "type": "boolean"
@@ -2246,6 +2455,9 @@
             "object",
             "null"
           ]
+        },
+        "selection": {
+          "$ref": "#/$defs/selection"
         },
         "within_noise": {
           "type": "boolean"
@@ -2515,6 +2727,9 @@
             "type": "object"
           },
           "type": "array"
+        },
+        "selection": {
+          "$ref": "#/$defs/selection"
         }
       },
       "required": [
@@ -2723,6 +2938,9 @@
             "object",
             "null"
           ]
+        },
+        "selection": {
+          "$ref": "#/$defs/selection"
         },
         "summaries": {
           "items": {

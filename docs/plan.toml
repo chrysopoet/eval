@@ -161,42 +161,12 @@ Seen on a spec of 30 runs with no grid and no `group`: `Spec::group_for` (crates
 '''
 
 [[item]]
-id = "selection"
-horizon = "later"
-title = "Expose and validate the effective run selection"
-adr = ["yufv", "j3at"]
-design = '''
-Resolve last once using the documented filters and tie break. Return measurement, selected batch, groups, conditions, excluded tags, failure policy and counts with analysis results. Detect duplicate condition keys, batch conflicts, contradictory --group filters and comparing a group to itself. Test interleaved batches, unbatched rows and a concurrent append.
-'''
-
-[[item]]
 id = "safe-mutations"
 horizon = "later"
 title = "Preview and bind tag and removal operations"
-after = ["selection"]
 adr = ["yufv"]
 design = '''
 Show the store, resolved batch, measurements, deduplicated IDs and count for tag, untag and rm. Make the scope of --measurement explicit when IDs and batches are combined. Bind --dry-run to --expect and recheck before commit. Respect the approved confirmation policy and never prompt in unattended mode. Test changing last, cancellation, unknown IDs and rollback.
-'''
-
-[[item]]
-id = "coverage"
-horizon = "later"
-title = "Expose missing evidence in automated checks"
-after = ["selection"]
-adr = ["j3at", "2etn"]
-design = '''
-Show selected, completed, failed, missing and usable runs by group. Distinguish absence of a completed flag from an explicit success. Provide a strict coverage requirement for expected groups and observations without changing existing defaults silently. Test an entirely absent group, all failed, one missing observation and an empty filter, including exits and JSON.
-'''
-
-[[item]]
-id = "verdict"
-horizon = "later"
-title = "Separate the comparison result from the acceptance rule"
-after = ["coverage"]
-adr = ["j3at", "2etn", "3e7w"]
-design = '''
-Expose effect, direction, unit, method, sample sizes, uncertainty, decision reason and requirement outcome consistently in compare, report and JSON. Distinguish no preference, no detected winner, disjoint ranges and tolerance. Show why --require-not-worse passed without implying equivalence. Test ties, small samples, zero baselines, repeated cases and a tolerance boundary.
 '''
 
 [[item]]
@@ -223,7 +193,7 @@ Avoid reading entire logs and materializing every matching run per listed job. M
 id = "automation"
 horizon = "later"
 title = "Make command discovery and failures usable without parsing prose"
-after = ["verdict", "safe-mutations", "job-state", "spec-preview"]
+after = ["safe-mutations", "job-state", "spec-preview"]
 adr = ["bdbx", "yufv"]
 design = '''
 Extend schema beyond run and spec payloads with command arguments, constraints, exits, prompts, effects, versions and recovery details. Support --non-interactive. Separate progress and warnings from machine errors. Exercise invalid flags, truncation, drift, refusal, closed output and unmet checks. Preserve result stdout on exit 3 and test compatibility with closed schemas.
