@@ -27,20 +27,23 @@ Runs are stored in the project's workspace, which [workroom](https://github.com/
 You need the Rust toolchain. [workroom](https://github.com/chrysopoet/workroom) gives each project a workspace, and ledgerbook needs it. Works on macOS, Linux and Windows; macOS is the one verified in behaviour.
 
 ```sh
-git clone https://github.com/chrysopoet/workroom && (cd workroom && cargo install --path crates/workroom-cli)
-git clone https://github.com/chrysopoet/ledgerbook && (cd ledgerbook && cargo install --path crates/ledgerbook-cli)
+git clone https://github.com/chrysopoet/workroom workroom/src
+git clone https://github.com/chrysopoet/sequester sequester/src
+git clone https://github.com/chrysopoet/ledgerbook ledgerbook/src
+cargo install --locked --path workroom/src/crates/workroom-cli
+cargo install --locked --path ledgerbook/src/crates/ledgerbook-cli
 ```
 
 ### Use
 
-Measure a command under two conditions, five runs each, and compare. `bench.sh` is your own program; ledgerbook times each run and does not read its output.
+In an empty directory with a POSIX shell and Python 3, time a demonstration command under two conditions. Replace it with your program for real comparisons.
 
 ```sh
 workroom init --name anvil                    # one workspace for the project
 cat > bench.toml <<'EOF'
 spec = 1
 measurement = "cold-load"
-command = ["./bench.sh", "{model}"]
+command = ["sh", "-c", "echo {model}"]
 repeat = 5
 timeout = "10m"
 output = "none"
@@ -48,9 +51,13 @@ output = "none"
 model = ["devstral", "qwen"]
 EOF
 
-ledgerbook spec run bench.toml                # runs every cell, records every run
-ledgerbook compare --measurement cold-load --observation wall_time --a devstral --b qwen
+ledgerbook spec check bench.toml
+result=$(ledgerbook --json spec run bench.toml)
+batch=$(printf '%s' "$result" | python3 -c 'import json,sys; print(json.load(sys.stdin)["batch"])')
+ledgerbook compare --batch "$batch" --measurement cold-load --observation wall_time --a devstral --b qwen
 ```
+
+Example output from a longer command follows. The demonstration may find no winner.
 
 ```text
 devstral  runs=5 n=5 min=218.807 median=225.863 max=394.414 ms (lower is better)
@@ -61,6 +68,8 @@ verdict: qwen is better, and p is at most 0.05
 ```
 
 ## Explore further
+
+For matched experiments, add `--pair-by case` to compare groups by a shared condition. The checked library entry point `pairing::analyse` and CLI require consistent numeric units and directions and at least six differing cases. Text output shows excluded runs, unmatched keys and the median of case differences. Add `--pair-coverage` for the same counts and unit in JSON. Default JSON keeps its closed schema.
 
 - **Commands and formats:** `ledgerbook --help` lists the commands, and `ledgerbook schema` prints every format and error code.
 - **Decisions and parts:** the design is in [`docs/adr/`](docs/adr/), starting with [ADR bdbx](docs/adr/2026-12-03-095415-bdbx-ledgerbook-product.md). Each crate in [`crates/`](crates/) has its own README.

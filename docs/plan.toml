@@ -23,41 +23,12 @@
 # ---- next
 
 [[item]]
-id = "install-layout"
-horizon = "next"
-title = "Make the documented installation and manual workflow self-contained"
-adr = ["bdbx"]
-design = '''
-Match Cargo paths for workroom, sequester and ledgerbook in the install instructions and manual CI checkout. Test from a clean home with no existing binaries. Supply a runnable example command in place of the assumed bench.sh, run spec check first and compare only the batch just recorded. Keep CI manual.
-'''
-
-[[item]]
 id = "windows-ci-memory"
 horizon = "next"
 title = "Verify memory collection on native Windows in the manual workflow"
-after = ["install-layout"]
 adr = ["23x5"]
 design = '''
 Run the Windows memory tests in the manually triggered job with the declared sibling repositories available. Check that the Windows-specific code compiled and its tests ran. Record any unverified behavior explicitly.
-'''
-
-[[item]]
-id = "pair-contract"
-horizon = "next"
-title = "Validate the observations used in each pair"
-adr = ["3e7w", "j3at"]
-design = '''
-In the core, select A and B and apply the failure policy before deriving metadata. Reject mixed units, kinds or directions and identical group names. An unrelated or excluded row must never choose the direction. Test reversed input, failed rows and a third group in the library and CLI.
-'''
-
-[[item]]
-id = "pair-coverage"
-horizon = "next"
-title = "Explain exactly which cases contributed to a paired verdict"
-after = ["pair-contract"]
-adr = ["3e7w"]
-design = '''
-Report per-side counts for failed, missing-key, missing-observation and unmatched cases. Distinguish matched, tied and differing pairs. Apply the six-differing-pair rule through the same checked library path as the CLI. Distinguish unknown groups, no shared keys and too few differences. Label the median of paired differences correctly, include its unit and test data where it differs from the difference of medians.
 '''
 
 [[item]]
@@ -252,7 +223,7 @@ Show selected, completed, failed, missing and usable runs by group. Distinguish 
 id = "verdict"
 horizon = "later"
 title = "Separate the comparison result from the acceptance rule"
-after = ["coverage", "pair-coverage"]
+after = ["coverage"]
 adr = ["j3at", "2etn", "3e7w"]
 design = '''
 Expose effect, direction, unit, method, sample sizes, uncertainty, decision reason and requirement outcome consistently in compare, report and JSON. Distinguish no preference, no detected winner, disjoint ranges and tolerance. Show why --require-not-worse passed without implying equivalence. Test ties, small samples, zero baselines, repeated cases and a tolerance boundary.
@@ -262,7 +233,6 @@ Expose effect, direction, unit, method, sample sizes, uncertainty, decision reas
 id = "pair-cost"
 horizon = "later"
 title = "Bound the work of the exact signed-rank calculation"
-after = ["pair-contract"]
 adr = ["3e7w"]
 design = '''
 The distribution grows with the sum of doubled ranks. Measure representative sizes through ledgerbook before setting limits. Check allocation arithmetic and reject unsupported sizes predictably before allocation. Test ties, zeros and the accepted boundary against reference cases. Keep exact results identified accurately.
@@ -324,7 +294,7 @@ After Q7, implement the approved missing-batch hint within the chosen scope. Ins
 id = "workflow-guide"
 horizon = "later"
 title = "Document a reproducible measurement from preview through recovery"
-after = ["automation", "install-layout"]
+after = ["automation"]
 adr = ["yufv", "3e7w", "2etn"]
 design = '''
 Link short tested human and automation examples from the README. Cover store selection, spec check, selected cells, background status, pinning a batch, paired coverage, verdicts, exit 3, inspection of failed runs and safe cleanup. Show recovery after interruption and avoid rerunning successful work. Align claims about noise with the actual decision rule.

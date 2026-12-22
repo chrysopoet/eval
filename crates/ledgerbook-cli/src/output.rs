@@ -285,8 +285,10 @@ pub fn paired(
     key: &str,
     a: &str,
     b: &str,
-    paired: &ledgerbook::pairing::Paired,
+    analysis: &ledgerbook::pairing::Analysis,
+    coverage: bool,
 ) -> Answer {
+    let paired = &analysis.test;
     let verdict = if paired.within_noise {
         "within the noise: p is above 0.05".to_string()
     } else {
@@ -296,13 +298,23 @@ pub fn paired(
             None => "beyond the noise, but the observation has no direction".to_string(),
         }
     };
-    let text = format!(
-        "paired by {key}: {} pairs of {a} and {b}\ndifference of medians (b - a): {}\np (signed-rank test, two-sided, exact): {}\nverdict: {verdict}\n",
+    let mut text = format!(
+        "paired by {key}: {} pairs of {a} and {b} ({} differing, {} tied)\nmedian of paired differences (b - a): {} {}\np (signed-rank test, two-sided, exact): {}\nverdict: {verdict}\n",
         paired.pairs,
+        analysis.differing,
+        paired.pairs - analysis.differing,
         number_text(paired.median_difference),
+        analysis.unit,
         number_text(paired.p_value),
     );
-    let json = json!({
+    for (group, counts) in [(a, &analysis.a), (b, &analysis.b)] {
+        let _ = writeln!(
+            text,
+            "{group} excluded runs: {} failed, {} missing key, {} missing observation; {} unmatched keys",
+            counts.failed, counts.missing_key, counts.missing_observation, counts.unmatched
+        );
+    }
+    let mut json = json!({
         "observation": observation,
         "paired_by": key,
         "a": a,
@@ -317,6 +329,23 @@ pub fn paired(
         }),
         "required": Json::Null,
     });
+    if coverage {
+        let excluded = |counts: &ledgerbook::pairing::Exclusions| {
+            json!({
+                "failed": counts.failed,
+                "missing_key": counts.missing_key,
+                "missing_observation": counts.missing_observation,
+                "unmatched_keys": counts.unmatched,
+            })
+        };
+        json["coverage"] = json!({
+            "unit": analysis.unit,
+            "differing": analysis.differing,
+            "tied": paired.pairs - analysis.differing,
+            "a": excluded(&analysis.a),
+            "b": excluded(&analysis.b),
+        });
+    }
     Answer { text, json }
 }
 
