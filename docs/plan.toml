@@ -70,15 +70,6 @@ Linux can ask for children to be signalled when their parent dies. Not used yet.
 '''
 
 [[item]]
-id = "runner-time-limit"
-horizon = "later"
-title = "Time limit for a command"
-adr = ["dz8c"]
-design = '''
-Not set. The limit belongs with the runner, where a fault-injection test double can test it.
-'''
-
-[[item]]
 id = "cell-limit-evidence"
 horizon = "later"
 title = "Set the cell limit from evidence"
