@@ -23,6 +23,24 @@
 # ---- next
 
 [[item]]
+id = "difference-interval"
+horizon = "next"
+title = "An interval for the difference of two pass rates"
+adr = ["j3at"]
+design = '''
+An interval for the difference (Wilson, Newcombe) gives its size, which Fisher's exact test does not. The counts and rates are shown, and the verdict stays one answer.
+'''
+
+[[item]]
+id = "memory-unit-evidence"
+horizon = "next"
+title = "Confirm the memory unit from evidence"
+adr = ["23x5"]
+design = '''
+MiB is the first choice; it changes with evidence.
+'''
+
+[[item]]
 id = "windows-ci-memory"
 horizon = "next"
 title = "Verify memory collection on native Windows in the manual workflow"
@@ -34,12 +52,12 @@ Run the Windows memory tests in the manually triggered job with the declared sib
 # ---- later
 
 [[item]]
-id = "streaming-summary"
+id = "children-when-parent-dies"
 horizon = "later"
-title = "Measure whether a streaming summary is needed"
-adr = ["j3at"]
+title = "Signal the children when the parent is killed"
+adr = ["23x5"]
 design = '''
-The memory of `summary` is linear in the runs that match. Change it only when a measurement shows it matters.
+Linux can ask for children to be signalled when their parent dies. Not used yet.
 '''
 
 [[item]]
@@ -52,48 +70,12 @@ A run of three observations takes 8.5 KB. Not worth reducing while the default i
 '''
 
 [[item]]
-id = "graceful-stop-windows"
+id = "streaming-summary"
 horizon = "later"
-title = "A graceful stop on Windows"
-adr = ["23x5"]
+title = "Measure whether a streaming summary is needed"
+adr = ["j3at"]
 design = '''
-The job is terminated at once on Windows. A graceful stop is not built.
-'''
-
-[[item]]
-id = "children-when-parent-dies"
-horizon = "later"
-title = "Signal the children when the parent is killed"
-adr = ["23x5"]
-design = '''
-Linux can ask for children to be signalled when their parent dies. Not used yet.
-'''
-
-[[item]]
-id = "cell-limit-evidence"
-horizon = "later"
-title = "Set the cell limit from evidence"
-adr = ["dz8c"]
-design = '''
-1000 is a first guess; it changes with evidence.
-'''
-
-[[item]]
-id = "memory-unit-evidence"
-horizon = "later"
-title = "Confirm the memory unit from evidence"
-adr = ["23x5"]
-design = '''
-MiB is the first choice; it changes with evidence.
-'''
-
-[[item]]
-id = "windows-process-tests"
-horizon = "later"
-title = "Windows twins of the process tests"
-adr = ["23x5"]
-design = '''
-The Unix tests for process groups, services and interruption have no Windows twin.
+The memory of `summary` is linear in the runs that match. Change it only when a measurement shows it matters.
 '''
 
 [[item]]
@@ -115,12 +97,30 @@ design = '''
 '''
 
 [[item]]
-id = "difference-interval"
+id = "graceful-stop-windows"
 horizon = "later"
-title = "An interval for the difference of two pass rates"
-adr = ["j3at"]
+title = "A graceful stop on Windows"
+adr = ["23x5"]
 design = '''
-An interval for the difference (Wilson, Newcombe) gives its size, which Fisher's exact test does not. The counts and rates are shown, and the verdict stays one answer.
+The job is terminated at once on Windows. A graceful stop is not built.
+'''
+
+[[item]]
+id = "windows-process-tests"
+horizon = "later"
+title = "Windows twins of the process tests"
+adr = ["23x5"]
+design = '''
+The Unix tests for process groups, services and interruption have no Windows twin.
+'''
+
+[[item]]
+id = "cell-limit-evidence"
+horizon = "later"
+title = "Set the cell limit from evidence"
+adr = ["dz8c"]
+design = '''
+1000 is a first guess; it changes with evidence.
 '''
 
 [[item]]
