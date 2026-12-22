@@ -6,11 +6,16 @@
         "error": {
           "additionalProperties": false,
           "properties": {
+            "batch": {
+              "description": "The absent batch identifier.",
+              "type": "string"
+            },
             "code": {
               "description": "Stable. Scripts match this, never the message.",
               "enum": [
                 "usage",
                 "io",
+                "record_after_run",
                 "data_dir",
                 "clock",
                 "malformed_run",
@@ -72,6 +77,26 @@
             "message": {
               "description": "For people; its wording may change.",
               "type": "string"
+            },
+            "workspaces": {
+              "description": "Registered workspaces holding this batch, only on a local miss.",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "folder": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "folder"
+                ],
+                "type": "object"
+              },
+              "type": "array"
             }
           },
           "required": [
@@ -2272,6 +2297,31 @@
           "items": {
             "additionalProperties": false,
             "properties": {
+              "batch_details": {
+                "description": "Each matching batch by ID, omitted with --compact.",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "first_recorded_ms": {
+                      "type": "integer"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "runs": {
+                      "minimum": 1,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "first_recorded_ms",
+                    "runs"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "batches": {
                 "description": "How many batches the runs belong to.",
                 "type": "integer"
@@ -2519,6 +2569,36 @@
     },
     "status_job": {
       "$ref": "#/$defs/job"
+    },
+    "store": {
+      "additionalProperties": false,
+      "properties": {
+        "exists": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "standalone",
+            "workspace"
+          ]
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "source",
+        "workspace",
+        "path",
+        "exists"
+      ],
+      "type": "object"
     },
     "summary": {
       "additionalProperties": false,

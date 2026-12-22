@@ -505,6 +505,7 @@ impl Machine {
         let mut names: Vec<String> = match std::fs::read_dir(root) {
             Ok(listing) => listing
                 .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|name| name != ".registry.lock")
                 .collect(),
             Err(_) => Vec::new(),
         };
@@ -525,6 +526,118 @@ fn stderr(output: &Output) -> String {
 
 const FLAG_RUN: &str =
     r#"{"measurement":"m","group":"g","observations":[{"name":"x","kind":"flag","value":true}]}"#;
+
+#[test]
+#[cfg(unix)]
+fn an_unusable_destination_never_launches_the_command() {
+    let m = Machine::new("preflight");
+    let folder = m.folder("project");
+    let cmd = ["run", "--", "sh", "-c", "touch launched"];
+    assert!(!m.run(&folder, &cmd, "").status.success());
+    assert!(!folder.join("launched").exists());
+    let result = m.run(
+        &folder,
+        &["--db", ".", "run", "--", "sh", "-c", "touch launched"],
+        "",
+    );
+    assert!(!result.status.success());
+    assert!(!folder.join("launched").exists());
+    m.init(&folder, "app");
+    let location = m.run(&folder, &["--json", "store"], "");
+    let value = json_of(&stdout(&location));
+    assert_eq!(value["workspace"], "app");
+    assert_eq!(value["exists"], false);
+    assert!(!m
+        .home
+        .join(".chrysopoet/workspaces/app/ledgerbook")
+        .exists());
+}
+
+#[test]
+fn missing_batches_only_search_registered_workspaces() {
+    let m = Machine::new("batch-location");
+    let local = m.folder("local");
+    m.init(&local, "local");
+    assert!(m.run(&local, &["record"], FLAG_RUN).status.success());
+    let run = r#"{"measurement":"m","conditions":{"batch":"shared"},"observations":[{"name":"x","kind":"flag","value":true}]}"#;
+    for name in ["one", "two", "broken", "empty"] {
+        let dir = m.folder(name);
+        m.init(&dir, name);
+        if name != "empty" {
+            assert!(m.run(&dir, &["record"], run).status.success());
+        }
+    }
+    let root = m.home.join(".chrysopoet/workspaces");
+    let file = |name: &str| root.join(name).join("ledgerbook/ledgerbook.db");
+    std::fs::write(file("broken"), b"unreadable").unwrap();
+    std::fs::create_dir_all(file("unregistered").parent().unwrap()).unwrap();
+    std::fs::copy(file("one"), file("unregistered")).unwrap();
+    let before = std::fs::read(file("one")).unwrap();
+    let result = m.run(&local, &["--json", "list", "--batch", "shared"], "");
+    assert_eq!(code(&result), Some(2), "{}", stderr(&result));
+    let error = json_of(&stderr(&result))["error"].clone();
+    assert_eq!(error["code"], "no_batch");
+    assert_eq!(error["workspaces"].as_array().unwrap().len(), 2);
+    assert_eq!(error["workspaces"][0]["name"], "one");
+    assert_eq!(error["workspaces"][1]["name"], "two");
+    assert_eq!(before, std::fs::read(file("one")).unwrap());
+    assert!(!root.join("empty/ledgerbook").exists());
+    let standalone = m.run(
+        &local,
+        &[
+            "--db",
+            file("local").to_str().unwrap(),
+            "--json",
+            "list",
+            "--batch",
+            "shared",
+        ],
+        "",
+    );
+    assert_eq!(
+        json_of(&stderr(&standalone))["error"]["workspaces"],
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn inspection_leaves_missing_and_empty_files_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store {
+        path: dir.path().join("missing/db"),
+    };
+    for args in [
+        &["list"][..],
+        &["show", "1"],
+        &["measurement", "list"],
+        &["summary", "--measurement", "m"],
+        &["report", "--measurement", "m", "--observation", "x"],
+        &[
+            "compare",
+            "--measurement",
+            "m",
+            "--observation",
+            "x",
+            "--a",
+            "a",
+            "--b",
+            "b",
+        ],
+        &["status"],
+    ] {
+        let result = store.run(args, "");
+        assert_eq!(code(&result), Some(1), "{args:?} {}", stderr(&result));
+        assert!(!dir.path().join("missing").exists());
+    }
+    std::fs::create_dir(dir.path().join("missing")).unwrap();
+    std::fs::write(&store.path, []).unwrap();
+    let result = store.run(&["--json", "list"], "");
+    assert_eq!(
+        json_of(&stderr(&result))["error"]["code"],
+        "store_schema_unsupported"
+    );
+    assert_eq!(std::fs::metadata(&store.path).unwrap().len(), 0);
+}
 
 #[test]
 fn a_workspace_stores_its_data_in_the_home_directory_under_its_name() {
@@ -1186,6 +1299,9 @@ fn spec_dir(name: &str) -> PathBuf {
 }
 
 fn listed_runs(store: &Store) -> usize {
+    if !store.path.exists() {
+        return 0;
+    }
     let listed = store.run(&["--json", "list"], "");
     let value: serde_json::Value = serde_json::from_str(&stdout(&listed)).expect("list is JSON");
     value["runs"].as_array().map_or(0, Vec::len)
@@ -3173,6 +3289,7 @@ fn status_lists_the_jobs_newest_first_at_most_ten_unless_all() {
     let ids: Vec<String> = (1..=12)
         .map(|day| format!("202612{day:02}T120000-aaaa-{day}"))
         .collect();
+    ledgerbook_sqlite::SqliteStore::open(&store.path).unwrap();
     for id in &ids {
         std::fs::write(
             jobs.join(format!("{id}.json")),
@@ -3324,6 +3441,17 @@ fn measurement_list_names_the_last_batch_of_a_spec_run() {
     let listed = json_of(&stdout(&store.run(&["--json", "measurement", "list"], "")));
     assert_eq!(listed["measurements"][0]["last_batch"], batch);
     assert_eq!(listed["measurements"][0]["batches"], 1);
+    let detail = &listed["measurements"][0]["batch_details"][0];
+    assert_eq!(detail["id"], batch);
+    assert_eq!(detail["runs"], 1);
+    assert!(detail["first_recorded_ms"].is_i64());
+    let compact = json_of(&stdout(
+        &store.run(&["--json", "measurement", "list", "--compact"], ""),
+    ));
+    assert!(compact["measurements"][0].get("batch_details").is_none());
+    assert_eq!(compact["measurements"][0]["last_batch"], batch);
+    let text = stdout(&store.run(&["measurement", "list"], ""));
+    assert!(text.contains(&format!("  batch {}\t", batch.as_str().unwrap())));
 }
 
 #[test]

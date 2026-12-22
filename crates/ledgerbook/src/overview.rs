@@ -8,6 +8,17 @@ use crate::error::{LookupError, StoreError};
 use crate::store::{Filter, RunStore};
 use crate::workflow::BATCH;
 
+/// A batch within the filtered measurement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchOverview {
+    /// Identifier accepted by `--batch`.
+    pub id: String,
+    /// First matching record in UTC milliseconds.
+    pub first_recorded_ms: i64,
+    /// Number of matching runs.
+    pub runs: usize,
+}
+
 /// One measurement of a store, as the runs that match a filter show it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MeasurementOverview {
@@ -23,6 +34,8 @@ pub struct MeasurementOverview {
     pub groups: Vec<String>,
     /// How many batches its runs belong to.
     pub batches: usize,
+    /// Matching batches in ID order, excluding unbatched runs.
+    pub batch_details: Vec<BatchOverview>,
     /// The batch `--batch last` selects: that of its newest run with a batch.
     pub last_batch: Option<String>,
     /// Its observations, in the order they first appear. A name recorded as two kinds, or with two
@@ -99,7 +112,7 @@ struct Building {
     first: i64,
     last: i64,
     groups: BTreeSet<String>,
-    batches: BTreeSet<String>,
+    batches: BTreeMap<String, BatchOverview>,
     newest_batch: Option<((i64, RunId), String)>,
     observations: Vec<ObservationOverview>,
 }
@@ -111,7 +124,7 @@ impl Building {
             first: run.data.recorded_at_ms,
             last: run.data.recorded_at_ms,
             groups: BTreeSet::new(),
-            batches: BTreeSet::new(),
+            batches: BTreeMap::new(),
             newest_batch: None,
             observations: Vec::new(),
         }
@@ -128,9 +141,16 @@ impl Building {
             }
         }
         if let Some(batch) = data.conditions.get(BATCH) {
-            if !self.batches.contains(batch) {
-                self.batches.insert(batch.clone());
-            }
+            let entry = self
+                .batches
+                .entry(batch.clone())
+                .or_insert_with(|| BatchOverview {
+                    id: batch.clone(),
+                    first_recorded_ms: data.recorded_at_ms,
+                    runs: 0,
+                });
+            entry.runs += 1;
+            entry.first_recorded_ms = entry.first_recorded_ms.min(data.recorded_at_ms);
             // The rule of `latest_batch`: the newest by time, then by id.
             let at = (data.recorded_at_ms, run.id);
             if self
@@ -171,6 +191,7 @@ impl Building {
             last_recorded_ms: self.last,
             groups: self.groups.into_iter().collect(),
             batches: self.batches.len(),
+            batch_details: self.batches.into_values().collect(),
             last_batch: self.newest_batch.map(|(_, batch)| batch),
             observations: self.observations,
         }
@@ -278,6 +299,10 @@ mod tests {
         assert_eq!((load.first_recorded_ms, load.last_recorded_ms), (10, 40));
         assert_eq!(load.groups, ["a", "b"]);
         assert_eq!(load.batches, 3);
+        assert_eq!(load.batch_details[1].id, "x2");
+        assert_eq!(load.batch_details[1].first_recorded_ms, 30);
+        assert_eq!(load.batch_details[1].runs, 2);
+        assert!(all[1].batch_details.is_empty());
         assert_eq!(load.last_batch.as_deref(), Some("x2"));
         let names: Vec<(&str, Option<&str>, usize)> = load
             .observations

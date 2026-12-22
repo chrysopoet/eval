@@ -27,11 +27,14 @@ pub fn locate_store<R: Registry, D: Directories>(
     room: &Workroom<R, D>,
     dir: &Path,
 ) -> Result<WorkspaceStore<R::Hold>, workroom::Error> {
-    let workspace = room.locate(dir)?;
+    // Keep an unregistered lookup free of side effects, then resolve again under the lock.
+    room.locate(dir)?;
     let product = Product::parse(PRODUCT)?;
-    let hold = room.hold(&workspace.name, &product)?;
-    let file = room.data_dir(&workspace.name, &product)?.join(FILE_NAME);
-    Ok(WorkspaceStore { file, hold })
+    let opened = room.open(dir, &product)?;
+    Ok(WorkspaceStore {
+        file: opened.data_dir.join(FILE_NAME),
+        hold: opened.hold,
+    })
 }
 
 #[cfg(test)]

@@ -42,7 +42,7 @@ pub enum StoreError {
     Unreachable(String),
     /// The store holds data this version cannot read. The detail is for people.
     CorruptData(String),
-    /// The store was written by a newer version of ledgerbook.
+    /// The store schema cannot be used in the requested access mode.
     UnsupportedSchema {
         /// The schema version of the file.
         found: i64,
@@ -57,6 +57,9 @@ impl fmt::Display for StoreError {
             Self::NotFound(id) => write!(f, "no run with id {}", id.0),
             Self::Unreachable(detail) => write!(f, "the store could not be used: {detail}"),
             Self::CorruptData(detail) => write!(f, "the store holds data this version cannot read: {detail}"),
+            Self::UnsupportedSchema { found, supported } if found < supported => write!(
+                f,"store schema {found} is uninitialized or needs migration. Inspection requires schema {supported} and makes no changes"
+            ),
             Self::UnsupportedSchema { found, supported } => write!(
                 f,
                 "the store was written by a newer version (schema {found}); this version reads schema {supported}"

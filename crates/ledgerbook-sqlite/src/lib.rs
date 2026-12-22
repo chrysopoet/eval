@@ -24,6 +24,7 @@ use serde_json::Value as Json;
 const SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA: &str = "
+    CREATE TABLE IF NOT EXISTS reserved_batches (id TEXT PRIMARY KEY NOT NULL);
     CREATE TABLE IF NOT EXISTS runs (
         id             INTEGER PRIMARY KEY AUTOINCREMENT,
         measurement    TEXT NOT NULL,
@@ -63,6 +64,63 @@ pub struct SqliteStore {
 }
 
 impl SqliteStore {
+    /// Reserve an execution identity before launching any work. The runner's shuffle seed
+    /// stays unchanged on collision. Reservations survive empty runs and later deletion.
+    pub fn reserve_batch(
+        &mut self,
+        now_ms: i64,
+        candidate: &ledgerbook::workflow::Batch,
+    ) -> Result<String, StoreError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(unreachable)?;
+        for offset in 0..=u16::MAX {
+            let id = ledgerbook::workflow::batch_candidate(now_ms, candidate.seed, offset);
+            let changed=tx.execute("INSERT OR IGNORE INTO reserved_batches(id) SELECT ?1 WHERE NOT EXISTS (SELECT 1 FROM runs WHERE json_extract(conditions,'$.batch')=?1)",[&id]).map_err(unreachable)?;
+            if changed == 1 {
+                tx.commit().map_err(unreachable)?;
+                return Ok(id);
+            }
+        }
+        Err(StoreError::Unreachable(
+            "no batch identifiers left in this UTC second".into(),
+        ))
+    }
+
+    /// Open an existing store without initialization, migration or permission changes.
+    /// One read transaction pins all subsequent queries to the same snapshot.
+    pub fn inspect(path: &Path) -> Result<Self, StoreError> {
+        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|e| StoreError::Unreachable(format!("{}: {e}", path.display())))?;
+        conn.execute_batch("BEGIN").map_err(unreachable)?;
+        let found: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .map_err(unreachable)?;
+        if found != SCHEMA_VERSION {
+            return Err(StoreError::UnsupportedSchema {
+                found,
+                supported: SCHEMA_VERSION,
+            });
+        }
+        conn.prepare(&format!("SELECT {COLUMNS} FROM runs LIMIT 0"))
+            .map_err(corrupt)?;
+        conn.prepare("SELECT run_id, tag FROM tags LIMIT 0")
+            .map_err(corrupt)?;
+        Ok(Self { conn })
+    }
+
+    /// Look up an exact batch identifier without loading observations or raw data.
+    pub fn contains_batch(&self, id: &str) -> Result<bool, StoreError> {
+        self.conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM runs WHERE json_extract(conditions,'$.batch')=?1)",
+                [id],
+                |row| row.get(0),
+            )
+            .map_err(unreachable)
+    }
+
     /// Opens the file, creating it and its schema when it does not exist.
     pub fn open(path: &Path) -> Result<Self, StoreError> {
         let is_new = !path.exists();
@@ -88,11 +146,17 @@ impl SqliteStore {
                 supported: SCHEMA_VERSION,
             });
         }
-        conn.execute_batch(SCHEMA).map_err(unreachable)?;
         conn.pragma_update(None, "foreign_keys", true)
             .map_err(unreachable)?;
-        conn.pragma_update(None, "user_version", SCHEMA_VERSION)
+        let transaction = conn.unchecked_transaction().map_err(unreachable)?;
+        transaction.execute_batch(SCHEMA).map_err(unreachable)?;
+        transaction
+            .prepare(&format!("SELECT {COLUMNS} FROM runs LIMIT 0"))
+            .map_err(corrupt)?;
+        transaction
+            .pragma_update(None, "user_version", SCHEMA_VERSION)
             .map_err(unreachable)?;
+        transaction.commit().map_err(unreachable)?;
         Ok(Self { conn })
     }
 }
@@ -376,6 +440,45 @@ mod tests {
     /// A store of schema version 1, written before tags (ADR yufv), opens, keeps its runs, and takes
     /// tags; its version becomes 2.
     #[test]
+    fn a_failed_schema_upgrade_is_rolled_back() {
+        let path =
+            std::env::temp_dir().join(format!("ledgerbook-rollback-{}.db", std::process::id()));
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch("CREATE TABLE runs (id INTEGER PRIMARY KEY); PRAGMA user_version=1;")
+            .unwrap();
+        drop(conn);
+        assert!(SqliteStore::open(&path).is_err());
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(
+            conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        assert!(conn.prepare("SELECT id FROM reserved_batches").is_err());
+        drop(conn);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn two_writers_cannot_claim_the_same_batch_even_before_recording() {
+        let path =
+            std::env::temp_dir().join(format!("ledgerbook-reserve-{}.db", std::process::id()));
+        let mut a = SqliteStore::open(&path).unwrap();
+        let mut b = SqliteStore::open(&path).unwrap();
+        let candidate = ledgerbook::workflow::new_batch(100, 5);
+        let first = a.reserve_batch(100, &candidate).unwrap();
+        let second = b.reserve_batch(100, &candidate).unwrap();
+        assert_ne!(first, second);
+        drop((a, b));
+        let mut reopened = SqliteStore::open(&path).unwrap();
+        let third = reopened.reserve_batch(100, &candidate).unwrap();
+        assert_ne!(third, first);
+        assert_ne!(third, second);
+        drop(reopened);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn a_store_of_version_1_is_upgraded_and_keeps_its_runs() {
         let path =
             std::env::temp_dir().join(format!("ledgerbook-upgrade-test-{}.db", std::process::id()));
@@ -393,6 +496,12 @@ mod tests {
             .unwrap();
             conn.pragma_update(None, "user_version", 1).unwrap();
         }
+        let before = std::fs::read(&path).unwrap();
+        assert!(matches!(
+            SqliteStore::inspect(&path),
+            Err(StoreError::UnsupportedSchema { found: 1, .. })
+        ));
+        assert_eq!(before, std::fs::read(&path).unwrap());
         let mut store = SqliteStore::open(&path).unwrap();
         assert_eq!(store.list(&Filter::default()).unwrap().len(), 1);
         assert_eq!(store.tag(&[RunId(1)], "kept").unwrap(), 1);

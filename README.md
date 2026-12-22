@@ -20,6 +20,12 @@ A measurement is a spec: a TOML file with a command, a grid of parameters, the r
 
 Runs are stored in the project's workspace, which [workroom](https://github.com/chrysopoet/workroom) finds. `compare` reads them back and works only on recorded runs. The core crate has no dependencies, and the store and the command are adapters around it ([core](crates/ledgerbook/README.md)).
 
+Use `ledgerbook measurement list` to see every matching batch with its first recorded time and run count. Copy the ID into `ledgerbook list --batch ID` to reuse that exact selection. `--batch last` follows the newest matching record. `measurement list --compact` omits individual batch rows and the JSON `batch_details` field.
+
+Read commands open existing stores without upgrading them. A missing file or incompatible schema is an error. On an exact batch miss, Ledgerbook checks only batch identifiers in other registered workspaces for the current user. JSON errors list every matching workspace and directory in `workspaces`. With `--db` or `LEDGERBOOK_DB`, lookups stay local.
+
+Use `ledgerbook store --json` to see the absolute destination and whether a workspace or standalone database was selected. `run` checks the store before launching the program. If recording fails afterwards, inspect the program's effects before deciding whether to repeat it. Each spec execution reserves a fresh batch ID in that store before work begins.
+
 ## Quick start
 
 ### Install

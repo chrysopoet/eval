@@ -32,28 +32,9 @@ Run the Windows memory tests in the manually triggered job with the declared sib
 '''
 
 [[item]]
-id = "batch-identity"
-horizon = "next"
-title = "Prevent different executions from sharing a batch"
-adr = ["yufv"]
-design = '''
-The suffix takes the high 16 seed bits, so different seeds can produce the same ID. Reserve identities in the store before recording, independently of shuffle seed. Force equal timestamps and equal candidate IDs across writers. Keep historical IDs readable and prove filtering, status, tagging and deletion cannot mix the new batches.
-'''
-
-[[item]]
-id = "store-preflight"
-horizon = "next"
-title = "Resolve and check the destination before starting work"
-adr = ["tgwx", "bdbx"]
-design = '''
-Resolve the store once per invocation and show its source, workspace if any and path. Validate run arguments and destination before launching the program. Prove a missing workspace, unsupported schema or unusable destination never starts the child. Explain recording failures after execution without advising an unconditional rerun.
-'''
-
-[[item]]
 id = "worker-hold"
 horizon = "next"
 title = "Keep the workspace held after the launcher exits"
-after = ["store-preflight"]
 adr = ["tgwx", "yufv"]
 design = '''
 The launcher currently passes the workspace path as standalone --db. Retain the launcher hold until the worker confirms its own hold on the same workspace. Fail cleanly if acquisition fails. Test rename and deletion during handoff, after launcher exit and after worker death. Preserve standalone file behavior.
@@ -63,7 +44,7 @@ The launcher currently passes the workspace path as standalone --db. Retain the 
 id = "job-scope"
 horizon = "next"
 title = "Keep job metadata and counts with the right store"
-after = ["batch-identity", "worker-hold"]
+after = ["worker-hold"]
 adr = ["yufv", "tgwx"]
 design = '''
 Separate jobs for two database files under the same parent. Resolve paths once and count the job batch in that same store. Handle older ambiguous records explicitly. Order by recorded start time with a deterministic tie break before limiting to ten. Test same-second starts, changed working directories and two stores.
@@ -77,16 +58,6 @@ after = ["job-scope"]
 adr = ["yufv"]
 design = '''
 Publish records atomically. Distinguish starting, active, finished, interrupted and unknown states without inferring liveness from a missing .done file. Handle spawn failure, failed metadata writes, worker death, PID reuse and a damaged sibling record. Show the batch, partial counts, log location and recovery steps in text and JSON.
-'''
-
-[[item]]
-id = "read-only"
-horizon = "next"
-title = "Keep queries from creating or upgrading a store"
-after = ["store-preflight"]
-adr = ["tgwx", "bdbx"]
-design = '''
-Separate inspection from initialization and migration. Exercise list, show, measurement list, summary, report, compare and status against absent, empty, read-only, old and newer stores. Distinguish an incorrect path from zero matches. Verify unchanged files, permissions and schema versions. Test interrupted migrations on copies before adopting them.
 '''
 
 # ---- later
@@ -193,7 +164,6 @@ Seen on a spec of 30 runs with no grid and no `group`: `Spec::group_for` (crates
 id = "selection"
 horizon = "later"
 title = "Expose and validate the effective run selection"
-after = ["batch-identity"]
 adr = ["yufv", "j3at"]
 design = '''
 Resolve last once using the documented filters and tie break. Return measurement, selected batch, groups, conditions, excluded tags, failure policy and counts with analysis results. Detect duplicate condition keys, batch conflicts, contradictory --group filters and comparing a group to itself. Test interleaved batches, unbatched rows and a concurrent append.
@@ -203,7 +173,7 @@ Resolve last once using the documented filters and tie break. Return measurement
 id = "safe-mutations"
 horizon = "later"
 title = "Preview and bind tag and removal operations"
-after = ["selection", "read-only"]
+after = ["selection"]
 adr = ["yufv"]
 design = '''
 Show the store, resolved batch, measurements, deduplicated IDs and count for tag, untag and rm. Make the scope of --measurement explicit when IDs and batches are combined. Bind --dry-run to --expect and recheck before commit. Respect the approved confirmation policy and never prompt in unattended mode. Test changing last, cancellation, unknown IDs and rollback.
@@ -266,28 +236,6 @@ after = ["verdict", "safe-mutations", "job-state", "spec-preview"]
 adr = ["bdbx", "yufv"]
 design = '''
 Extend schema beyond run and spec payloads with command arguments, constraints, exits, prompts, effects, versions and recovery details. Support --non-interactive. Separate progress and warnings from machine errors. Exercise invalid flags, truncation, drift, refusal, closed output and unmet checks. Preserve result stdout on exit 3 and test compatibility with closed schemas.
-'''
-
-[[item]]
-id = "batch-catalog"
-horizon = "later"
-title = "Reconcile the batch catalog with the approved discovery workflow"
-after = ["selection"]
-blocked_by = ["Q8"]
-adr = ["yufv"]
-design = '''
-After Q8, show each batch ID, timestamp and run count alongside the compact overview in the agreed mode. Keep last consistent with filtered lookup and document how to reuse an exact batch. Verify JSON and text with multiple batches and unbatched runs.
-'''
-
-[[item]]
-id = "batch-location"
-horizon = "later"
-title = "Explain a missing batch within the approved workspace scope"
-after = ["read-only", "selection"]
-blocked_by = ["Q7"]
-adr = ["yufv", "tgwx"]
-design = '''
-After Q7, implement the approved missing-batch hint within the chosen scope. Inspect only batch identifiers on a local miss, without creating or migrating stores. Test inaccessible workspaces, ambiguous matches and an explicit standalone database. Preserve the local error identity.
 '''
 
 [[item]]

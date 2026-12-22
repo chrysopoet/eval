@@ -46,6 +46,10 @@ pub enum CliError {
     NotConfirmed,
     /// `--batch last` found no run of the measurement with a batch.
     NoBatch,
+    /// The program has finished but the store did not accept its result.
+    AfterRun(StoreError),
+    /// Exact identifier absent locally, with registered workspaces containing it.
+    BatchMissing(String, Vec<(String, String)>),
     /// `status` was asked about a job that is not there.
     NoSuchJob(String),
     /// `compare --require-better` or `--require-not-worse` found that the verdict did not hold (ADR
@@ -71,6 +75,7 @@ impl CliError {
             Self::Store(StoreError::NotFound(_))
             | Self::Record(RecordError::Store(StoreError::NotFound(_))) => 2,
             Self::Io(_)
+            | Self::AfterRun(_)
             | Self::DataDir(_)
             | Self::Clock
             | Self::Workspace(WorkspaceError::NoHome | WorkspaceError::Unusable { .. })
@@ -96,6 +101,7 @@ impl CliError {
             | Self::UnknownObservation(..)
             | Self::NotConfirmed
             | Self::NoBatch
+            | Self::BatchMissing(..)
             | Self::NoSuchJob(_)
             | Self::NoFigures(..) => 2,
             // Not a wrong request and not a failure outside it: the measurement says no (ADR j3at).
@@ -108,6 +114,7 @@ error_codes! {
     CliError;
     CliError::Usage(_) => "usage", CliError::Usage("x".into());
     CliError::Io(_) => "io", CliError::Io(io::Error::other("x"));
+    CliError::AfterRun(_) => "record_after_run", CliError::AfterRun(StoreError::Unreachable("x".into()));
     CliError::DataDir(_) => "data_dir", CliError::DataDir(io::Error::other("x"));
     CliError::Clock => "clock", CliError::Clock;
     CliError::Json(JsonError::Malformed(_)) => "malformed_run", CliError::Json(JsonError::Malformed("x".into()));
@@ -143,7 +150,7 @@ error_codes! {
     CliError::ServiceNotStarted(_) => "service_not_started", CliError::ServiceNotStarted(sequester::Error::Machine(io::Error::other("x")));
     CliError::SetupFailed(_) => "setup_failed", CliError::SetupFailed("x".into());
     CliError::NotConfirmed => "not_confirmed", CliError::NotConfirmed;
-    CliError::NoBatch => "no_batch", CliError::NoBatch;
+    CliError::NoBatch | CliError::BatchMissing(..) => "no_batch", CliError::NoBatch;
     CliError::NoSuchJob(_) => "no_such_job", CliError::NoSuchJob("x".into());
     CliError::VerdictNotMet(_) => "verdict_not_met", CliError::VerdictNotMet(Box::new(Unmet { group: "x".into(), answer: crate::output::Answer { text: String::new(), json: serde_json::Value::Null } }));
     CliError::RequirementNotMet(_) => "requirement_not_met", CliError::RequirementNotMet(Box::new(crate::output::Answer { text: String::new(), json: serde_json::Value::Null }));
@@ -205,6 +212,12 @@ impl fmt::Display for CliError {
                 f,
                 "nothing was removed: confirm by typing the number of runs on a terminal, or pass --yes"
             ),
+            Self::BatchMissing(id,places)=>{
+                write!(f,"no batch {id:?} in this store")?;
+                for (name,folder) in places{write!(f,", found in workspace {name} at {folder:?}")?;}
+                Ok(())
+            }
+            Self::AfterRun(e)=>write!(f,"the program ran but recording failed: {e}. Check the store and program effects before retrying"),
             Self::NoBatch => write!(
                 f,
                 "no run of that measurement has a batch; a batch is recorded by `spec run`"

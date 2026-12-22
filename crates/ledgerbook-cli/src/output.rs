@@ -183,7 +183,7 @@ pub fn summary_required(
 }
 
 /// What the store holds, one entry per measurement (ADR yufv).
-pub fn measurements(all: &[MeasurementOverview]) -> Answer {
+pub fn measurements(all: &[MeasurementOverview], compact: bool) -> Answer {
     let mut text = String::new();
     for m in all {
         let batches = match (&m.last_batch, m.batches) {
@@ -199,6 +199,17 @@ pub fn measurements(all: &[MeasurementOverview]) -> Answer {
             time_text(m.first_recorded_ms),
             time_text(m.last_recorded_ms),
         );
+        if !compact {
+            for b in &m.batch_details {
+                let _ = writeln!(
+                    text,
+                    "  batch {}\t{}\t{} runs",
+                    b.id,
+                    time_text(b.first_recorded_ms),
+                    b.runs
+                );
+            }
+        }
         let groups = if m.groups.is_empty() {
             "none".to_string()
         } else {
@@ -222,7 +233,7 @@ pub fn measurements(all: &[MeasurementOverview]) -> Answer {
     let json_all: Vec<Json> = all
         .iter()
         .map(|m| {
-            json!({
+            let mut item = json!({
                 "measurement": m.measurement,
                 "runs": m.runs,
                 "first_recorded_ms": m.first_recorded_ms,
@@ -237,7 +248,17 @@ pub fn measurements(all: &[MeasurementOverview]) -> Answer {
                     "better": o.better.map(direction_name),
                     "runs": o.runs,
                 })).collect::<Vec<_>>(),
-            })
+            });
+            if !compact {
+                item["batch_details"] = json!(m
+                    .batch_details
+                    .iter()
+                    .map(|b| json!({
+                        "id": b.id,"first_recorded_ms":b.first_recorded_ms,"runs":b.runs
+                    }))
+                    .collect::<Vec<_>>());
+            }
+            item
         })
         .collect();
     Answer {
