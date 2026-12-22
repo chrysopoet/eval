@@ -421,6 +421,34 @@ mod tests {
     }
 
     #[test]
+    fn an_append_after_selecting_last_does_not_change_the_selection() {
+        let path =
+            std::env::temp_dir().join(format!("ledgerbook-snapshot-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut writer = SqliteStore::open(&path).unwrap();
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("PRAGMA journal_mode=WAL")
+            .unwrap();
+        let mut run = ledgerbook_testkit::number_run("m", Some("a"), 1.0);
+        run.conditions.insert("batch".into(), "first".into());
+        writer.insert(run.clone()).unwrap();
+        let reader = SqliteStore::inspect(&path).unwrap();
+        let initial = reader.list(&Filter::default()).unwrap();
+        assert_eq!(
+            ledgerbook::workflow::latest_batch(&initial).as_deref(),
+            Some("first")
+        );
+        run.conditions.insert("batch".into(), "second".into());
+        writer.insert(run).unwrap();
+        assert_eq!(reader.list(&Filter::default()).unwrap(), initial);
+        assert_eq!(writer.list(&Filter::default()).unwrap().len(), 2);
+        drop(reader);
+        drop(writer);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn a_file_keeps_its_runs_across_opens() {
         let path =
             std::env::temp_dir().join(format!("ledgerbook-sqlite-test-{}.db", std::process::id()));

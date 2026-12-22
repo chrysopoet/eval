@@ -6,6 +6,8 @@ mod error;
 mod jobs;
 mod output;
 mod schema;
+mod selection;
+mod verdict;
 
 use std::ffi::OsString;
 use std::fs;
@@ -154,6 +156,12 @@ enum Command {
         /// `completed` observation counts as completed. The summary is printed either way.
         #[arg(long)]
         require_completed: bool,
+        /// Require explicit completion and this observation on every selected run, repeatable.
+        #[arg(long, value_name = "OBSERVATION")]
+        require_coverage: Vec<String>,
+        /// Also require evidence for this group, repeatable.
+        #[arg(long, requires = "require_coverage")]
+        expect_group: Vec<String>,
         /// Exit 3 unless every run read that carries this observation gave the same value, across
         /// every group, and at least one does: the same digest from every install, say. Runs that
         /// failed are left out unless --include-failed. The summary is printed either way.
@@ -322,6 +330,9 @@ struct ListFilter {
 /// The filters of the commands that read one measurement: it is required.
 #[derive(Args, Clone)]
 struct MeasurementFilter {
+    /// Include resolved filters and per-group evidence counts in the result.
+    #[arg(long)]
+    selection: bool,
     /// The measurement whose runs are read.
     #[arg(long)]
     measurement: String,
@@ -572,8 +583,14 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             include_failed,
         } => {
             let (store, _) = read()?;
-            let filter = FilterArgs::from(filter);
-            let runs = measurement_runs(&store, &filter)?;
+            let show_selection = filter.selection;
+            let filter = resolve_batch(&store, filter.into())?;
+            let runs = store.list(&filter_from(&filter)?)?;
+            let selection = selection::Selection {
+                filter: &filter,
+                runs: &runs,
+                include_failed,
+            };
             let rows = ledgerbook::workflow::report(
                 &runs,
                 &observation,
@@ -597,12 +614,28 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
                     row.summary.key
                 );
             }
-            Ok(output::report(
-                &observation,
-                baseline.as_deref(),
-                &rows,
-                markdown,
-            ))
+            let mut answer = output::report(&observation, baseline.as_deref(), &rows, markdown);
+            if show_selection {
+                selection.attach(&mut answer, std::slice::from_ref(&observation), &[], &[])?;
+                if let Some(base) = rows
+                    .iter()
+                    .find(|r| Some(&r.summary.key) == baseline.as_ref())
+                {
+                    for row in rows.iter().filter(|r| r.summary.key != base.summary.key) {
+                        if base.summary.texts.is_some()
+                            || row.summary.texts.is_some()
+                            || !has_figures(&base.summary)
+                            || !has_figures(&row.summary)
+                        {
+                            continue;
+                        }
+                        let test =
+                            summary::compare_groups(&observation, &base.summary, &row.summary)?;
+                        verdict::compare(&mut answer, &base.summary, &row.summary, &test);
+                    }
+                }
+            }
+            Ok(answer)
         }
         Command::Tag {
             tag,
@@ -747,18 +780,27 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             filter,
             include_failed,
             require_completed,
+            require_coverage,
+            expect_group,
             require_one_value,
             require_median_at_most,
         } => {
             let (store, _) = read()?;
-            let filter = FilterArgs::from(filter);
-            let runs = measurement_runs(&store, &filter)?;
+            let show_selection = filter.selection;
+            let filter = resolve_batch(&store, filter.into())?;
+            let runs = store.list(&filter_from(&filter)?)?;
+            let selection = selection::Selection {
+                filter: &filter,
+                runs: &runs,
+                include_failed,
+            };
             let which = which_runs(include_failed);
             let summaries = match &observation {
                 Some(name) => vec![(name.clone(), summary::summarise(&runs, name, which)?)],
                 None => summary::summarise_all(&runs, which)?,
             };
-            if summaries.iter().all(|(_, groups)| groups.is_empty()) {
+            if require_coverage.is_empty() && summaries.iter().all(|(_, groups)| groups.is_empty())
+            {
                 explain_empty(&store, &filter, observation.as_deref())?;
             }
             let mut answer = output::summary(
@@ -794,7 +836,14 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
                 one_value.as_ref(),
                 median_at_most.as_ref(),
             );
-            let met = passed.as_ref().is_none_or(|c| c.met)
+            let covered = if show_selection || !require_coverage.is_empty() {
+                let names: Vec<_> = summaries.iter().map(|(name, _)| name.clone()).collect();
+                selection.attach(&mut answer, &names, &expect_group, &require_coverage)?
+            } else {
+                true
+            };
+            let met = covered
+                && passed.as_ref().is_none_or(|c| c.met)
                 && one_value.as_ref().is_none_or(|c| c.met)
                 && median_at_most.as_ref().is_none_or(|c| c.met);
             if met {
@@ -815,6 +864,11 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             pair_by,
             pair_coverage,
         } => {
+            if a == b || filter.narrow.group.is_some() {
+                return Err(CliError::Usage(
+                    "compare needs distinct --a and --b and cannot be narrowed with --group".into(),
+                ));
+            }
             let (rule, wanted) = match (require_better, require_not_worse) {
                 (Some(group), _) => (output::Rule::Better, Some(group)),
                 (None, group) => (output::Rule::NotWorse, group),
@@ -828,8 +882,14 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
                 }
             }
             let (store, _) = read()?;
-            let filter = FilterArgs::from(filter);
-            let runs = measurement_runs(&store, &filter)?;
+            let show_selection = filter.selection;
+            let filter = resolve_batch(&store, filter.into())?;
+            let runs = store.list(&filter_from(&filter)?)?;
+            let selection = selection::Selection {
+                filter: &filter,
+                runs: &runs,
+                include_failed,
+            };
             if let Some(key) = pair_by {
                 return compare_paired(
                     &runs,
@@ -839,6 +899,7 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
                     &key,
                     include_failed,
                     pair_coverage,
+                    show_selection.then_some(&selection),
                     rule,
                     wanted,
                 );
@@ -853,6 +914,15 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             let compared = summary::compare_groups(&observation, group_a, group_b)
                 .map_err(|error| not_comparable(error, group_a, group_b))?;
             let mut answer = output::comparison(&observation, group_a, group_b, &compared);
+            if show_selection {
+                selection.attach(
+                    &mut answer,
+                    std::slice::from_ref(&observation),
+                    &[a.clone(), b.clone()],
+                    &[],
+                )?;
+                verdict::compare(&mut answer, group_a, group_b, &compared);
+            }
             let Some(group) = wanted else {
                 return Ok(answer);
             };
@@ -964,6 +1034,7 @@ fn compare_paired(
     key: &str,
     include_failed: bool,
     coverage: bool,
+    selection: Option<&selection::Selection<'_>>,
     rule: output::Rule,
     wanted: Option<String>,
 ) -> Result<Answer, CliError> {
@@ -971,6 +1042,15 @@ fn compare_paired(
         .map_err(CliError::Usage)?;
     let paired = &analysis.test;
     let mut answer = output::paired(observation, key, a, b, &analysis, coverage);
+    if let Some(selected) = selection {
+        selected.attach(
+            &mut answer,
+            &[observation.to_string()],
+            &[a.into(), b.into()],
+            &[],
+        )?;
+        verdict::paired(&mut answer, a, b, &analysis);
+    }
     let Some(group) = wanted else {
         return Ok(answer);
     };
@@ -1048,18 +1128,18 @@ fn has_figures(group: &GroupSummary) -> bool {
         || group.texts.is_some()
 }
 
-/// The runs of one measurement. Summaries always need one measurement, which clap requires:
-/// observations of different measurements are not comparable.
-fn measurement_runs(store: &impl RunStore, filter: &FilterArgs) -> Result<Vec<Run>, CliError> {
-    let filter = resolve_batch(store, filter.clone())?;
-    Ok(store.list(&filter_from(&filter)?)?)
-}
-
 fn filter_from(args: &FilterArgs) -> Result<Filter, CliError> {
     let narrow = &args.narrow;
     let mut conditions = parse_conditions(&narrow.conditions)?;
     if let Some(batch) = &narrow.batch {
-        conditions.insert(ledgerbook::workflow::BATCH.to_string(), batch.clone());
+        if conditions
+            .insert(ledgerbook::workflow::BATCH.to_string(), batch.clone())
+            .is_some()
+        {
+            return Err(CliError::Usage(
+                "choose either --batch or --condition batch=...".into(),
+            ));
+        }
     }
     Ok(Filter {
         measurement: args.measurement.clone(),
@@ -1073,6 +1153,7 @@ fn filter_from(args: &FilterArgs) -> Result<Filter, CliError> {
 /// The filter with `--batch last` replaced by the batch of the newest run that the rest of the
 /// filter selects (the core's rule).
 fn resolve_batch(store: &impl RunStore, mut args: FilterArgs) -> Result<FilterArgs, CliError> {
+    filter_from(&args)?;
     if args.narrow.batch.as_deref() == Some("last") {
         let mut without = args.clone();
         without.narrow.batch = None;
