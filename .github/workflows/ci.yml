@@ -15,8 +15,21 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: ledgerbook/src
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: ledgerbook/src
+      - uses: actions/checkout@v4
+        with:
+          repository: chrysopoet/workroom
+          path: workroom/src
+      - uses: actions/checkout@v4
+        with:
+          repository: chrysopoet/sequester
+          path: sequester/src
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy

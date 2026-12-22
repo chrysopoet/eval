@@ -4296,7 +4296,11 @@ fn compare_paired_tests_the_differences_of_the_pairs_and_names_the_better_group(
     let text = stdout(&compared);
     assert_eq!(code(&compared), Some(0), "{text}");
     assert!(text.contains("paired by session: 7 pairs"), "{text}");
-    assert!(text.contains("difference of medians (b - a): 9"), "{text}");
+    assert!(
+        text.contains("median of paired differences (b - a): 9 ms"),
+        "{text}"
+    );
+    assert!(text.contains("7 differing, 0 tied"), "{text}");
     assert!(text.contains("verdict: fast is better"), "{text}");
 }
 
@@ -4307,6 +4311,37 @@ fn compare_paired_requirement_is_an_exit_code() {
     assert_eq!(code(&met), Some(0), "{}", stdout(&met));
     let unmet = compare_paired_with(&store, &["--require-better", "slow"], false);
     assert_eq!(code(&unmet), Some(3), "{}", stdout(&unmet));
+}
+
+#[test]
+fn paired_metadata_only_comes_from_eligible_rows() {
+    let store = Store::new("pair-scope");
+    for (group, better, completed) in [
+        ("other", "higher", true),
+        ("fast", "higher", false),
+        ("slow", "lower", true),
+        ("fast", "lower", true),
+    ] {
+        for i in 1..=6 {
+            let value = if group == "slow" { 2 } else { 1 };
+            let run = format!(
+                r#"{{"measurement":"cold-load","group":"{group}","observations":[{{"name":"prompt_ms","kind":"number","value":{value},"unit":"ms","better":"{better}"}},{{"name":"completed","kind":"flag","value":{completed}}}]}}"#
+            );
+            let result = store.run(&["record", "--condition", &format!("session={i}")], &run);
+            assert_eq!(code(&result), Some(0), "{}", stderr(&result));
+        }
+    }
+    let compared = compare_paired_with(&store, &[], true);
+    assert_eq!(json_of(&stdout(&compared))["better"], "fast");
+    let detailed = compare_paired_with(&store, &["--pair-coverage"], true);
+    let json = json_of(&stdout(&detailed));
+    assert_eq!(json["coverage"]["a"]["failed"], 6);
+    assert_eq!(json["coverage"]["b"]["failed"], 0);
+    assert_eq!(json["coverage"]["unit"], "ms");
+    assert_eq!(json["coverage"]["differing"], 6);
+    assert_eq!(json["coverage"]["tied"], 0);
+    let mixed = compare_paired_with(&store, &["--include-failed"], true);
+    assert_eq!(code(&mixed), Some(2), "{}", stdout(&mixed));
 }
 
 #[test]

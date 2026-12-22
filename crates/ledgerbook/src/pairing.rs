@@ -2,7 +2,7 @@
 //! one condition, and the differences of the pairs are tested. Pairing removes what the runs share
 //! under that condition, such as one session or one case, from the noise of the comparison.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::domain::{Direction, Run, Value};
 use crate::summary::{spread, Side, SIGNIFICANCE};
@@ -85,6 +85,115 @@ fn failed(run: &Run) -> bool {
 /// n differing pairs the smallest p-value is 2 / 2^n, which is above 0.05 for n below 6, so with
 /// fewer the test can show nothing and a comparison refuses (ADR 3e7w).
 pub const MIN_DIFFERING: usize = 6;
+
+/// Exclusions for one group, counted in the order shown.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Exclusions {
+    /// Failed runs removed by the failure policy.
+    pub failed: usize,
+    /// Remaining runs without the pairing condition.
+    pub missing_key: usize,
+    /// Keyed runs without the requested observation.
+    pub missing_observation: usize,
+    /// Distinct usable keys absent from the other side.
+    pub unmatched: usize,
+}
+
+/// A checked comparison, including the observations that did not contribute.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Analysis {
+    /// The signed-rank result for matched cases.
+    pub test: Paired,
+    /// The common unit of the paired differences.
+    pub unit: String,
+    /// Direction shared by the selected observations.
+    pub direction: Direction,
+    /// Matched cases with a nonzero difference.
+    pub differing: usize,
+    /// Exclusions from the first group.
+    pub a: Exclusions,
+    /// Exclusions from the second group.
+    pub b: Exclusions,
+}
+
+/// Validate the selected numeric observations and require enough differing pairs
+/// for the exact test to have a chance to detect a difference.
+pub fn analyse(
+    runs: &[Run],
+    observation: &str,
+    a: &str,
+    b: &str,
+    key: &str,
+    include_failed: bool,
+) -> Result<Analysis, String> {
+    if a == b {
+        return Err(format!(
+            "choose two different groups instead of '{a}' twice"
+        ));
+    }
+    let mut metadata = None;
+    let mut excluded = [Exclusions::default(), Exclusions::default()];
+    let mut keys = [BTreeSet::new(), BTreeSet::new()];
+    for (side, group) in [a, b].into_iter().enumerate() {
+        let mut selected = runs
+            .iter()
+            .filter(|r| r.data.group.as_deref() == Some(group))
+            .peekable();
+        if selected.peek().is_none() {
+            return Err(format!("unknown group '{group}' in the selection"));
+        }
+        let counts = &mut excluded[side];
+        for run in selected {
+            if !include_failed && failed(run) {
+                counts.failed += 1;
+                continue;
+            }
+            let Some(case) = run.data.conditions.get(key) else {
+                counts.missing_key += 1;
+                continue;
+            };
+            let Some(found) = run.data.observations.iter().find(|o| o.name == observation) else {
+                counts.missing_observation += 1;
+                continue;
+            };
+            let Value::Number { unit, better, .. } = &found.value else {
+                return Err(format!(
+                    "'{observation}' must be numeric in group '{group}'"
+                ));
+            };
+            if metadata.is_some_and(|prior| prior != (unit, *better)) {
+                return Err(format!(
+                    "'{observation}' has inconsistent units or directions in '{a}' and '{b}'"
+                ));
+            }
+            metadata = Some((unit, *better));
+            keys[side].insert(case);
+        }
+    }
+    let matched = pairs(runs, observation, a, b, key, include_failed);
+    if matched.is_empty() {
+        return Err(format!(
+            "no shared usable '{key}' for '{observation}' in '{a}' and '{b}'"
+        ));
+    }
+    for (counts, values) in excluded.iter_mut().zip(keys) {
+        counts.unmatched = values.len() - matched.len();
+    }
+    let differing = differing(&matched);
+    if differing < MIN_DIFFERING {
+        return Err(format!("only {differing} pairs of '{a}' and '{b}' by '{key}' differ for '{observation}'; the paired test needs at least {MIN_DIFFERING}"));
+    }
+    let (unit, direction) = metadata.ok_or("no numeric observations")?;
+    let [a, b] = excluded;
+    Ok(Analysis {
+        test: compare_pairs(&matched, direction).ok_or("no matched pairs")?,
+        unit: unit.clone(),
+        direction,
+        differing,
+        a,
+        b,
+    })
+}
 
 /// How many of the pairs have two different values.
 pub fn differing(pairs: &[(String, f64, f64)]) -> usize {

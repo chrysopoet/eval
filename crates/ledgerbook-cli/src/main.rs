@@ -285,6 +285,9 @@ enum Command {
         /// Numbers only; not with --tolerance.
         #[arg(long, value_name = "KEY", conflicts_with = "tolerance")]
         pair_by: Option<String>,
+        /// Include per-group exclusions and the difference unit in paired JSON.
+        #[arg(long, requires = "pair_by")]
+        pair_coverage: bool,
     },
 }
 
@@ -743,6 +746,7 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             require_not_worse,
             tolerance,
             pair_by,
+            pair_coverage,
         } => {
             let (rule, wanted) = match (require_better, require_not_worse) {
                 (Some(group), _) => (output::Rule::Better, Some(group)),
@@ -759,7 +763,6 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             let store = open()?;
             let filter = FilterArgs::from(filter);
             let runs = measurement_runs(&store, &filter)?;
-            summary::check_comparable(&runs, &observation)?;
             if let Some(key) = pair_by {
                 return compare_paired(
                     &runs,
@@ -768,10 +771,12 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
                     &b,
                     &key,
                     include_failed,
+                    pair_coverage,
                     rule,
                     wanted,
                 );
             }
+            summary::check_comparable(&runs, &observation)?;
             let groups = summary::summarise(&runs, &observation, which_runs(include_failed))?;
             if groups.is_empty() {
                 explain_empty(&store, &filter, Some(&observation))?;
@@ -838,37 +843,14 @@ fn compare_paired(
     b: &str,
     key: &str,
     include_failed: bool,
+    coverage: bool,
     rule: output::Rule,
     wanted: Option<String>,
 ) -> Result<Answer, CliError> {
-    let direction = runs
-        .iter()
-        .flat_map(|run| run.data.observations.iter())
-        .find_map(|o| match &o.value {
-            ledgerbook::domain::Value::Number { better, .. } if o.name == observation => {
-                Some(*better)
-            }
-            _ => None,
-        })
-        .ok_or_else(|| {
-            CliError::Usage(format!(
-                "'{observation}' is not a number in these runs, so it cannot be paired"
-            ))
-        })?;
-    let pairs = ledgerbook::pairing::pairs(runs, observation, a, b, key, include_failed);
-    let differing = ledgerbook::pairing::differing(&pairs);
-    if differing < ledgerbook::pairing::MIN_DIFFERING {
-        return Err(CliError::Usage(format!(
-            "only {differing} pairs of '{a}' and '{b}' by '{key}' differ for '{observation}'; the paired test needs at least {}",
-            ledgerbook::pairing::MIN_DIFFERING
-        )));
-    }
-    let paired = ledgerbook::pairing::compare_pairs(&pairs, direction).ok_or_else(|| {
-        CliError::Usage(format!(
-            "no run of '{a}' and of '{b}' shares a value of '{key}' for '{observation}'"
-        ))
-    })?;
-    let mut answer = output::paired(observation, key, a, b, &paired);
+    let analysis = ledgerbook::pairing::analyse(runs, observation, a, b, key, include_failed)
+        .map_err(CliError::Usage)?;
+    let paired = &analysis.test;
+    let mut answer = output::paired(observation, key, a, b, &analysis, coverage);
     let Some(group) = wanted else {
         return Ok(answer);
     };

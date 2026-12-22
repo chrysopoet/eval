@@ -14,7 +14,7 @@ use crate::error::CODES;
 /// the observations a spec run records.
 pub fn document() -> Json {
     let nullable = |schema: Json| json!({ "anyOf": [{ "type": "null" }, schema] });
-    json!({
+    let mut document = json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "ledgerbook JSON interface",
         "description": "Every input and every --json output. input.run is the run that record reads and that the command of run prints; input.spec is the spec that spec check and spec run read; each is complete in itself. Each output schema lives under outputs, by command; its definitions are in $defs. observations lists what a spec run records with every run.",
@@ -110,7 +110,32 @@ pub fn document() -> Json {
             "spec_run": { "$ref": "#/$defs/spec_run" },
             "error": { "$ref": "#/$defs/error" },
         },
-    })
+    });
+    let count = json!({"type": "integer", "minimum": 0});
+    let exclusions = json!({
+        "type": "object", "additionalProperties": false,
+        "required": ["failed", "missing_key", "missing_observation", "unmatched_keys"],
+        "properties": {
+            "failed": count, "missing_key": count,
+            "missing_observation": count, "unmatched_keys": count,
+        },
+    });
+    let mut covered = document["outputs"]["compare_paired"].clone();
+    covered["required"]
+        .as_array_mut()
+        .expect("paired fields")
+        .push(json!("coverage"));
+    covered["properties"]["coverage"] = json!({
+        "description": "With --pair-coverage, exclusions count runs except unmatched_keys, which counts distinct cases.",
+        "type": "object", "additionalProperties": false,
+        "required": ["unit", "differing", "tied", "a", "b"],
+        "properties": {
+            "unit": {"type": "string"}, "differing": count, "tied": count,
+            "a": exclusions, "b": exclusions,
+        },
+    });
+    document["outputs"]["compare_paired_coverage"] = covered;
+    document
 }
 
 /// The `required` field of a comparison (ADR j3at): what `--require-better` asked for, or null.

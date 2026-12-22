@@ -76,7 +76,6 @@ fn golden_path() -> String {
 #[cfg(unix)]
 #[test]
 fn the_golden_path_of_the_main_readme_runs() {
-    use std::os::unix::fs::PermissionsExt;
     use std::process::{Command, Stdio};
 
     let root = std::env::temp_dir().join(format!("ledgerbook-golden-path-{}", std::process::id()));
@@ -86,23 +85,10 @@ fn the_golden_path_of_the_main_readme_runs() {
     let root = fs::canonicalize(&root).unwrap();
     let (home, project) = (root.join("home"), root.join("project"));
 
-    // The command of the example: it prints one run, as the README says every measurement does.
-    let script = project.join("bench.sh");
-    fs::write(
-        &script,
-        "#!/bin/sh\nprintf '%s' '{\"measurement\":\"cold-load\",\"observations\":[{\"name\":\"prompt_ms\",\"kind\":\"number\",\"value\":8944,\"unit\":\"ms\",\"better\":\"lower\"}]}'\n",
-    )
-    .unwrap();
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-
     // `ledgerbook` is on the PATH, as the README's last section makes it.
     let binary = Path::new(env!("CARGO_BIN_EXE_ledgerbook"));
     let bin_dir = binary.parent().expect("the binary's directory");
-    let path = format!(
-        "{}:{}",
-        bin_dir.display(),
-        std::env::var("PATH").unwrap_or_default()
-    );
+    let path = format!("{}:/usr/bin:/bin", bin_dir.display());
 
     let run = |script: &str| {
         Command::new("sh")
