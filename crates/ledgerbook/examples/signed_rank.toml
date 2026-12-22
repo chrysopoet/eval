@@ -1,0 +1,12 @@
+spec = 1
+measurement = "ledgerbook-signed-rank"
+setup = ["cargo", "build", "--release", "-p", "ledgerbook", "--example", "signed_rank"]
+command = ["target/release/examples/signed_rank", "{pairs}"]
+group = "{pairs}-pairs"
+output = "none"
+repeat = 3
+order = "interleaved"
+timeout = "5s"
+
+[grid]
+pairs = [32, 128, 256, 512]
