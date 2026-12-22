@@ -200,15 +200,6 @@ Expose effect, direction, unit, method, sample sizes, uncertainty, decision reas
 '''
 
 [[item]]
-id = "pair-cost"
-horizon = "later"
-title = "Bound the work of the exact signed-rank calculation"
-adr = ["3e7w"]
-design = '''
-The distribution grows with the sum of doubled ranks. Measure representative sizes through ledgerbook before setting limits. Check allocation arithmetic and reject unsupported sizes predictably before allocation. Test ties, zeros and the accepted boundary against reference cases. Keep exact results identified accurately.
-'''
-
-[[item]]
 id = "spec-preview"
 horizon = "later"
 title = "Show what a selected spec will execute and bind it to the worker"
