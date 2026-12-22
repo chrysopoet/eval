@@ -1,0 +1,141 @@
+//! Preview on a read snapshot. Re-resolve the same request under a SQLite write transaction.
+use crate::{
+    confirmed, filter_from, inspection_file, output, resolve_batch, Answer, CliError, FilterArgs,
+    NarrowArgs, RunId, RunStore, SqliteStore,
+};
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+#[derive(clap::Args)]
+pub struct Scope {
+    /// Explicit run IDs, combined with the selected batch and deduplicated.
+    #[arg(value_name = "RUN")]
+    ids: Vec<i64>,
+    /// Batch ID or last, resolved for this measurement.
+    #[arg(long)]
+    batch: Option<String>,
+    /// Limit both explicit IDs and batch selection. An ID outside this measurement is refused.
+    #[arg(long)]
+    measurement: Option<String>,
+    /// Inspect the selection without changing the store.
+    #[arg(long, conflicts_with = "expect")]
+    dry_run: bool,
+    /// Require the same operation and selection as a saved --json --dry-run result.
+    #[arg(long, value_name = "FILE")]
+    expect: Option<PathBuf>,
+}
+
+pub enum Action {
+    Tag(String, bool),
+    Remove { yes: bool, unattended: bool },
+}
+
+impl Scope {
+    fn selection(
+        &self,
+        store: &SqliteStore,
+        path: &Path,
+        action: &Action,
+    ) -> Result<(Vec<RunId>, Value), CliError> {
+        let filter = resolve_batch(
+            store,
+            FilterArgs {
+                measurement: self.measurement.clone(),
+                narrow: NarrowArgs {
+                    batch: self.batch.clone(),
+                    ..NarrowArgs::default()
+                },
+            },
+        )?;
+        let mut ids: BTreeSet<_> = self.ids.iter().copied().map(RunId).collect();
+        let mut measurements = BTreeSet::new();
+        for id in &ids {
+            let name = store.get(*id)?.data.measurement;
+            if self.measurement.as_ref().is_some_and(|m| *m != name) {
+                return Err(CliError::Usage(format!(
+                    "run {} is outside --measurement",
+                    id.0
+                )));
+            }
+            measurements.insert(name);
+        }
+        if filter.narrow.batch.is_some() {
+            let runs = store.list(&filter_from(&filter)?)?;
+            if runs.is_empty() {
+                return Err(CliError::NoBatch);
+            }
+            for run in runs {
+                ids.insert(run.id);
+                measurements.insert(run.data.measurement);
+            }
+        }
+        if ids.is_empty() {
+            return Err(CliError::Usage(
+                "name the runs: their ids, or --batch".into(),
+            ));
+        }
+        let (operation, tag) = match action {
+            Action::Tag(tag, remove) => (if *remove { "untag" } else { "tag" }, Some(tag)),
+            Action::Remove { .. } => ("rm", None),
+        };
+        let document = json!({"operation":operation,"tag":tag,"store":path,"batch":filter.narrow.batch,
+            "measurement":self.measurement,"measurements":measurements,"count":ids.len(),"ids":ids.iter().map(|id|id.0).collect::<Vec<_>>()});
+        Ok((ids.into_iter().collect(), document))
+    }
+
+    pub fn execute(self, db: Option<&Path>, action: Action) -> Result<Answer, CliError> {
+        let (file, _hold) = inspection_file(db)?;
+        let path = std::fs::canonicalize(file)?;
+        let (ids, preview) = self.selection(&SqliteStore::inspect(&path)?, &path, &action)?;
+        if self.dry_run {
+            return Ok(Answer {
+                text: format!(
+                    "{} {} runs in {} batch={} measurements={} ids={} tag={}\n",
+                    preview["operation"],
+                    ids.len(),
+                    path.display(),
+                    preview["batch"],
+                    preview["measurements"],
+                    preview["ids"],
+                    preview["tag"]
+                ),
+                json: preview,
+            });
+        }
+        let stale =
+            || CliError::Usage("selection changed. Review a new --dry-run before retrying".into());
+        if let Some(expected) = &self.expect {
+            let saved: Value = serde_json::from_slice(&std::fs::read(expected)?)
+                .map_err(|_| CliError::Usage("expected a JSON dry run".into()))?;
+            if saved != preview {
+                return Err(stale());
+            }
+        }
+        if let Action::Remove {
+            yes: false,
+            unattended,
+        } = action
+        {
+            if unattended || !confirmed(ids.len())? {
+                return Err(CliError::NotConfirmed);
+            }
+        }
+        SqliteStore::open(&path)?.reviewed_write(|store| {
+            if self.selection(store, &path, &action)?.1 != preview {
+                return Err(stale());
+            }
+            match action {
+                Action::Tag(tag, remove) => {
+                    let changed = if remove {
+                        store.untag(&ids, &tag)?
+                    } else {
+                        store.tag(&ids, &tag)?
+                    };
+                    Ok(output::tagged(&tag, remove, ids.len(), changed))
+                }
+                Action::Remove { .. } => Ok(output::removed(store.delete(&ids)?)),
+            }
+        })
+    }
+}

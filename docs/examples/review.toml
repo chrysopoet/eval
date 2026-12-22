@@ -1,0 +1,12 @@
+spec = 1
+measurement = "review-demo"
+command = ["sh", "-c", "if test '{variant}' = slow; then sleep 0.05; fi"]
+group = "{variant}"
+order = "interleaved"
+output = "none"
+timeout = "2s"
+repeat = 1
+
+[grid]
+case = [1, 2, 3, 4, 5, 6, 7]
+variant = ["fast", "slow"]

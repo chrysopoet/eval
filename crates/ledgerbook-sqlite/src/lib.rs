@@ -64,6 +64,20 @@ pub struct SqliteStore {
 }
 
 impl SqliteStore {
+    /// Recheck a preview and publish the selected changes with no intervening writer.
+    /// The connection is consumed so a refusal or unwind rolls back on close.
+    pub fn reviewed_write<T, E: From<StoreError>>(
+        mut self,
+        work: impl FnOnce(&mut Self) -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.conn
+            .execute_batch("BEGIN IMMEDIATE")
+            .map_err(unreachable)?;
+        let value = work(&mut self)?;
+        self.conn.execute_batch("COMMIT").map_err(unreachable)?;
+        Ok(value)
+    }
+
     /// Reserve an execution identity before launching any work. The runner's shuffle seed
     /// stays unchanged on collision. Reservations survive empty runs and later deletion.
     pub fn reserve_batch(
@@ -325,7 +339,7 @@ impl RunStore for SqliteStore {
     }
 
     fn delete(&mut self, ids: &[RunId]) -> Result<usize, StoreError> {
-        let tx = self.conn.transaction().map_err(unreachable)?;
+        let tx = self.conn.savepoint().map_err(unreachable)?;
         check_all(&tx, ids)?;
         let mut removed = 0;
         for id in ids {
@@ -340,7 +354,7 @@ impl RunStore for SqliteStore {
     }
 
     fn tag(&mut self, ids: &[RunId], tag: &str) -> Result<usize, StoreError> {
-        let tx = self.conn.transaction().map_err(unreachable)?;
+        let tx = self.conn.savepoint().map_err(unreachable)?;
         check_all(&tx, ids)?;
         let mut added = 0;
         for id in ids {
@@ -356,7 +370,7 @@ impl RunStore for SqliteStore {
     }
 
     fn untag(&mut self, ids: &[RunId], tag: &str) -> Result<usize, StoreError> {
-        let tx = self.conn.transaction().map_err(unreachable)?;
+        let tx = self.conn.savepoint().map_err(unreachable)?;
         let mut taken = 0;
         for id in ids {
             taken += tx
@@ -429,6 +443,24 @@ mod tests {
     #[test]
     fn the_sqlite_store_passes_the_store_contract() {
         run_store_contract(&mut SqliteStore::in_memory().unwrap());
+    }
+
+    #[test]
+    fn refusal_after_a_reviewed_write_rolls_back_the_whole_transaction() {
+        let path =
+            std::env::temp_dir().join(format!("ledgerbook-review-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut store = SqliteStore::open(&path).unwrap();
+        let id = store
+            .insert(ledgerbook_testkit::number_run("m", None, 1.0))
+            .unwrap();
+        let result: Result<(), StoreError> = store.reviewed_write(|store| {
+            store.delete(&[id])?;
+            Err(StoreError::NotFound(id))
+        });
+        assert!(result.is_err());
+        assert!(SqliteStore::inspect(&path).unwrap().get(id).is_ok());
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

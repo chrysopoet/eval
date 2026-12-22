@@ -78,6 +78,9 @@
               "description": "For people; its wording may change.",
               "type": "string"
             },
+            "recovery": {
+              "type": "string"
+            },
             "workspaces": {
               "description": "Registered workspaces holding this batch, only on a local miss.",
               "items": {
@@ -1001,6 +1004,14 @@
         "not_completed": {
           "type": "integer"
         },
+        "progress_tail": {
+          "items": {
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "maxItems": 16,
+          "type": "array"
+        },
         "runs": {
           "items": {
             "additionalProperties": false,
@@ -1035,7 +1046,1301 @@
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "commands": {
+    "compare": {
+      "arguments": [
+        {
+          "conflicts": [],
+          "flag": "--observation",
+          "help": "The observation to compare",
+          "id": "observation",
+          "repeatable": false,
+          "required": true,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--a",
+          "help": "The baseline group",
+          "id": "a",
+          "repeatable": false,
+          "required": true,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--b",
+          "help": "The group to compare with the baseline",
+          "id": "b",
+          "repeatable": false,
+          "required": true,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--selection",
+          "help": "Include resolved filters and per-group evidence counts in the result",
+          "id": "selection",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--measurement",
+          "help": "The measurement whose runs are read",
+          "id": "measurement",
+          "repeatable": false,
+          "required": true,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--group",
+          "help": "Only runs in this group",
+          "id": "group",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--condition",
+          "help": "Only runs with this condition, as KEY=VALUE. Can be repeated",
+          "id": "conditions",
+          "repeatable": true,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--batch",
+          "help": "Only runs of one batch (one `spec run`): its id, or `last` for the batch of the measurement's newest run",
+          "id": "batch",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--without-tag",
+          "help": "Leave out runs that carry this tag. Can be repeated",
+          "id": "without_tags",
+          "repeatable": true,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--include-failed",
+          "help": "Read every run, including those that failed (`completed` false). Without it, failed runs are left out of every observation but `completed`, and each group says how many (`not_completed`)",
+          "id": "include_failed",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--require-better",
+          "help": "Exit 3 unless the verdict names this group, one of --a and --b, as better: for numbers and predictions the better side, when the difference is beyond the noise; for flags the side with the larger share of true, when p is at most 0.05. The comparison is printed either way; a verdict within the noise is not met",
+          "id": "require_better",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [
+            "require_better"
+          ],
+          "flag": "--require-not-worse",
+          "help": "Exit 3 only when the verdict names the other group, of --a and --b, as better: this group may be better or within the noise. For a check that a change made nothing worse. The comparison is printed either way",
+          "id": "require_not_worse",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--tolerance",
+          "help": "With --require-not-worse only: the check is still met when the other group is better, if this group's median is worse by at most PERCENT of the other's median, in the observation's direction. A number above 0. Not for flags (`no_tolerance`)",
+          "id": "tolerance",
+          "repeatable": false,
+          "required": false,
+          "type": "percent"
+        },
+        {
+          "conflicts": [
+            "tolerance"
+          ],
+          "flag": "--pair-by",
+          "help": "Pair the runs of the two groups by the value of this condition, and test the differences of the pairs (signed-rank test), instead of comparing the groups as two samples. Numbers only; not with --tolerance",
+          "id": "pair_by",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--pair-coverage",
+          "help": "Include per-group exclusions and the difference unit in paired JSON",
+          "id": "pair_coverage",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--db",
+          "help": "The store file. By default: ~/.chrysopoet/workspaces/<workspace>/ledgerbook/ledgerbook.db, for the workspace this directory belongs to. Create a workspace with `workroom init`",
+          "id": "db",
+          "repeatable": false,
+          "required": false,
+          "type": "path"
+        },
+        {
+          "conflicts": [],
+          "flag": "--json",
+          "help": "Print the result, or the error, as JSON",
+          "id": "json",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--non-interactive",
+          "help": "Refuse any operation requiring terminal confirmation unless --yes was supplied",
+          "id": "non_interactive",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        }
+      ],
+      "constraints": [
+        "distinct --a and --b, no --group",
+        "--tolerance requires --require-not-worse",
+        "--pair-coverage requires --pair-by"
+      ],
+      "effect": "Compare two groups of one observation, and say whether the difference is noise",
+      "outputs": [
+        "compare",
+        "compare_paired",
+        "compare_paired_coverage"
+      ],
+      "prompt": null,
+      "writes": false
+    },
+    "list": {
+      "arguments": [
+        {
+          "conflicts": [],
+          "flag": "--measurement",
+          "help": "Only runs of this measurement",
+          "id": "measurement",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--group",
+          "help": "Only runs in this group",
+          "id": "group",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--condition",
+          "help": "Only runs with this condition, as KEY=VALUE. Can be repeated",
+          "id": "conditions",
+          "repeatable": true,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--batch",
+          "help": "Only runs of one batch (one `spec run`): its id, or `last` for the batch of the measurement's newest run",
+          "id": "batch",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--without-tag",
+          "help": "Leave out runs that carry this tag. Can be repeated",
+          "id": "without_tags",
+          "repeatable": true,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--limit",
+          "help": "List at most this many runs: the newest that match, oldest first",
+          "id": "limit",
+          "repeatable": false,
+          "required": false,
+          "type": "integer"
+        },
+        {
+          "conflicts": [
+            "limit"
+          ],
+          "flag": "--all",
+          "help": "List every run that matches, however many there are. All of them are held in memory",
+          "id": "all",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--db",
+          "help": "The store file. By default: ~/.chrysopoet/workspaces/<workspace>/ledgerbook/ledgerbook.db, for the workspace this directory belongs to. Create a workspace with `workroom init`",
+          "id": "db",
+          "repeatable": false,
+          "required": false,
+          "type": "path"
+        },
+        {
+          "conflicts": [],
+          "flag": "--json",
+          "help": "Print the result, or the error, as JSON",
+          "id": "json",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--non-interactive",
+          "help": "Refuse any operation requiring terminal confirmation unless --yes was supplied",
+          "id": "non_interactive",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        }
+      ],
+      "constraints": [],
+      "effect": "List runs, the newest 1000 unless --limit or --all says otherwise",
+      "outputs": [
+        "list"
+      ],
+      "prompt": null,
+      "writes": false
+    },
+    "measurement list": {
+      "arguments": [
+        {
+          "conflicts": [],
+          "flag": "--compact",
+          "help": "Omit individual batch rows and keep the count and last ID",
+          "id": "compact",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--measurement",
+          "help": "Only runs of this measurement",
+          "id": "measurement",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--group",
+          "help": "Only runs in this group",
+          "id": "group",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--condition",
+          "help": "Only runs with this condition, as KEY=VALUE. Can be repeated",
+          "id": "conditions",
+          "repeatable": true,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--batch",
+          "help": "Only runs of one batch (one `spec run`): its id, or `last` for the batch of the measurement's newest run",
+          "id": "batch",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--without-tag",
+          "help": "Leave out runs that carry this tag. Can be repeated",
+          "id": "without_tags",
+          "repeatable": true,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--db",
+          "help": "The store file. By default: ~/.chrysopoet/workspaces/<workspace>/ledgerbook/ledgerbook.db, for the workspace this directory belongs to. Create a workspace with `workroom init`",
+          "id": "db",
+          "repeatable": false,
+          "required": false,
+          "type": "path"
+        },
+        {
+          "conflicts": [],
+          "flag": "--json",
+          "help": "Print the result, or the error, as JSON",
+          "id": "json",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--non-interactive",
+          "help": "Refuse any operation requiring terminal confirmation unless --yes was supplied",
+          "id": "non_interactive",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        }
+      ],
+      "constraints": [],
+      "effect": "One entry per measurement: its runs, when they were recorded, its groups, its batches and its observations, with kind and unit",
+      "outputs": [
+        "measurement_list"
+      ],
+      "prompt": null,
+      "writes": false
+    },
+    "record": {
+      "arguments": [
+        {
+          "conflicts": [],
+          "flag": "--file",
+          "help": "The JSON file with the run. Standard input when omitted",
+          "id": "file",
+          "repeatable": false,
+          "required": false,
+          "type": "path"
+        },
+        {
+          "conflicts": [],
+          "flag": "--condition",
+          "help": "A condition as KEY=VALUE. It overrides the run's own conditions",
+          "id": "conditions",
+          "repeatable": true,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--db",
+          "help": "The store file. By default: ~/.chrysopoet/workspaces/<workspace>/ledgerbook/ledgerbook.db, for the workspace this directory belongs to. Create a workspace with `workroom init`",
+          "id": "db",
+          "repeatable": false,
+          "required": false,
+          "type": "path"
+        },
+        {
+          "conflicts": [],
+          "flag": "--json",
+          "help": "Print the result, or the error, as JSON",
+          "id": "json",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--non-interactive",
+          "help": "Refuse any operation requiring terminal confirmation unless --yes was supplied",
+          "id": "non_interactive",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        }
+      ],
+      "constraints": [],
+      "effect": "Record one run from JSON, read from a file or from standard input",
+      "outputs": [
+        "record"
+      ],
+      "prompt": null,
+      "writes": true
+    },
+    "report": {
+      "arguments": [
+        {
+          "conflicts": [],
+          "flag": "--observation",
+          "help": "The observation to report",
+          "id": "observation",
+          "repeatable": false,
+          "required": true,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--baseline",
+          "help": "The group the others are compared with",
+          "id": "baseline",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--markdown",
+          "help": "Print the table as Markdown, ready for a document",
+          "id": "markdown",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--selection",
+          "help": "Include resolved filters and per-group evidence counts in the result",
+          "id": "selection",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--measurement",
+          "help": "The measurement whose runs are read",
+          "id": "measurement",
+          "repeatable": false,
+          "required": true,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--group",
+          "help": "Only runs in this group",
+          "id": "group",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--condition",
+          "help": "Only runs with this condition, as KEY=VALUE. Can be repeated",
+          "id": "conditions",
+          "repeatable": true,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--batch",
+          "help": "Only runs of one batch (one `spec run`): its id, or `last` for the batch of the measurement's newest run",
+          "id": "batch",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--without-tag",
+          "help": "Leave out runs that carry this tag. Can be repeated",
+          "id": "without_tags",
+          "repeatable": true,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--include-failed",
+          "help": "Read every run, including those that failed (`completed` false)",
+          "id": "include_failed",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--db",
+          "help": "The store file. By default: ~/.chrysopoet/workspaces/<workspace>/ledgerbook/ledgerbook.db, for the workspace this directory belongs to. Create a workspace with `workroom init`",
+          "id": "db",
+          "repeatable": false,
+          "required": false,
+          "type": "path"
+        },
+        {
+          "conflicts": [],
+          "flag": "--json",
+          "help": "Print the result, or the error, as JSON",
+          "id": "json",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--non-interactive",
+          "help": "Refuse any operation requiring terminal confirmation unless --yes was supplied",
+          "id": "non_interactive",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        }
+      ],
+      "constraints": [],
+      "effect": "A table of one observation, one row per group, against a baseline",
+      "outputs": [
+        "report"
+      ],
+      "prompt": null,
+      "writes": false
+    },
+    "rm": {
+      "arguments": [
+        {
+          "conflicts": [],
+          "flag": null,
+          "help": "Explicit run IDs, combined with the selected batch and deduplicated",
+          "id": "ids",
+          "repeatable": true,
+          "required": false,
+          "type": "integer"
+        },
+        {
+          "conflicts": [],
+          "flag": "--batch",
+          "help": "Batch ID or last, resolved for this measurement",
+          "id": "batch",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--measurement",
+          "help": "Limit both explicit IDs and batch selection. An ID outside this measurement is refused",
+          "id": "measurement",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [
+            "expect"
+          ],
+          "flag": "--dry-run",
+          "help": "Inspect the selection without changing the store",
+          "id": "dry_run",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--expect",
+          "help": "Require the same operation and selection as a saved --json --dry-run result",
+          "id": "expect",
+          "repeatable": false,
+          "required": false,
+          "type": "path"
+        },
+        {
+          "conflicts": [],
+          "flag": "--yes",
+          "help": "Remove without asking",
+          "id": "yes",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--db",
+          "help": "The store file. By default: ~/.chrysopoet/workspaces/<workspace>/ledgerbook/ledgerbook.db, for the workspace this directory belongs to. Create a workspace with `workroom init`",
+          "id": "db",
+          "repeatable": false,
+          "required": false,
+          "type": "path"
+        },
+        {
+          "conflicts": [],
+          "flag": "--json",
+          "help": "Print the result, or the error, as JSON",
+          "id": "json",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--non-interactive",
+          "help": "Refuse any operation requiring terminal confirmation unless --yes was supplied",
+          "id": "non_interactive",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        }
+      ],
+      "constraints": [
+        "IDs or --batch required",
+        "--measurement applies to both"
+      ],
+      "effect": "Remove runs, by id or by batch",
+      "outputs": [
+        "rm",
+        "mutation_preview"
+      ],
+      "prompt": "Type the count on a terminal or pass --yes. Dry runs skip confirmation.",
+      "writes": true
+    },
+    "run": {
+      "arguments": [
+        {
+          "conflicts": [],
+          "flag": "--condition",
+          "help": "A condition as KEY=VALUE. It overrides the run's own conditions",
+          "id": "conditions",
+          "repeatable": true,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": null,
+          "help": "The program and its arguments",
+          "id": "command",
+          "repeatable": true,
+          "required": true,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--db",
+          "help": "The store file. By default: ~/.chrysopoet/workspaces/<workspace>/ledgerbook/ledgerbook.db, for the workspace this directory belongs to. Create a workspace with `workroom init`",
+          "id": "db",
+          "repeatable": false,
+          "required": false,
+          "type": "path"
+        },
+        {
+          "conflicts": [],
+          "flag": "--json",
+          "help": "Print the result, or the error, as JSON",
+          "id": "json",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--non-interactive",
+          "help": "Refuse any operation requiring terminal confirmation unless --yes was supplied",
+          "id": "non_interactive",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        }
+      ],
+      "constraints": [],
+      "effect": "Run a command that prints one run as JSON, and record that run",
+      "outputs": [
+        "run"
+      ],
+      "prompt": null,
+      "writes": true
+    },
+    "schema": {
+      "arguments": [
+        {
+          "conflicts": [],
+          "flag": "--db",
+          "help": "The store file. By default: ~/.chrysopoet/workspaces/<workspace>/ledgerbook/ledgerbook.db, for the workspace this directory belongs to. Create a workspace with `workroom init`",
+          "id": "db",
+          "repeatable": false,
+          "required": false,
+          "type": "path"
+        },
+        {
+          "conflicts": [],
+          "flag": "--json",
+          "help": "Print the result, or the error, as JSON",
+          "id": "json",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--non-interactive",
+          "help": "Refuse any operation requiring terminal confirmation unless --yes was supplied",
+          "id": "non_interactive",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        }
+      ],
+      "constraints": [],
+      "effect": "Print the JSON Schema of every input and every --json output, and the error codes",
+      "outputs": [
+        "document"
+      ],
+      "prompt": null,
+      "writes": false
+    },
+    "show": {
+      "arguments": [
+        {
+          "conflicts": [],
+          "flag": null,
+          "help": "The run's id, as `record` and `list` print it",
+          "id": "id",
+          "repeatable": false,
+          "required": true,
+          "type": "integer"
+        },
+        {
+          "conflicts": [],
+          "flag": "--db",
+          "help": "The store file. By default: ~/.chrysopoet/workspaces/<workspace>/ledgerbook/ledgerbook.db, for the workspace this directory belongs to. Create a workspace with `workroom init`",
+          "id": "db",
+          "repeatable": false,
+          "required": false,
+          "type": "path"
+        },
+        {
+          "conflicts": [],
+          "flag": "--json",
+          "help": "Print the result, or the error, as JSON",
+          "id": "json",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--non-interactive",
+          "help": "Refuse any operation requiring terminal confirmation unless --yes was supplied",
+          "id": "non_interactive",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        }
+      ],
+      "constraints": [],
+      "effect": "Show one run",
+      "outputs": [
+        "show"
+      ],
+      "prompt": null,
+      "writes": false
+    },
+    "spec check": {
+      "arguments": [
+        {
+          "conflicts": [],
+          "flag": null,
+          "help": "The spec file (TOML)",
+          "id": "file",
+          "repeatable": false,
+          "required": true,
+          "type": "path"
+        },
+        {
+          "conflicts": [],
+          "flag": "--cell",
+          "help": "Only the cell named NAME, its group, with its whole grid of repeats. Repeatable. A name no cell has is refused, and the error lists the names there are",
+          "id": "cell",
+          "repeatable": true,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--db",
+          "help": "The store file. By default: ~/.chrysopoet/workspaces/<workspace>/ledgerbook/ledgerbook.db, for the workspace this directory belongs to. Create a workspace with `workroom init`",
+          "id": "db",
+          "repeatable": false,
+          "required": false,
+          "type": "path"
+        },
+        {
+          "conflicts": [],
+          "flag": "--json",
+          "help": "Print the result, or the error, as JSON",
+          "id": "json",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--non-interactive",
+          "help": "Refuse any operation requiring terminal confirmation unless --yes was supplied",
+          "id": "non_interactive",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        }
+      ],
+      "constraints": [],
+      "effect": "Check a spec and list its cells, with their commands; runs nothing",
+      "outputs": [
+        "spec_check"
+      ],
+      "prompt": null,
+      "writes": false
+    },
+    "spec run": {
+      "arguments": [
+        {
+          "conflicts": [],
+          "flag": null,
+          "help": "The spec file (TOML)",
+          "id": "file",
+          "repeatable": false,
+          "required": true,
+          "type": "path"
+        },
+        {
+          "conflicts": [],
+          "flag": "--background",
+          "help": "Start the run as a process of its own and return; `ledgerbook status` follows it",
+          "id": "background",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--cell",
+          "help": "Only the cell named NAME, its group, with its whole grid of repeats. Repeatable, so `--cell A --cell B` runs both. A name no cell has is refused before anything runs",
+          "id": "cell",
+          "repeatable": true,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--db",
+          "help": "The store file. By default: ~/.chrysopoet/workspaces/<workspace>/ledgerbook/ledgerbook.db, for the workspace this directory belongs to. Create a workspace with `workroom init`",
+          "id": "db",
+          "repeatable": false,
+          "required": false,
+          "type": "path"
+        },
+        {
+          "conflicts": [],
+          "flag": "--json",
+          "help": "Print the result, or the error, as JSON",
+          "id": "json",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--non-interactive",
+          "help": "Refuse any operation requiring terminal confirmation unless --yes was supplied",
+          "id": "non_interactive",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        }
+      ],
+      "constraints": [],
+      "effect": "Run every cell of a spec and record every run, as one batch",
+      "outputs": [
+        "spec_run",
+        "spec_run_background"
+      ],
+      "prompt": null,
+      "writes": true
+    },
+    "status": {
+      "arguments": [
+        {
+          "conflicts": [],
+          "flag": null,
+          "help": "A job's id, as `spec run --background` printed it",
+          "id": "job",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [
+            "job"
+          ],
+          "flag": "--all",
+          "help": "List every job, not only the ten newest",
+          "id": "all",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--db",
+          "help": "The store file. By default: ~/.chrysopoet/workspaces/<workspace>/ledgerbook/ledgerbook.db, for the workspace this directory belongs to. Create a workspace with `workroom init`",
+          "id": "db",
+          "repeatable": false,
+          "required": false,
+          "type": "path"
+        },
+        {
+          "conflicts": [],
+          "flag": "--json",
+          "help": "Print the result, or the error, as JSON",
+          "id": "json",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--non-interactive",
+          "help": "Refuse any operation requiring terminal confirmation unless --yes was supplied",
+          "id": "non_interactive",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        }
+      ],
+      "constraints": [],
+      "effect": "Follow the jobs `spec run --background` started",
+      "outputs": [
+        "status",
+        "status_job"
+      ],
+      "prompt": null,
+      "writes": false
+    },
+    "store": {
+      "arguments": [
+        {
+          "conflicts": [],
+          "flag": "--db",
+          "help": "The store file. By default: ~/.chrysopoet/workspaces/<workspace>/ledgerbook/ledgerbook.db, for the workspace this directory belongs to. Create a workspace with `workroom init`",
+          "id": "db",
+          "repeatable": false,
+          "required": false,
+          "type": "path"
+        },
+        {
+          "conflicts": [],
+          "flag": "--json",
+          "help": "Print the result, or the error, as JSON",
+          "id": "json",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--non-interactive",
+          "help": "Refuse any operation requiring terminal confirmation unless --yes was supplied",
+          "id": "non_interactive",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        }
+      ],
+      "constraints": [],
+      "effect": "Show the selected store path and source without creating a database or running work",
+      "outputs": [
+        "store"
+      ],
+      "prompt": null,
+      "writes": false
+    },
+    "summary": {
+      "arguments": [
+        {
+          "conflicts": [],
+          "flag": "--observation",
+          "help": "Only this observation. Without it, every observation. A text observation is counted: each value, with the runs that gave it",
+          "id": "observation",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--selection",
+          "help": "Include resolved filters and per-group evidence counts in the result",
+          "id": "selection",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--measurement",
+          "help": "The measurement whose runs are read",
+          "id": "measurement",
+          "repeatable": false,
+          "required": true,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--group",
+          "help": "Only runs in this group",
+          "id": "group",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--condition",
+          "help": "Only runs with this condition, as KEY=VALUE. Can be repeated",
+          "id": "conditions",
+          "repeatable": true,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--batch",
+          "help": "Only runs of one batch (one `spec run`): its id, or `last` for the batch of the measurement's newest run",
+          "id": "batch",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--without-tag",
+          "help": "Leave out runs that carry this tag. Can be repeated",
+          "id": "without_tags",
+          "repeatable": true,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--include-failed",
+          "help": "Read every run, including those that failed (`completed` false). Without it, failed runs are left out of every observation but `completed`, and each group says how many (`not_completed`)",
+          "id": "include_failed",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--require-completed",
+          "help": "Exit 3 unless at least one run is read and none failed (`completed` false). A run with no `completed` observation counts as completed. The summary is printed either way",
+          "id": "require_completed",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--require-coverage",
+          "help": "Require explicit completion and this observation on every selected run, repeatable",
+          "id": "require_coverage",
+          "repeatable": true,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--expect-group",
+          "help": "Also require evidence for this group, repeatable",
+          "id": "expect_group",
+          "repeatable": true,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--require-one-value",
+          "help": "Exit 3 unless every run read that carries this observation gave the same value, across every group, and at least one does: the same digest from every install, say. Runs that failed are left out unless --include-failed. The summary is printed either way",
+          "id": "require_one_value",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--require-median-at-most",
+          "help": "Exit 3 unless every group read that has numbers of this observation has a median at most NUMBER, and at least one group has them: `walk_ms=20`. NUMBER is in the observation's unit, or has a unit after it that converts to it: `peak=12GiB`. A memory size needs the unit (`unit_required`), and a unit that does not convert is refused (`unit_mismatch`). Flags, text and predictions are refused (`not_numeric`). The summary is printed either way",
+          "id": "require_median_at_most",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--db",
+          "help": "The store file. By default: ~/.chrysopoet/workspaces/<workspace>/ledgerbook/ledgerbook.db, for the workspace this directory belongs to. Create a workspace with `workroom init`",
+          "id": "db",
+          "repeatable": false,
+          "required": false,
+          "type": "path"
+        },
+        {
+          "conflicts": [],
+          "flag": "--json",
+          "help": "Print the result, or the error, as JSON",
+          "id": "json",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--non-interactive",
+          "help": "Refuse any operation requiring terminal confirmation unless --yes was supplied",
+          "id": "non_interactive",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        }
+      ],
+      "constraints": [
+        "--expect-group requires --require-coverage"
+      ],
+      "effect": "The spread of each group, for every observation of a measurement or for one",
+      "outputs": [
+        "summary"
+      ],
+      "prompt": null,
+      "writes": false
+    },
+    "tag": {
+      "arguments": [
+        {
+          "conflicts": [],
+          "flag": "--tag",
+          "help": "The tag: a name of letters, digits, `_`, `-` and `.`",
+          "id": "tag",
+          "repeatable": false,
+          "required": true,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--remove",
+          "help": "Take the tag off instead",
+          "id": "remove",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": null,
+          "help": "Explicit run IDs, combined with the selected batch and deduplicated",
+          "id": "ids",
+          "repeatable": true,
+          "required": false,
+          "type": "integer"
+        },
+        {
+          "conflicts": [],
+          "flag": "--batch",
+          "help": "Batch ID or last, resolved for this measurement",
+          "id": "batch",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
+          "flag": "--measurement",
+          "help": "Limit both explicit IDs and batch selection. An ID outside this measurement is refused",
+          "id": "measurement",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [
+            "expect"
+          ],
+          "flag": "--dry-run",
+          "help": "Inspect the selection without changing the store",
+          "id": "dry_run",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--expect",
+          "help": "Require the same operation and selection as a saved --json --dry-run result",
+          "id": "expect",
+          "repeatable": false,
+          "required": false,
+          "type": "path"
+        },
+        {
+          "conflicts": [],
+          "flag": "--db",
+          "help": "The store file. By default: ~/.chrysopoet/workspaces/<workspace>/ledgerbook/ledgerbook.db, for the workspace this directory belongs to. Create a workspace with `workroom init`",
+          "id": "db",
+          "repeatable": false,
+          "required": false,
+          "type": "path"
+        },
+        {
+          "conflicts": [],
+          "flag": "--json",
+          "help": "Print the result, or the error, as JSON",
+          "id": "json",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--non-interactive",
+          "help": "Refuse any operation requiring terminal confirmation unless --yes was supplied",
+          "id": "non_interactive",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        }
+      ],
+      "constraints": [
+        "IDs or --batch required",
+        "--measurement applies to both"
+      ],
+      "effect": "Put a tag on runs, or take it off with --remove",
+      "outputs": [
+        "tag",
+        "mutation_preview"
+      ],
+      "prompt": null,
+      "writes": true
+    }
+  },
   "description": "Every input and every --json output. input.run is the run that record reads and that the command of run prints; input.spec is the spec that spec check and spec run read; each is complete in itself. Each output schema lives under outputs, by command; its definitions are in $defs. observations lists what a spec run records with every run.",
+  "exits": {
+    "0": "success",
+    "1": "execution or storage failure",
+    "130": "interrupted",
+    "141": "closed stdout",
+    "2": "usage or refusal",
+    "3": "requirement unmet, result on stdout"
+  },
   "input": {
     "run": {
       "$defs": {
@@ -2001,6 +3306,7 @@
       "type": "object"
     }
   },
+  "interface_version": 2,
   "observations": {
     "combined": [
       {
@@ -2710,6 +4016,66 @@
       ],
       "type": "object"
     },
+    "mutation_preview": {
+      "additionalProperties": false,
+      "properties": {
+        "batch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "count": {
+          "type": "integer"
+        },
+        "ids": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "measurement": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "measurements": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "operation": {
+          "enum": [
+            "tag",
+            "untag",
+            "rm"
+          ]
+        },
+        "store": {
+          "type": "string"
+        },
+        "tag": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "operation",
+        "tag",
+        "store",
+        "batch",
+        "measurement",
+        "measurements",
+        "ids",
+        "count"
+      ],
+      "type": "object"
+    },
     "record": {
       "$ref": "#/$defs/recorded"
     },
@@ -3060,6 +4426,13 @@
       ],
       "type": "object"
     }
+  },
+  "product_version": "0.1.0",
+  "streams": {
+    "progress": "stderr in text mode, spec_run.progress_tail in JSON",
+    "recovery": "error.recovery",
+    "stderr": "error JSON on failure",
+    "stdout": "result"
   },
   "title": "ledgerbook JSON interface"
 }
