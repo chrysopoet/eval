@@ -31,35 +31,6 @@ design = '''
 Run the Windows memory tests in the manually triggered job with the declared sibling repositories available. Check that the Windows-specific code compiled and its tests ran. Record any unverified behavior explicitly.
 '''
 
-[[item]]
-id = "worker-hold"
-horizon = "next"
-title = "Keep the workspace held after the launcher exits"
-adr = ["tgwx", "yufv"]
-design = '''
-The launcher currently passes the workspace path as standalone --db. Retain the launcher hold until the worker confirms its own hold on the same workspace. Fail cleanly if acquisition fails. Test rename and deletion during handoff, after launcher exit and after worker death. Preserve standalone file behavior.
-'''
-
-[[item]]
-id = "job-scope"
-horizon = "next"
-title = "Keep job metadata and counts with the right store"
-after = ["worker-hold"]
-adr = ["yufv", "tgwx"]
-design = '''
-Separate jobs for two database files under the same parent. Resolve paths once and count the job batch in that same store. Handle older ambiguous records explicitly. Order by recorded start time with a deterministic tie break before limiting to ten. Test same-second starts, changed working directories and two stores.
-'''
-
-[[item]]
-id = "job-state"
-horizon = "next"
-title = "Make interrupted background work visible and recoverable"
-after = ["job-scope"]
-adr = ["yufv"]
-design = '''
-Publish records atomically. Distinguish starting, active, finished, interrupted and unknown states without inferring liveness from a missing .done file. Handle spawn failure, failed metadata writes, worker death, PID reuse and a damaged sibling record. Show the batch, partial counts, log location and recovery steps in text and JSON.
-'''
-
 # ---- later
 
 [[item]]
@@ -170,30 +141,10 @@ Show the store, resolved batch, measurements, deduplicated IDs and count for tag
 '''
 
 [[item]]
-id = "spec-preview"
-horizon = "later"
-title = "Show what a selected spec will execute and bind it to the worker"
-after = ["worker-hold"]
-adr = ["dz8c", "yufv", "uehp"]
-design = '''
-Explain resolved working directory, ordered cells and original indices, repeated group matches, hooks, service steps, warmups, recorded executions and timeouts in spec check. Distinguish fixed execution counts from variable output rows. Redact private values. Verify that a background worker uses the checked spec revision and selection or refuses a changed file before execution.
-'''
-
-[[item]]
-id = "status-cost"
-horizon = "later"
-title = "Keep status bounded for long jobs"
-after = ["job-state"]
-adr = ["yufv"]
-design = '''
-Avoid reading entire logs and materializing every matching run per listed job. Measure via ledgerbook on disposable stores, then bound tail reads and count directly in storage where warranted. Test partial lines, missing logs, large batches and agreement with full counts.
-'''
-
-[[item]]
 id = "automation"
 horizon = "later"
 title = "Make command discovery and failures usable without parsing prose"
-after = ["safe-mutations", "job-state", "spec-preview"]
+after = ["safe-mutations"]
 adr = ["bdbx", "yufv"]
 design = '''
 Extend schema beyond run and spec payloads with command arguments, constraints, exits, prompts, effects, versions and recovery details. Support --non-interactive. Separate progress and warnings from machine errors. Exercise invalid flags, truncation, drift, refusal, closed output and unmet checks. Preserve result stdout on exit 3 and test compatibility with closed schemas.

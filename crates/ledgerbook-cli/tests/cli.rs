@@ -1374,6 +1374,49 @@ fn listed_runs(store: &Store) -> usize {
 }
 
 #[test]
+fn selected_preview_counts_executions_without_revealing_arguments_or_environment() {
+    let dir = spec_dir("preview");
+    let store = Store::new("preview");
+    let file = dir.join("preview.toml");
+    std::fs::write(
+        &file,
+        r#"spec=1
+measurement="m"
+command=["echo","private-value"]
+output="lines"
+group="same"
+repeat=2
+warmup=1
+order="interleaved"
+timeout="3s"
+env={PRIVATE="private-value"}
+[grid]
+size=[1,2]
+"#,
+    )
+    .unwrap();
+    let result = store.run(
+        &[
+            "--json",
+            "spec",
+            "check",
+            file.to_str().unwrap(),
+            "--cell",
+            "same",
+        ],
+        "",
+    );
+    assert_eq!(code(&result), Some(0), "{}", stderr(&result));
+    assert!(!stdout(&result).contains("private-value"));
+    assert_matches(&schema_document(), "spec_check", &stdout(&result));
+    let doc = json_of(&stdout(&result));
+    assert_eq!(doc["execution"]["recorded_executions"], 4);
+    assert_eq!(doc["execution"]["group_matches"]["same"], 2);
+    assert_eq!(doc["execution"]["timeout_ms"], 3000);
+    assert!(doc["recorded_runs"].is_null());
+}
+
+#[test]
 fn spec_check_lists_the_cells_and_runs_nothing() {
     let dir = spec_dir("check");
     let store = Store::new("spec-check");
@@ -2226,7 +2269,7 @@ mod services {
         assert_eq!(cells["cells"][0]["command"], serde_json::Value::Null);
         assert_eq!(
             cells["cells"][0]["predictions"]["memory_estimate"][2],
-            "small"
+            "<redacted>"
         );
 
         let output = store.run(&["--json", "spec", "run", spec.to_str().unwrap()], "");
@@ -3347,7 +3390,7 @@ fn wait_for_job(store: &Store, id: &str) -> serde_json::Value {
 fn status_lists_the_jobs_newest_first_at_most_ten_unless_all() {
     let folder = std::env::temp_dir().join(format!("ledgerbook-status-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
-    let jobs = folder.join("jobs");
+    let jobs = folder.join("ledgerbook.db.jobs");
     std::fs::create_dir_all(&jobs).unwrap();
     let store = Store {
         path: folder.join("ledgerbook.db"),
@@ -3387,6 +3430,71 @@ fn status_lists_the_jobs_newest_first_at_most_ten_unless_all() {
 
 #[cfg(unix)]
 #[test]
+fn workspace_worker_holds_until_death_and_status_recovers() {
+    let machine = Machine::new("worker-lock");
+    let project = machine.folder("project");
+    machine.init(&project, "project");
+    let file = project.join("job.toml");
+    std::fs::write(&file,r#"spec=1
+measurement="worker"
+command=["sh","-c","if test -e first; then touch waiting; while test ! -e release; do sleep 0.05; done; else touch first; fi"]
+repeat=2
+timeout="10s"
+output="none"
+"#).unwrap();
+    let launch = machine.run(
+        &project,
+        &["--json", "spec", "run", "job.toml", "--background"],
+        "",
+    );
+    assert_eq!(code(&launch), Some(0), "{}", stderr(&launch));
+    let job = json_of(&stdout(&launch));
+    let id = job["id"].as_str().unwrap();
+    let start = std::time::Instant::now();
+    while !project.join("waiting").exists() {
+        assert!(start.elapsed() < std::time::Duration::from_secs(8), "{job}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let status = || {
+        json_of(&stdout(&machine.run(
+            &project,
+            &["status", id, "--json"],
+            "",
+        )))
+    };
+    assert_eq!(status()["state"], "active");
+    assert!(matches!(
+        machine.room().rename("project", "other"),
+        Err(workroom::Error::InUse { .. })
+    ));
+    assert!(matches!(
+        machine.room().delete("project"),
+        Err(workroom::Error::InUse { .. })
+    ));
+    let ready = PathBuf::from(job["log"].as_str().unwrap()).with_extension("ready");
+    let pid = std::fs::read_to_string(ready)
+        .unwrap()
+        .parse::<u32>()
+        .unwrap();
+    assert!(Command::new("kill")
+        .args(["-KILL", &pid.to_string()])
+        .status()
+        .unwrap()
+        .success());
+    std::fs::write(project.join("release"), "").unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while status()["state"] == "active" {
+        assert!(std::time::Instant::now() < deadline);
+    }
+    let stopped = status();
+    assert_eq!(stopped["state"], "interrupted");
+    assert_eq!(stopped["completed"], 1);
+    machine.room().rename("project", "other").unwrap();
+    machine.room().delete("other").unwrap();
+}
+
+#[cfg(unix)]
+#[test]
 fn a_background_run_is_followed_with_status_until_it_ends() {
     let dir = spec_dir("background");
     let store = Store::in_dir(&dir);
@@ -3411,6 +3519,15 @@ fn a_background_run_is_followed_with_status_until_it_ends() {
     let job = wait_for_job(&store, &id);
     assert_eq!(job["exit"], 0, "{job}");
     assert_eq!(job["completed"], 4, "{job}");
+    let second = Store {
+        path: dir.join("second.db"),
+    };
+    second.record_ms("m", "x", 1.0);
+    assert_eq!(code(&second.run(&["status", &id], "")), Some(2));
+    assert_eq!(
+        json_of(&stdout(&second.run(&["status", "--json"], "")))["jobs"],
+        serde_json::json!([])
+    );
     assert_eq!(job["not_completed"], 0, "{job}");
     assert_eq!(listed_runs(&store), 4);
     // The counts are the runs of the job's batch in the store.

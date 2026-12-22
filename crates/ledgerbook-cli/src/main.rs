@@ -389,15 +389,12 @@ fn main() -> ExitCode {
         Err(error) => return parse_failure(error, wants_json(std::env::args_os())),
     };
     let as_json = cli.json;
-    let (code, exit) = match run(cli) {
-        Ok(answer) => {
-            let exit = write_out(&if as_json {
-                output::json_text(&answer.json)
-            } else {
-                answer.text
-            });
-            (0, exit)
-        }
+    match run(cli) {
+        Ok(answer) => write_out(&if as_json {
+            output::json_text(&answer.json)
+        } else {
+            answer.text
+        }),
         Err(error) => {
             // A required verdict or summary that did not hold still has its answer to show (ADR j3at).
             let unmet_answer = match &error {
@@ -416,12 +413,9 @@ fn main() -> ExitCode {
                 }
             }
             report(&error, as_json);
-            (error.exit_code(), ExitCode::from(error.exit_code()))
+            ExitCode::from(error.exit_code())
         }
-    };
-    // A background job (ADR yufv) says that it ended, and how.
-    jobs::finish_if_job(code);
-    exit
+    }
 }
 
 /// Writes the result. A closed output, as when piped into `head`, is exit code 141, not a crash.
@@ -551,7 +545,7 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
         Ok(SqliteStore::open(&file)?)
     };
     match command {
-        Command::Spec { action } => spec_command(action, &open, db.as_deref()),
+        Command::Spec { action } => spec_command(action, db.as_deref()),
         Command::Store => {
             let (source, workspace, path) = if let Some(path) = db {
                 ("standalone", None, std::path::absolute(path)?)
@@ -671,16 +665,22 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
         }
         Command::Status { job, all } => {
             let (store, file) = read()?;
+            let file = fs::canonicalize(file)?;
             let dir = jobs::dir(&file);
+            let legacy = file.with_file_name("jobs");
+            if legacy.read_dir().is_ok_and(|mut entries| {
+                entries.any(|entry| {
+                    entry.is_ok_and(|e| e.path().extension().is_some_and(|ext| ext == "json"))
+                })
+            }) {
+                eprintln!(
+                    "ledgerbook: older records in {} have no store identity and are excluded",
+                    legacy.display()
+                );
+            }
             let count = |mut job: jobs::Job| -> Result<jobs::Job, CliError> {
                 if let Some(batch) = &job.batch {
-                    let filter = Filter {
-                        conditions: [(ledgerbook::workflow::BATCH.to_string(), batch.clone())]
-                            .into(),
-                        ..Filter::default()
-                    };
-                    let (completed, not_completed) =
-                        ledgerbook::summary::count_completed(&store.list(&filter)?);
+                    let (completed, not_completed) = store.batch_counts(batch)?;
                     job.completed = Some(completed);
                     job.not_completed = Some(not_completed);
                 }
@@ -1246,6 +1246,9 @@ enum SpecAction {
         /// Start the run as a process of its own and return; `ledgerbook status` follows it.
         #[arg(long)]
         background: bool,
+        /// Internal handoff for a previously published launch record.
+        #[arg(long, hide = true, conflicts_with = "background")]
+        worker_id: Option<String>,
         /// Only the cell named NAME, its group, with its whole grid of repeats. Repeatable, so
         /// `--cell A --cell B` runs both. A name no cell has is refused before anything runs.
         #[arg(long = "cell", value_name = "NAME")]
@@ -1264,24 +1267,19 @@ fn load_spec(file: &Path) -> Result<(Spec, String), CliError> {
     Ok((spec, text))
 }
 
-fn spec_command(
-    action: SpecAction,
-    open: &dyn Fn() -> Result<SqliteStore, CliError>,
-    db: Option<&Path>,
-) -> Result<Answer, CliError> {
+fn spec_command(action: SpecAction, db: Option<&Path>) -> Result<Answer, CliError> {
     match action {
         SpecAction::Check { file, cell } => {
-            let (spec, _) = load_spec(&file)?;
+            let (spec, text) = load_spec(&file)?;
             let described = spec
                 .cells_named(&cell)?
                 .iter()
                 .map(|(position, cell)| Ok((*position, spec.describe(cell)?)))
                 .collect::<Result<Vec<_>, SpecError>>()?;
             Ok(output::spec_checked(
-                &spec.measurement,
-                spec.warmup,
-                spec.repeat,
-                spec.output,
+                &spec,
+                &sha256_hex(text.as_bytes()),
+                &std::env::current_dir()?,
                 described,
             ))
         }
@@ -1289,56 +1287,78 @@ fn spec_command(
             file,
             background: true,
             cell,
+            ..
         } => {
-            let (spec, _) = load_spec(&file)?;
+            let (spec, text) = load_spec(&file)?;
             spec.cells_named(&cell)?;
             let (store, _hold) = store_file(db.map(Path::to_path_buf))?;
             drop(SqliteStore::open(&store)?);
-            let job = jobs::start(&jobs::dir(&store), &store, &file, &cell)?;
+            let job = jobs::start(
+                &store,
+                &file,
+                &cell,
+                &sha256_hex(text.as_bytes()),
+                db.is_none(),
+            )?;
             Ok(output::job_started(&job))
         }
         SpecAction::Run {
             file,
             background: false,
             cell,
+            worker_id,
         } => {
             let (spec, text) = load_spec(&file)?;
             // A name no cell has is refused before the batch is announced.
             spec.cells_named(&cell)?;
-            let mut store = open()?;
-            // The clock is read once here, so a clock that cannot be read is reported, not hidden.
-            now_ms()?;
-            let clock = || now_ms().unwrap_or_default();
-            let interrupted = interrupt_flag();
-            let program = System::new(interrupted.clone());
-            let is_interrupted = || interrupted.load(Ordering::SeqCst);
-            let mut machine = machine_conditions();
-            machine.extend(machine_details(&program));
-            let started = now_ms()?;
-            let candidate = jobs::new_batch(started);
-            let batch = store.reserve_batch(started, &candidate)?;
-            let seed = candidate.seed;
-            let spec_dir = fs::canonicalize(&file)
-                .ok()
-                .and_then(|path| path.parent().map(Path::to_path_buf));
-            let runner = Runner {
-                program: &program,
-                clock: &clock,
-                machine,
-                spec_sha256: sha256_hex(text.as_bytes()),
-                http: &ledgerbook_http::System,
-                poll: READY_POLL,
-                interrupted: &is_interrupted,
-                batch: batch.clone(),
-                seed,
-                spec_dir,
-            };
-            eprintln!("batch {batch}");
-            jobs::note_batch(&batch);
-            let recorded = runner
-                .run_cells(&spec, &cell, &mut store, &mut |line| eprintln!("{line}"))
-                .map_err(runner_error)?;
-            Ok(output::spec_run(&recorded, &batch))
+            let (path, _hold) = store_file(db.map(Path::to_path_buf))?;
+            let mut store = SqliteStore::open(&path)?;
+            let revision = sha256_hex(text.as_bytes());
+            let worker = worker_id
+                .as_deref()
+                .map(|id| jobs::Worker::acquire(id, &path, &file, &cell, &revision, db.is_none()))
+                .transpose()?;
+            let result = (|| -> Result<Answer, CliError> {
+                // The clock is read once here, so a clock that cannot be read is reported, not hidden.
+                now_ms()?;
+                let clock = || now_ms().unwrap_or_default();
+                let interrupted = interrupt_flag();
+                let program = System::new(interrupted.clone());
+                let is_interrupted = || interrupted.load(Ordering::SeqCst);
+                let mut machine = machine_conditions();
+                machine.extend(machine_details(&program));
+                let started = now_ms()?;
+                let candidate = jobs::new_batch(started);
+                let batch = store.reserve_batch(started, &candidate)?;
+                let seed = candidate.seed;
+                let spec_dir = fs::canonicalize(&file)
+                    .ok()
+                    .and_then(|path| path.parent().map(Path::to_path_buf));
+                let runner = Runner {
+                    program: &program,
+                    clock: &clock,
+                    machine,
+                    spec_sha256: revision,
+                    http: &ledgerbook_http::System,
+                    poll: READY_POLL,
+                    interrupted: &is_interrupted,
+                    batch: batch.clone(),
+                    seed,
+                    spec_dir,
+                };
+                eprintln!("batch {batch}");
+                if let Some(worker) = &worker {
+                    worker.batch(&batch)?;
+                }
+                let recorded = runner
+                    .run_cells(&spec, &cell, &mut store, &mut |line| eprintln!("{line}"))
+                    .map_err(runner_error)?;
+                Ok(output::spec_run(&recorded, &batch))
+            })();
+            if let Some(worker) = worker {
+                worker.finish(result.as_ref().err().map_or(0, CliError::exit_code))?;
+            }
+            result
         }
     }
 }

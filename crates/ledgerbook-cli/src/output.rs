@@ -523,12 +523,48 @@ fn p_text(p: f64) -> String {
 
 /// A spec, checked: its measurement, its runs per cell, and each cell as JSON.
 pub fn spec_checked(
-    measurement: &str,
-    warmup: u32,
-    repeat: u32,
-    output: Output,
-    cells: Vec<(usize, Json)>,
+    spec: &ledgerbook_spec::Spec,
+    hash: &str,
+    cwd: &std::path::Path,
+    mut cells: Vec<(usize, Json)>,
 ) -> Answer {
+    use ledgerbook_spec::SpecOrder;
+    let (measurement, warmup, repeat, output) =
+        (&spec.measurement, spec.warmup, spec.repeat, spec.output);
+    let order = match spec.order {
+        SpecOrder::Cells => "cells",
+        SpecOrder::Interleaved => "interleaved",
+        SpecOrder::Shuffled { seed: Some(_) } => "shuffled (fixed seed)",
+        SpecOrder::Shuffled { seed: None } => "shuffled (seed chosen at launch)",
+    };
+    let service = spec.service.as_ref().map(|s| {
+        format!(
+            "{:?}, ready within {} ms",
+            s.lifetime,
+            s.ready_timeout.as_millis()
+        )
+    });
+    let mut groups = std::collections::BTreeMap::<String, usize>::new();
+    for (_, cell) in &mut cells {
+        if let Some(group) = cell["group"].as_str() {
+            *groups.entry(group.into()).or_default() += 1;
+        }
+        if let Some(vars) = cell["env"].as_object_mut() {
+            for value in vars.values_mut() {
+                *value = json!("<redacted>");
+            }
+        }
+        for field in ["command", "prepare", "cleanup", "service"] {
+            hide_args(&mut cell[field]);
+        }
+        if let Some(commands) = cell["predictions"].as_object_mut() {
+            for command in commands.values_mut() {
+                hide_args(command);
+            }
+        }
+    }
+    let warmups = cells.len() as u64 * u64::from(warmup);
+    let executions = cells.len() as u64 * u64::from(repeat);
     let what = match output {
         Output::One => "recorded runs",
         Output::Lines => "recorded executions, one run for each line they print,",
@@ -537,6 +573,14 @@ pub fn spec_checked(
     let mut text = format!(
         "{measurement}: {} cells, {warmup} warm-up and {repeat} {what} each\n",
         cells.len()
+    );
+    let _=writeln!(text,"cwd={} spec_sha256={hash} order={order} timeout_ms={} warmups={warmups} recorded_executions={executions}",cwd.display(),spec.timeout.as_millis());
+    let _ = writeln!(
+        text,
+        "setup_once={} service={} http={} group_matches={groups:?}",
+        spec.setup().is_some(),
+        service.as_deref().unwrap_or("none"),
+        spec.http.is_some()
     );
     for (position, cell) in &cells {
         let params: Vec<String> = cell["params"]
@@ -556,6 +600,11 @@ pub fn spec_checked(
             "cell {position}: {}\tgroup {group}{copies}",
             params.join(" ")
         );
+        let _ = writeln!(
+            text,
+            "  prepare={} command={} predictors={} cleanup={}",
+            cell["prepare"], cell["command"], cell["predictions"], cell["cleanup"]
+        );
     }
     let recorded = (output != Output::Lines).then(|| u64::from(repeat) * cells.len() as u64);
     // A cell's `cell` is its position in the spec's grid, as `spec run` records it, so a subset
@@ -574,9 +623,19 @@ pub fn spec_checked(
             "warmup": warmup,
             "repeat": repeat,
             "output": output.name(),
+            "execution":{"working_directory":cwd.display().to_string(),"spec_sha256":hash,"order":order,"timeout_ms":spec.timeout.as_millis(),
+            "warmups":warmups,"recorded_executions":executions,"setup_once":spec.setup().is_some(),"service":service,"http":spec.http.is_some(),"group_matches":groups},
             "recorded_runs": recorded,
             "cells": cells,
         }),
+    }
+}
+
+fn hide_args(command: &mut Json) {
+    if let Some(args) = command.as_array_mut() {
+        for arg in args.iter_mut().skip(1) {
+            *arg = json!("<redacted>");
+        }
     }
 }
 
@@ -744,7 +803,7 @@ pub fn jobs(jobs: &[crate::jobs::Job]) -> Answer {
 
 fn job_line(job: &crate::jobs::Job) -> String {
     let state = match job.exit {
-        None => "running".to_string(),
+        None => job.state.to_string(),
         Some(code) => format!("finished, exit {code}"),
     };
     let runs = match (job.completed, job.not_completed) {
@@ -754,10 +813,13 @@ fn job_line(job: &crate::jobs::Job) -> String {
         _ => "runs not counted (no batch)".to_string(),
     };
     format!(
-        "{}\t{state}\t{runs}\t{}\t{}\n",
+        "{}\t{state}\t{runs}\t{}\t{}\tbatch={} log={} {}\n",
         job.id,
         job.spec,
-        job.last.as_deref().unwrap_or("")
+        job.last.as_deref().unwrap_or(""),
+        job.batch.as_deref().unwrap_or("-"),
+        job.log.display(),
+        job.recovery()
     )
 }
 

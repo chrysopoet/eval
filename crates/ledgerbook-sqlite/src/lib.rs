@@ -110,6 +110,17 @@ impl SqliteStore {
         Ok(Self { conn })
     }
 
+    /// Count a job without materializing its observations, tags or raw output.
+    /// Like the ordinary summary, only an explicit false flag marks a failure.
+    pub fn batch_counts(&self, id: &str) -> Result<(usize, usize), StoreError> {
+        let (total,failed):(usize,usize)=self.conn.query_row(
+            "SELECT count(*), coalesce(sum(EXISTS(SELECT 1 FROM json_each(runs.observations) o
+            WHERE json_extract(o.value,'$.name')='completed' AND json_extract(o.value,'$.kind')='flag'
+            AND json_type(o.value,'$.value')='false')),0) FROM runs WHERE json_extract(conditions,'$.batch')=?1",
+            [id],|row|Ok((row.get(0)?,row.get(1)?))).map_err(corrupt)?;
+        Ok((total - failed, failed))
+    }
+
     /// Look up an exact batch identifier without loading observations or raw data.
     pub fn contains_batch(&self, id: &str) -> Result<bool, StoreError> {
         self.conn
@@ -418,6 +429,28 @@ mod tests {
     #[test]
     fn the_sqlite_store_passes_the_store_contract() {
         run_store_contract(&mut SqliteStore::in_memory().unwrap());
+    }
+
+    #[test]
+    fn batch_counts_match_full_summaries_with_and_without_completion() {
+        let mut store = SqliteStore::in_memory().unwrap();
+        for completed in [Some(false), None, Some(true)] {
+            let mut run = ledgerbook_testkit::number_run("m", Some("a"), 1.0);
+            run.conditions.insert("batch".into(), "same".into());
+            if let Some(flag) = completed {
+                run.observations.push(ledgerbook::domain::Observation {
+                    name: "completed".into(),
+                    value: ledgerbook::domain::Value::Flag(flag),
+                });
+            }
+            store.insert(run).unwrap();
+        }
+        let runs = store.list(&Filter::default()).unwrap();
+        assert_eq!(
+            store.batch_counts("same").unwrap(),
+            ledgerbook::summary::count_completed(&runs)
+        );
+        assert_eq!(store.batch_counts("other").unwrap(), (0, 0));
     }
 
     #[test]
