@@ -364,6 +364,9 @@
             }
           ]
         },
+        "recovery": {
+          "type": "string"
+        },
         "spec": {
           "description": "The spec file's path.",
           "type": "string"
@@ -372,10 +375,13 @@
           "type": "integer"
         },
         "state": {
-          "description": "running until the job has written its end.",
+          "description": "The worker lock proves current activity. Unknown indicates insufficient metadata.",
           "enum": [
-            "running",
-            "finished"
+            "starting",
+            "active",
+            "finished",
+            "interrupted",
+            "unknown"
           ]
         }
       },
@@ -893,6 +899,60 @@
           },
           "type": "array"
         },
+        "execution": {
+          "additionalProperties": false,
+          "properties": {
+            "group_matches": {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            "http": {
+              "type": "boolean"
+            },
+            "order": {
+              "type": "string"
+            },
+            "recorded_executions": {
+              "type": "integer"
+            },
+            "service": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "setup_once": {
+              "type": "boolean"
+            },
+            "spec_sha256": {
+              "type": "string"
+            },
+            "timeout_ms": {
+              "type": "integer"
+            },
+            "warmups": {
+              "type": "integer"
+            },
+            "working_directory": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "working_directory",
+            "spec_sha256",
+            "order",
+            "timeout_ms",
+            "warmups",
+            "recorded_executions",
+            "setup_once",
+            "service",
+            "http",
+            "group_matches"
+          ],
+          "type": "object"
+        },
         "measurement": {
           "type": "string"
         },
@@ -900,7 +960,8 @@
           "description": "What the command prints: one run, or one on each line (ADR dz8c).",
           "enum": [
             "one",
-            "lines"
+            "lines",
+            "none"
           ]
         },
         "recorded_runs": {
