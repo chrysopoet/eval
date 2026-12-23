@@ -49,6 +49,15 @@ Use a scripted stream with a reused prefix, fresh tokens, reasoning, a cancelled
 '''
 
 [[item]]
+id = "step-accounting"
+horizon = "next"
+title = "Reconcile per-step token observations with attempt totals"
+after = ["prompt-observers"]
+design = '''
+For apprentice-trace-replay, ingest numeric step records separately from tool events. Reconcile supplied, reused and generated counts using declared counter semantics. Test zero-tool turns, a missing middle step, duplicate IDs, cancelled generation and a mismatched sum. Keep failed attempts, reject impossible joins and mark absent values unknown. Never distribute totals across steps.
+'''
+
+[[item]]
 id = "windows-ci-memory"
 horizon = "next"
 title = "Verify memory collection on native Windows in the manual workflow"
@@ -58,6 +67,23 @@ Run the Windows memory tests in the manually triggered job with the declared sib
 '''
 
 # ---- later
+
+[[item]]
+id = "compounder-measurement"
+horizon = "later"
+title = "Expose reproducible measurement queries to a read-only consumer"
+design = '''
+Supply recorded conditions, comparable groups and supported summaries for a fixed fixture. Compare composed queries with direct Ledgerbook answers. Flag incompatible conditions and missing observations. Keep statistics and measurement records in Ledgerbook. Exercise this optional adapter with a fixture for the Chrysopoet compounder-measurement comparison.
+'''
+
+[[item]]
+id = "paired-observations"
+horizon = "later"
+title = "Pair predicted and measured phases without leaking evaluation data"
+after = ["step-accounting"]
+design = '''
+Provide a read-only query fixture keyed by workload, calibration, configuration and attempt. Require exact units and matched conditions. Reject cross-split joins and ambiguous duplicates. Retain failed attempts, missing phases and frozen predictions separately from later observations.
+'''
 
 [[item]]
 id = "failed-observations"
@@ -163,14 +189,6 @@ horizon = "later"
 title = "Give the runs of a spec with no grid one group, so summary reads them together"
 design = '''
 Seen on a spec of 30 runs with no grid and no `group`: `Spec::group_for` (crates/ledgerbook-spec/src/lib.rs) gives such a run no group, and `summarise` (crates/ledgerbook/src/summary.rs) then lists each run as its own group, `run <id>`, so `summary --batch` shows 30 lines of one run each and no spread. The caller worked around it by setting `group` in the spec. Options: default the group to the measurement's name when the grid is empty, or have `summary` put every run without a group in one line; either changes the spec schema's description of the default and a snapshot, and needs a test of a gridless spec read by `summary`. Small: one function and its test.
-'''
-
-[[item]]
-id = "compounder-measurement"
-horizon = "later"
-title = "Expose reproducible measurement queries to a read-only consumer"
-design = '''
-Supply recorded conditions, comparable groups and supported summaries for a fixed fixture. Compare composed queries with direct Ledgerbook answers. Flag incompatible conditions and missing observations. Keep statistics and measurement records in Ledgerbook. Exercise this optional adapter with a fixture for the Chrysopoet compounder-measurement comparison.
 '''
 
 [[item]]
