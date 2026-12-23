@@ -41,23 +41,6 @@ MiB is the first choice; it changes with evidence.
 '''
 
 [[item]]
-id = "prompt-observers"
-horizon = "next"
-title = "Record Apprentice prompt reuse and time to first output"
-design = '''
-Use a scripted stream with a reused prefix, fresh tokens, reasoning, a cancelled call and an empty response. Distinguish tokens supplied from tokens evaluated and missing observations from zero for apprentice-a5.
-'''
-
-[[item]]
-id = "step-accounting"
-horizon = "next"
-title = "Reconcile per-step token observations with attempt totals"
-after = ["prompt-observers"]
-design = '''
-For apprentice-trace-replay, ingest numeric step records separately from tool events. Reconcile supplied, reused and generated counts using declared counter semantics. Test zero-tool turns, a missing middle step, duplicate IDs, cancelled generation and a mismatched sum. Keep failed attempts, reject impossible joins and mark absent values unknown. Never distribute totals across steps.
-'''
-
-[[item]]
 id = "windows-ci-memory"
 horizon = "next"
 title = "Verify memory collection on native Windows in the manual workflow"
@@ -80,7 +63,6 @@ Supply recorded conditions, comparable groups and supported summaries for a fixe
 id = "paired-observations"
 horizon = "later"
 title = "Pair predicted and measured phases without leaking evaluation data"
-after = ["step-accounting"]
 design = '''
 Provide a read-only query fixture keyed by workload, calibration, configuration and attempt. Require exact units and matched conditions. Reject cross-split joins and ambiguous duplicates. Retain failed attempts, missing phases and frozen predictions separately from later observations.
 '''
@@ -97,7 +79,6 @@ Use a fixture with a failed request and a measured startup peak beside two compl
 id = "failure-bundle"
 horizon = "later"
 title = "Reproduce the first divergent event without exporting private inputs"
-after = ["prompt-observers"]
 design = '''
 Bind task, world, model, template, grants and ordered event digests to a local manifest. Replay a synthetic failure, change one observation and report the first divergence. A missing private payload must give incomplete replay. Keep raw inputs local.
 '''
@@ -106,7 +87,6 @@ Bind task, world, model, template, grants and ordered event digests to a local m
 id = "budget-regression"
 horizon = "later"
 title = "Check task cost and verified success together"
-after = ["prompt-observers"]
 design = '''
 Replay a scripted task suite with fewer tokens but more failures and a second with equal outcomes. Report uncertainty, timeouts and time spent on discarded branches before accepting savings.
 '''

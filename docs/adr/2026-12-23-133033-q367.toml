@@ -1,0 +1,12 @@
+area = "data"
+needs = ["bdbx"]
+
+[[claim]]
+id = "c1"
+text = "A stream preserves elapsed time, first output, counter basis and absent readings through cancellation."
+check = "test crates/ledgerbook-consumer/tests/prompt.rs::observe_stream"
+
+[[claim]]
+id = "c2"
+text = "A numeric attempt reconciles step totals separately from operations and exposes gaps and contradictions."
+check = "test crates/ledgerbook-consumer/tests/prompt.rs::reconcile_steps"

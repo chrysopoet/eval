@@ -8,6 +8,7 @@ pub mod domain;
 pub mod error;
 pub mod overview;
 pub mod pairing;
+pub mod prompt;
 pub mod store;
 pub mod summary;
 pub mod unit;
