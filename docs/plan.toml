@@ -60,6 +60,14 @@ Run the Windows memory tests in the manually triggered job with the declared sib
 # ---- later
 
 [[item]]
+id = "failed-observations"
+horizon = "later"
+title = "Keep failed requests visible without corrupting fit estimates"
+design = '''
+Use a fixture with a failed request and a measured startup peak beside two completed requests. Preserve every attempt and elapsed cost. Report memory calibration for comparable phases separately, including excluded counts and an all-failed group with unknown accuracy.
+'''
+
+[[item]]
 id = "failure-bundle"
 horizon = "later"
 title = "Reproduce the first divergent event without exporting private inputs"
