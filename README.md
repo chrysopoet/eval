@@ -73,6 +73,16 @@ p (Mann-Whitney rank test, two-sided): 0.008
 verdict: qwen is better, and p is at most 0.05
 ```
 
+## Streaming observations
+
+Use the [prompt module](crates/ledgerbook/src/prompt.rs) to observe a
+generation without recording content. Supply a monotonic timestamp and
+the number of output bytes in each chunk. Declare whether the provider
+counts supplied or evaluated prompt tokens. Reconcile model steps with
+independent totals and zero or more tool links per step. Missing readings
+remain unknown. The [consumer](crates/ledgerbook-consumer/tests/prompt.rs)
+includes examples of cancellation, gaps and duplicate IDs.
+
 ## Check the evidence
 
 Read the [measurement workflow](docs/workflow.md) for spec previews, background jobs, recovery, resolved filters, strict coverage and comparison decisions. Add `--selection` to summary, report or compare to inspect counts and filters.

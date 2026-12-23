@@ -1023,18 +1023,17 @@ fn help_and_version_go_to_standard_output_with_exit_0() {
 fn a_closed_output_exits_141() {
     let store = Store::new("closed-output");
     store.record_ms("m", "g", 1.0);
-    // The read end is closed right after the spawn, so only the child holds the write end. Holding
-    // the write end here could leak it into another test's child process and hide the closed pipe.
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ledgerbook"))
+    // Close before spawning so a fast child cannot write before the reader disappears.
+    let (reader, writer) = std::io::pipe().expect("create output pipe");
+    drop(reader);
+    let status = Command::new(env!("CARGO_BIN_EXE_ledgerbook"))
         .arg("--db")
         .arg(&store.path)
         .arg("list")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stdout(writer)
+        .stderr(Stdio::null())
+        .status()
         .expect("run ledgerbook");
-    drop(child.stdout.take());
-    let status = child.wait().expect("wait for ledgerbook");
     assert_eq!(status.code(), Some(141));
 }
 
