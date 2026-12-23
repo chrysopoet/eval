@@ -41,6 +41,14 @@ MiB is the first choice; it changes with evidence.
 '''
 
 [[item]]
+id = "prompt-observers"
+horizon = "next"
+title = "Record Apprentice prompt reuse and time to first output"
+design = '''
+Use a scripted stream with a reused prefix, fresh tokens, reasoning, a cancelled call and an empty response. Distinguish tokens supplied from tokens evaluated and missing observations from zero for apprentice-a5.
+'''
+
+[[item]]
 id = "windows-ci-memory"
 horizon = "next"
 title = "Verify memory collection on native Windows in the manual workflow"
@@ -50,6 +58,15 @@ Run the Windows memory tests in the manually triggered job with the declared sib
 '''
 
 # ---- later
+
+[[item]]
+id = "budget-regression"
+horizon = "later"
+title = "Check task cost and verified success together"
+after = ["prompt-observers"]
+design = '''
+Replay a scripted task suite with fewer tokens but more failures and a second with equal outcomes. Report uncertainty, timeouts and time spent on discarded branches before accepting savings.
+'''
 
 [[item]]
 id = "children-when-parent-dies"
@@ -137,4 +154,12 @@ horizon = "later"
 title = "Expose reproducible measurement queries to a read-only consumer"
 design = '''
 Supply recorded conditions, comparable groups and supported summaries for a fixed fixture. Compare composed queries with direct Ledgerbook answers. Flag incompatible conditions and missing observations. Keep statistics and measurement records in Ledgerbook. Exercise this optional adapter with a fixture for the Chrysopoet compounder-measurement comparison.
+'''
+
+[[item]]
+id = "text-comparison"
+horizon = "later"
+title = "Report changes in categorical text observations"
+design = '''
+When a consumer needs it, test grouped text counts, missing values and changed outcomes on a fixed pair. Keep numeric summaries unchanged.
 '''
