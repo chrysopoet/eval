@@ -1,4 +1,4 @@
-# ADR uehp: spec run and spec check take --cell to run or check named cells
+# ADR chrysopoet/ledgerbook/uehp: spec run and spec check take --cell to run or check named cells
 
 ## Context
 

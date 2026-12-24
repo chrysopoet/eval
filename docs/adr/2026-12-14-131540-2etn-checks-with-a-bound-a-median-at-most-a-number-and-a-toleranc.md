@@ -1,4 +1,4 @@
-# ADR 2etn: Checks with a bound: a median at most a number, and a tolerance for not worse
+# ADR chrysopoet/ledgerbook/2etn: Checks with a bound: a median at most a number, and a tolerance for not worse
 
 ## Context
 

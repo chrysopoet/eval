@@ -1,4 +1,4 @@
-# ADR dz8c: Spec and runner: a TOML grid of commands, and how their output is read
+# ADR chrysopoet/ledgerbook/dz8c: Spec and runner: a TOML grid of commands, and how their output is read
 
 ## Context
 

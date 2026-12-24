@@ -1,4 +1,4 @@
-# ADR tgwx: The store lives in a workroom workspace, and nothing secret is recorded
+# ADR chrysopoet/ledgerbook/tgwx: The store lives in a workroom workspace, and nothing secret is recorded
 
 ## Context
 

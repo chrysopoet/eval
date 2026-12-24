@@ -1,4 +1,4 @@
-# ADR 3e7w: pair the runs of two groups by a condition
+# ADR chrysopoet/ledgerbook/3e7w: pair the runs of two groups by a condition
 
 ## Context
 
