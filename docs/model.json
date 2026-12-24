@@ -1,9 +1,0 @@
-{
-  "version": 1,
-  "project": "ledgerbook",
-  "github": "chrysopoet/ledgerbook",
-  "managed_pages": true,
-  "types": {},
-  "records": {},
-  "outbox": {}
-}
