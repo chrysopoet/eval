@@ -1,3 +1,5 @@
+namespace = "chrysopoet/ledgerbook"
+
 # What is left to do. Work, not decisions and not current state: the decisions are in docs/adr/,
 # what is built is in the README.
 #
@@ -28,7 +30,7 @@ adr = "zptg"
 # ---- next
 
 [[item]]
-id = "difference-interval"
+id = "chrysopoet/ledgerbook/difference-interval"
 horizon = "next"
 title = "An interval for the difference of two pass rates"
 adr = ["j3at"]
@@ -38,7 +40,7 @@ An interval for the difference (Wilson, Newcombe) gives its size, which Fisher's
 '''
 
 [[item]]
-id = "memory-unit-evidence"
+id = "chrysopoet/ledgerbook/memory-unit-evidence"
 horizon = "next"
 title = "Confirm the memory unit from evidence"
 adr = ["23x5"]
@@ -47,7 +49,7 @@ MiB is the first choice; it changes with evidence.
 '''
 
 [[item]]
-id = "windows-ci-memory"
+id = "chrysopoet/ledgerbook/windows-ci-memory"
 horizon = "next"
 title = "Verify memory collection on native Windows in the manual workflow"
 adr = ["23x5"]
@@ -58,7 +60,7 @@ Run the Windows memory tests in the manually triggered job with the declared sib
 # ---- later
 
 [[item]]
-id = "compounder-measurement"
+id = "chrysopoet/ledgerbook/compounder-measurement"
 horizon = "later"
 title = "Expose reproducible measurement queries to a read-only consumer"
 design = '''
@@ -66,7 +68,7 @@ Supply recorded conditions, comparable groups and supported summaries for a fixe
 '''
 
 [[item]]
-id = "paired-observations"
+id = "chrysopoet/ledgerbook/paired-observations"
 horizon = "later"
 title = "Pair predicted and measured phases without leaking evaluation data"
 design = '''
@@ -74,7 +76,7 @@ Provide a read-only query fixture keyed by workload, calibration, configuration 
 '''
 
 [[item]]
-id = "failed-observations"
+id = "chrysopoet/ledgerbook/failed-observations"
 horizon = "later"
 title = "Keep failed requests visible without corrupting fit estimates"
 design = '''
@@ -82,7 +84,7 @@ Use a fixture with a failed request and a measured startup peak beside two compl
 '''
 
 [[item]]
-id = "failure-bundle"
+id = "chrysopoet/ledgerbook/failure-bundle"
 horizon = "later"
 title = "Reproduce the first divergent event without exporting private inputs"
 design = '''
@@ -90,7 +92,7 @@ Bind task, world, model, template, grants and ordered event digests to a local m
 '''
 
 [[item]]
-id = "budget-regression"
+id = "chrysopoet/ledgerbook/budget-regression"
 horizon = "later"
 title = "Check task cost and verified success together"
 design = '''
@@ -98,7 +100,7 @@ Replay a scripted task suite with fewer tokens but more failures and a second wi
 '''
 
 [[item]]
-id = "children-when-parent-dies"
+id = "chrysopoet/ledgerbook/children-when-parent-dies"
 horizon = "later"
 title = "Signal the children when the parent is killed"
 adr = ["23x5"]
@@ -107,7 +109,7 @@ Linux can ask for children to be signalled when their parent dies. Not used yet.
 '''
 
 [[item]]
-id = "smaller-run-memory"
+id = "chrysopoet/ledgerbook/smaller-run-memory"
 horizon = "later"
 title = "Measure the memory of a small run"
 adr = ["j3at"]
@@ -116,7 +118,7 @@ A run of three observations takes 8.5 KB. Not worth reducing while the default i
 '''
 
 [[item]]
-id = "streaming-summary"
+id = "chrysopoet/ledgerbook/streaming-summary"
 horizon = "later"
 title = "Measure whether a streaming summary is needed"
 adr = ["j3at"]
@@ -125,7 +127,7 @@ The memory of `summary` is linear in the runs that match. Change it only when a 
 '''
 
 [[item]]
-id = "condition-filter-in-store"
+id = "chrysopoet/ledgerbook/condition-filter-in-store"
 horizon = "later"
 title = "Filter conditions in the store"
 adr = ["bdbx"]
@@ -134,7 +136,7 @@ Conditions are matched in Rust, so filtering on them loads the runs into memory.
 '''
 
 [[item]]
-id = "record-reads-lines"
+id = "chrysopoet/ledgerbook/record-reads-lines"
 horizon = "later"
 title = "`record` reads JSON Lines"
 adr = ["dz8c"]
@@ -143,7 +145,7 @@ design = '''
 '''
 
 [[item]]
-id = "graceful-stop-windows"
+id = "chrysopoet/ledgerbook/graceful-stop-windows"
 horizon = "later"
 title = "A graceful stop on Windows"
 adr = ["23x5"]
@@ -152,7 +154,7 @@ The job is terminated at once on Windows. A graceful stop is not built.
 '''
 
 [[item]]
-id = "windows-process-tests"
+id = "chrysopoet/ledgerbook/windows-process-tests"
 horizon = "later"
 title = "Windows twins of the process tests"
 adr = ["23x5"]
@@ -161,7 +163,7 @@ The Unix tests for process groups, services and interruption have no Windows twi
 '''
 
 [[item]]
-id = "cell-limit-evidence"
+id = "chrysopoet/ledgerbook/cell-limit-evidence"
 horizon = "later"
 title = "Set the cell limit from evidence"
 adr = ["dz8c"]
@@ -170,7 +172,7 @@ design = '''
 '''
 
 [[item]]
-id = "gridless-spec-group"
+id = "chrysopoet/ledgerbook/gridless-spec-group"
 horizon = "later"
 title = "Give the runs of a spec with no grid one group, so summary reads them together"
 design = '''
@@ -178,7 +180,7 @@ Seen on a spec of 30 runs with no grid and no `group`: `Spec::group_for` (crates
 '''
 
 [[item]]
-id = "text-comparison"
+id = "chrysopoet/ledgerbook/text-comparison"
 horizon = "later"
 title = "Report changes in categorical text observations"
 design = '''

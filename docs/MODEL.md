@@ -18,27 +18,27 @@ Inspect a solution with `cr8ctl model show adr:ID`. Revise its Decision section 
 
 ### Next
 
-- `difference-interval` An interval for the difference of two pass rates · ready
-- `memory-unit-evidence` Confirm the memory unit from evidence · ready
-- `windows-ci-memory` Verify memory collection on native Windows in the manual workflow · ready
+- `chrysopoet/ledgerbook/difference-interval` An interval for the difference of two pass rates · ready
+- `chrysopoet/ledgerbook/memory-unit-evidence` Confirm the memory unit from evidence · ready
+- `chrysopoet/ledgerbook/windows-ci-memory` Verify memory collection on native Windows in the manual workflow · ready
 
 ### Later
 
-- `compounder-measurement` Expose reproducible measurement queries to a read-only consumer
-- `paired-observations` Pair predicted and measured phases without leaking evaluation data
-- `failed-observations` Keep failed requests visible without corrupting fit estimates
-- `failure-bundle` Reproduce the first divergent event without exporting private inputs
-- `budget-regression` Check task cost and verified success together
-- `children-when-parent-dies` Signal the children when the parent is killed
-- `smaller-run-memory` Measure the memory of a small run
-- `streaming-summary` Measure whether a streaming summary is needed
-- `condition-filter-in-store` Filter conditions in the store
-- `record-reads-lines` `record` reads JSON Lines
-- `graceful-stop-windows` A graceful stop on Windows
-- `windows-process-tests` Windows twins of the process tests
-- `cell-limit-evidence` Set the cell limit from evidence
-- `gridless-spec-group` Give the runs of a spec with no grid one group, so summary reads them together
-- `text-comparison` Report changes in categorical text observations
+- `chrysopoet/ledgerbook/compounder-measurement` Expose reproducible measurement queries to a read-only consumer
+- `chrysopoet/ledgerbook/paired-observations` Pair predicted and measured phases without leaking evaluation data
+- `chrysopoet/ledgerbook/failed-observations` Keep failed requests visible without corrupting fit estimates
+- `chrysopoet/ledgerbook/failure-bundle` Reproduce the first divergent event without exporting private inputs
+- `chrysopoet/ledgerbook/budget-regression` Check task cost and verified success together
+- `chrysopoet/ledgerbook/children-when-parent-dies` Signal the children when the parent is killed
+- `chrysopoet/ledgerbook/smaller-run-memory` Measure the memory of a small run
+- `chrysopoet/ledgerbook/streaming-summary` Measure whether a streaming summary is needed
+- `chrysopoet/ledgerbook/condition-filter-in-store` Filter conditions in the store
+- `chrysopoet/ledgerbook/record-reads-lines` `record` reads JSON Lines
+- `chrysopoet/ledgerbook/graceful-stop-windows` A graceful stop on Windows
+- `chrysopoet/ledgerbook/windows-process-tests` Windows twins of the process tests
+- `chrysopoet/ledgerbook/cell-limit-evidence` Set the cell limit from evidence
+- `chrysopoet/ledgerbook/gridless-spec-group` Give the runs of a spec with no grid one group, so summary reads them together
+- `chrysopoet/ledgerbook/text-comparison` Report changes in categorical text observations
 
 ## Open questions
 
