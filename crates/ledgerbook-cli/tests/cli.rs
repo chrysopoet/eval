@@ -3526,7 +3526,7 @@ fn workflow_guide_selects_both_groups_and_pins_the_job_batch() {
     let store = Store::in_dir(&dir);
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/examples/review.toml"
+        "/../../measurements/review/spec.toml"
     );
     let checked = store.run(
         &[

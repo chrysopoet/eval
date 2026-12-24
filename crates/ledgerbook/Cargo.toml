@@ -9,3 +9,7 @@ publish.workspace = true
 
 [dev-dependencies]
 ledgerbook-testkit = { path = "../ledgerbook-testkit" }
+
+[[example]]
+name = "signed_rank"
+path = "measurements/signed-rank/signed_rank.rs"
