@@ -11,7 +11,8 @@ Inspect a solution with `cr8ctl model show adr:ID`. Revise its Decision section 
 
 ## Goals
 
-No goal recorded.
+- **Current** · `rate-difference` Quantify uncertainty in the difference between two pass rates
+  - [ ] `zptg/c1` Reference examples including zero and perfect rates match published interval calculations within a stated tolerance.
 
 ## Plan
 
@@ -68,6 +69,8 @@ No goal recorded.
   > - **`spec run FILE --cell NAME`** runs only the named cells, each with its whole grid of warm-up and recorded runs. `--cell` is repeatable. The cells run in the spec's `order`, among the chosen cells only. - **A cell is named by its…
 - [`q367` Reconcile numeric stream observations by model step](adr/2026-12-23-133033-q367-reconcile-numeric-stream-observations-by-model-step.md#decision)
   > Accept numeric stream events in the core. Give each generation a dense ordinal within its attempt. Count the first nonempty fragment including reasoning and tool arguments. A zero delay is observed immediately. No output leaves the delay…
+- [`zptg` Quantify uncertainty in the difference between two pass rates](adr/2026-12-24-201728-zptg-quantify-uncertainty-in-the-difference-between-two-pass-rate.md#decision)
+  > Use a Newcombe interval based on Wilson bounds alongside observed rates.
 
 ## Reference
 

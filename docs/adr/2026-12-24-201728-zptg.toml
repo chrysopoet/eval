@@ -1,0 +1,5 @@
+area = "quality"
+
+[[claim]]
+id = "c1"
+text = "Reference examples including zero and perfect rates match published interval calculations within a stated tolerance."
