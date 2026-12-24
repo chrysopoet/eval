@@ -1259,14 +1259,14 @@ heading = """
 """
 body = """
 
-Run from the product root on Unix with Ledgerbook and jq on PATH. The [example](examples/review.toml) deliberately adds a short sleep to one group. It records fourteen executions and limits each to two seconds. Use a fresh directory so cleanup affects only the demo.
+Run from the product root on Unix with Ledgerbook and jq on PATH. The [example](../measurements/review/spec.toml) deliberately adds a short sleep to one group. It records fourteen executions and limits each to two seconds. Use a fresh directory so cleanup affects only the demo.
 
 ```sh
 demo=$(mktemp -d)
 export LEDGERBOOK_DB="$demo/demo.db"
 ledgerbook store --json
-ledgerbook spec check docs/examples/review.toml --cell fast --cell slow
-ledgerbook spec run docs/examples/review.toml --cell fast --cell slow --background --json > "$demo/job.json"
+ledgerbook spec check measurements/review/spec.toml --cell fast --cell slow
+ledgerbook spec run measurements/review/spec.toml --cell fast --cell slow --background --json > "$demo/job.json"
 job=$(jq -er .id "$demo/job.json")
 ledgerbook status "$job"
 ```
