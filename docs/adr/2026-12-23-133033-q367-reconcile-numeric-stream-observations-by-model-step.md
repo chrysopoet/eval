@@ -1,4 +1,4 @@
-# ADR q367: Reconcile numeric stream observations by model step
+# ADR chrysopoet/ledgerbook/q367: Reconcile numeric stream observations by model step
 
 ## Context
 

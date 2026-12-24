@@ -1,4 +1,4 @@
-# ADR zptg: Quantify uncertainty in the difference between two pass rates
+# ADR chrysopoet/ledgerbook/zptg: Quantify uncertainty in the difference between two pass rates
 
 ## Context
 

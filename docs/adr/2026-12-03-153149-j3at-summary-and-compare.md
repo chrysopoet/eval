@@ -1,4 +1,4 @@
-# ADR j3at: Summary and compare: bounded lists, runs that completed, and every kind of value
+# ADR chrysopoet/ledgerbook/j3at: Summary and compare: bounded lists, runs that completed, and every kind of value
 
 ## Context
 

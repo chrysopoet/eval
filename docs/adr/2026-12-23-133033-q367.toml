@@ -1,5 +1,5 @@
 area = "data"
-needs = ["bdbx"]
+needs = ["chrysopoet/ledgerbook/bdbx"]
 
 [[claim]]
 id = "c1"

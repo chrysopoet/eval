@@ -1,4 +1,4 @@
-# ADR yufv: A measurement workflow without wrappers: steps, batches, reports and discovery
+# ADR chrysopoet/ledgerbook/yufv: A measurement workflow without wrappers: steps, batches, reports and discovery
 
 ## Context
 

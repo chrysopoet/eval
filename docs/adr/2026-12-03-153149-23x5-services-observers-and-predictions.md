@@ -1,4 +1,4 @@
-# ADR 23x5: Observers, services and predictions: what the runner measures beside a command
+# ADR chrysopoet/ledgerbook/23x5: Observers, services and predictions: what the runner measures beside a command
 
 ## Context
 

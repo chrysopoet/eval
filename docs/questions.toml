@@ -4,7 +4,7 @@
 
 [[question]]
 id = "Q2"
-adr = "dz8c"
+adr = "chrysopoet/ledgerbook/dz8c"
 state = "open"
 text = '''
 **Shell commands.** `run` starts a program directly. A pipeline needs `sh -c` written out by the caller, who is then responsible for it. (From ADR dz8c.)
@@ -12,7 +12,7 @@ text = '''
 
 [[question]]
 id = "Q3"
-adr = "tgwx"
+adr = "chrysopoet/ledgerbook/tgwx"
 state = "open"
 text = '''
 **Access on Windows.** It is the default of the user's profile. A stricter access list is not set. (From ADR tgwx.)
@@ -20,7 +20,7 @@ text = '''
 
 [[question]]
 id = "Q5"
-adr = "yufv"
+adr = "chrysopoet/ledgerbook/yufv"
 state = "open"
 text = '''
 **CSV output of `report`,** as hyperfine offers. Markdown and JSON cover what was needed. (From ADR yufv.)
@@ -28,7 +28,7 @@ text = '''
 
 [[question]]
 id = "Q6"
-adr = "dz8c"
+adr = "chrysopoet/ledgerbook/dz8c"
 state = "open"
 text = '''
 **Time and memory of a many-run command.** Recording them once for the whole execution would need a place in the store for something that belongs to no run. (From ADR dz8c.)
@@ -36,20 +36,20 @@ text = '''
 
 [[question]]
 id = "Q7"
-adr = "yufv"
+adr = "chrysopoet/ledgerbook/yufv"
 state = "answered"
 answered = 2026-12-22
-answer_in = "yufv"
+answer_in = "chrysopoet/ledgerbook/yufv"
 text = '''
 **Which other workspaces are searched.** All workspaces under the chrysopoet workspaces folder, or only those the workroom lists for the same user. The proposal is the workroom list. (From ADR yufv.)
 '''
 
 [[question]]
 id = "Q8"
-adr = "yufv"
+adr = "chrysopoet/ledgerbook/yufv"
 state = "answered"
 answered = 2026-12-22
-answer_in = "yufv"
+answer_in = "chrysopoet/ledgerbook/yufv"
 text = '''
 **Whether `measurement list` shows every batch by default** or only with a flag. The proposal is every batch, since the summary line already hides them. (From ADR yufv.)
 '''

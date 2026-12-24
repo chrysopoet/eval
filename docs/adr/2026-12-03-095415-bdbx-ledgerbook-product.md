@@ -1,4 +1,4 @@
-# ADR bdbx: ledgerbook: a product for measurements
+# ADR chrysopoet/ledgerbook/bdbx: ledgerbook: a product for measurements
 
 ## Context
 

@@ -11,8 +11,8 @@ Inspect a solution with `cr8ctl model show adr:ID`. Revise its Decision section 
 
 ## Goals
 
-- **Current** · `rate-difference` Quantify uncertainty in the difference between two pass rates
-  - [ ] `zptg/c1` Reference examples including zero and perfect rates match published interval calculations within a stated tolerance.
+- **Current** · `chrysopoet/ledgerbook/rate-difference` Quantify uncertainty in the difference between two pass rates
+  - [ ] `chrysopoet/ledgerbook/zptg/c1` Reference examples including zero and perfect rates match published interval calculations within a stated tolerance.
 
 ## Plan
 
@@ -49,27 +49,27 @@ Inspect a solution with `cr8ctl model show adr:ID`. Revise its Decision section 
 
 ## Decisions
 
-- [`bdbx` ledgerbook: a product for measurements](adr/2026-12-03-095415-bdbx-ledgerbook-product.md#decision)
+- [`chrysopoet/ledgerbook/bdbx` ledgerbook: a product for measurements](adr/2026-12-03-095415-bdbx-ledgerbook-product.md#decision)
   > ### The product
-- [`tgwx` The store lives in a workroom workspace, and nothing secret is recorded](adr/2026-12-03-102438-tgwx-workspaces-and-private-data.md#decision)
+- [`chrysopoet/ledgerbook/tgwx` The store lives in a workroom workspace, and nothing secret is recorded](adr/2026-12-03-102438-tgwx-workspaces-and-private-data.md#decision)
   > ### Workspaces are workroom's
-- [`23x5` Observers, services and predictions: what the runner measures beside a command](adr/2026-12-03-153149-23x5-services-observers-and-predictions.md#decision)
+- [`chrysopoet/ledgerbook/23x5` Observers, services and predictions: what the runner measures beside a command](adr/2026-12-03-153149-23x5-services-observers-and-predictions.md#decision)
   > ### Programs start through sequester
-- [`dz8c` Spec and runner: a TOML grid of commands, and how their output is read](adr/2026-12-03-153149-dz8c-spec-and-runner.md#decision)
+- [`chrysopoet/ledgerbook/dz8c` Spec and runner: a TOML grid of commands, and how their output is read](adr/2026-12-03-153149-dz8c-spec-and-runner.md#decision)
   > ### `ledgerbook run`: one command, one run
-- [`j3at` Summary and compare: bounded lists, runs that completed, and every kind of value](adr/2026-12-03-153149-j3at-summary-and-compare.md#decision)
+- [`chrysopoet/ledgerbook/j3at` Summary and compare: bounded lists, runs that completed, and every kind of value](adr/2026-12-03-153149-j3at-summary-and-compare.md#decision)
   > ### Lists are bounded
-- [`yufv` A measurement workflow without wrappers: steps, batches, reports and discovery](adr/2026-12-06-150927-yufv-measurement-workflow-and-discovery.md#decision)
+- [`chrysopoet/ledgerbook/yufv` A measurement workflow without wrappers: steps, batches, reports and discovery](adr/2026-12-06-150927-yufv-measurement-workflow-and-discovery.md#decision)
   > ### Untimed steps: `setup`, `prepare`, `cleanup`
-- [`2etn` Checks with a bound: a median at most a number, and a tolerance for not worse](adr/2026-12-14-131540-2etn-checks-with-a-bound-a-median-at-most-a-number-and-a-toleranc.md#decision)
+- [`chrysopoet/ledgerbook/2etn` Checks with a bound: a median at most a number, and a tolerance for not worse](adr/2026-12-14-131540-2etn-checks-with-a-bound-a-median-at-most-a-number-and-a-toleranc.md#decision)
   > - **`summary --require-median-at-most OBSERVATION=NUMBER\[UNIT]`.** Exit 3 unless at least one group read has numbers of the observation, and the median of every such group is at most the number, in the observation's unit. A unit after the…
-- [`3e7w` pair the runs of two groups by a condition](adr/2026-12-16-120000-3e7w-pair-the-runs-of-two-groups-by-a-condition.md#decision)
+- [`chrysopoet/ledgerbook/3e7w` pair the runs of two groups by a condition](adr/2026-12-16-120000-3e7w-pair-the-runs-of-two-groups-by-a-condition.md#decision)
   > - **`compare --pair-by KEY`**, for numbers only. The runs of group `a` and group `b` are paired by the value of the condition `KEY`: for each value, the median of a's runs and the median of b's runs. Each pair gives one difference, b minus…
-- [`uehp` spec run and spec check take --cell to run or check named cells](adr/2026-12-18-123758-uehp-spec-run-and-spec-check-take-cell-to-run-or-check-named-cell.md#decision)
+- [`chrysopoet/ledgerbook/uehp` spec run and spec check take --cell to run or check named cells](adr/2026-12-18-123758-uehp-spec-run-and-spec-check-take-cell-to-run-or-check-named-cell.md#decision)
   > - **`spec run FILE --cell NAME`** runs only the named cells, each with its whole grid of warm-up and recorded runs. `--cell` is repeatable. The cells run in the spec's `order`, among the chosen cells only. - **A cell is named by its…
-- [`q367` Reconcile numeric stream observations by model step](adr/2026-12-23-133033-q367-reconcile-numeric-stream-observations-by-model-step.md#decision)
+- [`chrysopoet/ledgerbook/q367` Reconcile numeric stream observations by model step](adr/2026-12-23-133033-q367-reconcile-numeric-stream-observations-by-model-step.md#decision)
   > Accept numeric stream events in the core. Give each generation a dense ordinal within its attempt. Count the first nonempty fragment including reasoning and tool arguments. A zero delay is observed immediately. No output leaves the delay…
-- [`zptg` Quantify uncertainty in the difference between two pass rates](adr/2026-12-24-201728-zptg-quantify-uncertainty-in-the-difference-between-two-pass-rate.md#decision)
+- [`chrysopoet/ledgerbook/zptg` Quantify uncertainty in the difference between two pass rates](adr/2026-12-24-201728-zptg-quantify-uncertainty-in-the-difference-between-two-pass-rate.md#decision)
   > Use a Newcombe interval based on Wilson bounds alongside observed rates.
 
 ## Reference

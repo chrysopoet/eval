@@ -1,6 +1,6 @@
 [["docs/adr/2026-12-03-095415-bdbx-ledgerbook-product.md"]]
 heading = """
-# ADR bdbx: ledgerbook: a product for measurements
+# ADR chrysopoet/ledgerbook/bdbx: ledgerbook: a product for measurements
 """
 body = """
 
@@ -178,7 +178,7 @@ body = """
 
 [["docs/adr/2026-12-03-102438-tgwx-workspaces-and-private-data.md"]]
 heading = """
-# ADR tgwx: The store lives in a workroom workspace, and nothing secret is recorded
+# ADR chrysopoet/ledgerbook/tgwx: The store lives in a workroom workspace, and nothing secret is recorded
 """
 body = """
 
@@ -266,7 +266,7 @@ body = """
 
 [["docs/adr/2026-12-03-153149-23x5-services-observers-and-predictions.md"]]
 heading = """
-# ADR 23x5: Observers, services and predictions: what the runner measures beside a command
+# ADR chrysopoet/ledgerbook/23x5: Observers, services and predictions: what the runner measures beside a command
 """
 body = """
 
@@ -445,7 +445,7 @@ body = """
 
 [["docs/adr/2026-12-03-153149-dz8c-spec-and-runner.md"]]
 heading = """
-# ADR dz8c: Spec and runner: a TOML grid of commands, and how their output is read
+# ADR chrysopoet/ledgerbook/dz8c: Spec and runner: a TOML grid of commands, and how their output is read
 """
 body = """
 
@@ -639,7 +639,7 @@ body = """
 
 [["docs/adr/2026-12-03-153149-j3at-summary-and-compare.md"]]
 heading = """
-# ADR j3at: Summary and compare: bounded lists, runs that completed, and every kind of value
+# ADR chrysopoet/ledgerbook/j3at: Summary and compare: bounded lists, runs that completed, and every kind of value
 """
 body = """
 
@@ -802,7 +802,7 @@ body = """
 
 [["docs/adr/2026-12-06-150927-yufv-measurement-workflow-and-discovery.md"]]
 heading = """
-# ADR yufv: A measurement workflow without wrappers: steps, batches, reports and discovery
+# ADR chrysopoet/ledgerbook/yufv: A measurement workflow without wrappers: steps, batches, reports and discovery
 """
 body = """
 
@@ -966,7 +966,7 @@ body = """
 
 [["docs/adr/2026-12-14-131540-2etn-checks-with-a-bound-a-median-at-most-a-number-and-a-toleranc.md"]]
 heading = """
-# ADR 2etn: Checks with a bound: a median at most a number, and a tolerance for not worse
+# ADR chrysopoet/ledgerbook/2etn: Checks with a bound: a median at most a number, and a tolerance for not worse
 """
 body = """
 
@@ -1029,7 +1029,7 @@ body = """
 
 [["docs/adr/2026-12-16-120000-3e7w-pair-the-runs-of-two-groups-by-a-condition.md"]]
 heading = """
-# ADR 3e7w: pair the runs of two groups by a condition
+# ADR chrysopoet/ledgerbook/3e7w: pair the runs of two groups by a condition
 """
 body = """
 
@@ -1085,7 +1085,7 @@ body = """
 
 [["docs/adr/2026-12-18-123758-uehp-spec-run-and-spec-check-take-cell-to-run-or-check-named-cell.md"]]
 heading = """
-# ADR uehp: spec run and spec check take --cell to run or check named cells
+# ADR chrysopoet/ledgerbook/uehp: spec run and spec check take --cell to run or check named cells
 """
 body = """
 
@@ -1141,7 +1141,7 @@ body = """
 
 [["docs/adr/2026-12-23-133033-q367-reconcile-numeric-stream-observations-by-model-step.md"]]
 heading = """
-# ADR q367: Reconcile numeric stream observations by model step
+# ADR chrysopoet/ledgerbook/q367: Reconcile numeric stream observations by model step
 """
 body = """
 
@@ -1195,7 +1195,7 @@ readings as zero would overstate full rereads.
 
 [["docs/adr/2026-12-24-201728-zptg-quantify-uncertainty-in-the-difference-between-two-pass-rate.md"]]
 heading = """
-# ADR zptg: Quantify uncertainty in the difference between two pass rates
+# ADR chrysopoet/ledgerbook/zptg: Quantify uncertainty in the difference between two pass rates
 """
 body = """
 
