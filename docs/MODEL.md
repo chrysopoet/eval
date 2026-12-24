@@ -11,7 +11,8 @@ Inspect a solution with `cr8ctl model show adr:ID`. Revise its Decision section 
 
 ## Goals
 
-No goal recorded.
+- **Current** · `rate-difference` Quantify uncertainty in the difference between two pass rates
+  - [ ] `zptg/c1` Reference examples including zero and perfect rates match published interval calculations within a stated tolerance.
 
 ## Plan
 
