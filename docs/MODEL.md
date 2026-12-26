@@ -11,14 +11,12 @@ Inspect a solution with `cr8ctl model show adr:ID`. Revise its Decision section 
 
 ## Goals
 
-- **Current** · `chrysopoet/ledgerbook/rate-difference` Quantify uncertainty in the difference between two pass rates
-  - [ ] `chrysopoet/ledgerbook/zptg/c1` Reference examples including zero and perfect rates match published interval calculations within a stated tolerance.
+No goal recorded.
 
 ## Plan
 
 ### Next
 
-- `chrysopoet/ledgerbook/difference-interval` An interval for the difference of two pass rates · ready
 - `chrysopoet/ledgerbook/memory-unit-evidence` Confirm the memory unit from evidence · ready
 - `chrysopoet/ledgerbook/windows-ci-memory` Verify memory collection on native Windows in the manual workflow · ready
 
