@@ -57,15 +57,6 @@ design = '''
 Run the Windows memory tests in the manually triggered job with the declared sibling repositories available. Check that the Windows-specific code compiled and its tests ran. Record any unverified behavior explicitly.
 '''
 
-[[item]]
-id = "chrysopoet/ledgerbook/standard-form"
-horizon = "next"
-title = "Migrate signed exports to RFC 10073"
-acceptance = "The library consumer tests accept the new composite format and reject old signatures."
-design = '''
-Use the new default from chrysopoet/touchmark/standard-form and refresh the locked provider.
-'''
-
 # ---- later
 
 [[item]]
