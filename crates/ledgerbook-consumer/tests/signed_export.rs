@@ -30,6 +30,10 @@ fn a_fractional_observation_checks_only_as_exported_by_the_expected_signer() {
     let (other, _) = HybridKey::generate().unwrap();
     let trusted = encode_public_key(&key);
     let (text, signature) = signed_export(&run, &key).unwrap();
+    assert_eq!(signature["algorithm"], "id-MLDSA65-Ed25519-SHA512");
+    let mut legacy = signature.clone();
+    legacy["algorithm"] = Json::from("ed25519+ml-dsa-65");
+    assert!(!accepts(&text, &legacy, &trusted));
     assert!(text.contains("1.25"));
     assert!(accepts(&text, &signature, &trusted));
     let changed = text.replace("1.25", "1.26");
