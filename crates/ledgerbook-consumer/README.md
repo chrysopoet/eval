@@ -7,7 +7,9 @@ checkouts listed in the [build instructions](../../README.md).
 The [fixture](tests/signed_export.rs) signs the exact JSON text of an exported
 run under a dedicated domain. This preserves fractional observations. Keep
 the original text for verification and supply the trusted key separately.
-Review the export before sharing it because signing leaves its contents visible.
+Use a new key and distribute the RFC 10073 public key independently. The
+verifier rejects old signatures. Review exports before sharing them because
+signing leaves their contents visible.
 
 A stand-in for a product that depends on ledgerbook, such as `weighhouse`, or a program that uses it through a port. It has no code: its tests are the code. They use the library crates only, never the command, so anything that only the command knows shows up as a test that cannot be written ([ADR bdbx](../../docs/adr/2026-12-03-095415-bdbx-ledgerbook-product.md)).
 
