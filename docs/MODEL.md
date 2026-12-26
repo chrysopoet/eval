@@ -21,7 +21,6 @@ Inspect a solution with `cr8ctl model show adr:ID`. Revise its Decision section 
 - `chrysopoet/ledgerbook/difference-interval` An interval for the difference of two pass rates · ready
 - `chrysopoet/ledgerbook/memory-unit-evidence` Confirm the memory unit from evidence · ready
 - `chrysopoet/ledgerbook/windows-ci-memory` Verify memory collection on native Windows in the manual workflow · ready
-- `chrysopoet/ledgerbook/signed-export` Sign exported runs using Touchmark library crates · ready
 
 ### Later
 
