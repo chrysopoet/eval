@@ -29,12 +29,12 @@ Use `ledgerbook store --json` to see the absolute destination and whether a work
 ## Quick start
 
 ### Install
-
-You need the Rust toolchain. [workroom](https://github.com/chrysopoet/workroom) gives each project a workspace, and ledgerbook needs it. Works on macOS, Linux and Windows; macOS is the one verified in behaviour.
+Use Rust and the sibling checkouts below. Ledgerbook uses [workroom](https://github.com/chrysopoet/workroom) for project storage. It supports macOS, Linux and Windows. Behaviour was verified on macOS.
 
 ```sh
 git clone https://github.com/chrysopoet/workroom workroom/src
 git clone https://github.com/chrysopoet/sequester sequester/src
+git clone https://github.com/chrysopoet/touchmark touchmark/src
 git clone https://github.com/chrysopoet/ledgerbook ledgerbook/src
 cargo install --locked --path workroom/src/crates/workroom-cli
 cargo install --locked --path ledgerbook/src/crates/ledgerbook-cli

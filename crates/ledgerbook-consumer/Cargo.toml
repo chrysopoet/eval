@@ -8,6 +8,9 @@ publish.workspace = true
 [dependencies]
 
 [dev-dependencies]
+ledgerbook-json = { path = "../ledgerbook-json" }
+touchmark = { path = "../../../../touchmark/src/crates/touchmark" }
+touchmark-aws-lc = { path = "../../../../touchmark/src/crates/touchmark-aws-lc" }
 sequester-process.workspace = true
 ledgerbook = { path = "../ledgerbook" }
 ledgerbook-http = { path = "../ledgerbook-http" }

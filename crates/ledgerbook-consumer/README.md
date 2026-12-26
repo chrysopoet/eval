@@ -1,5 +1,14 @@
 # ledgerbook-consumer
 
+## Sign an exported run
+
+Run `cargo test -p ledgerbook-consumer --test signed_export` with the sibling
+checkouts listed in the [build instructions](../../README.md).
+The [fixture](tests/signed_export.rs) signs the exact JSON text of an exported
+run under a dedicated domain. This preserves fractional observations. Keep
+the original text for verification and supply the trusted key separately.
+Review the export before sharing it because signing leaves its contents visible.
+
 A stand-in for a product that depends on ledgerbook, such as `weighhouse`, or a program that uses it through a port. It has no code: its tests are the code. They use the library crates only, never the command, so anything that only the command knows shows up as a test that cannot be written ([ADR bdbx](../../docs/adr/2026-12-03-095415-bdbx-ledgerbook-product.md)).
 
 The organisation's product principle says a product must be usable "without a shim", and that if it is not, the interface is wrong. This crate is that rule, run.
