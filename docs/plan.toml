@@ -25,15 +25,6 @@ namespace = "chrysopoet/ledgerbook"
 # ---- next
 
 [[item]]
-id = "chrysopoet/ledgerbook/memory-unit-evidence"
-horizon = "next"
-title = "Confirm the memory unit from evidence"
-adr = ["chrysopoet/ledgerbook/23x5"]
-design = '''
-MiB is the first choice; it changes with evidence.
-'''
-
-[[item]]
 id = "chrysopoet/ledgerbook/windows-ci-memory"
 horizon = "next"
 title = "Verify memory collection on native Windows in the manual workflow"

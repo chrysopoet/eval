@@ -17,7 +17,6 @@ No goal recorded.
 
 ### Next
 
-- `chrysopoet/ledgerbook/memory-unit-evidence` Confirm the memory unit from evidence · ready
 - `chrysopoet/ledgerbook/windows-ci-memory` Verify memory collection on native Windows in the manual workflow · ready
 
 ### Later
