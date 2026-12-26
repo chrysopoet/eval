@@ -1,5 +1,20 @@
 # ledgerbook
 
+## Compare pass rates
+
+For independent flag groups, `compare` prints a 95% Newcombe interval for
+the difference in percentage points (B minus A). With 10 of 10 passes in A
+and 2 of 10 in B the observed difference is −80 points and the interval
+is −94.332 to −38.404. Repeated attempts on the same case can violate
+independence. Use the existing Fisher test for the command's verdict.
+
+The library exposes `ledgerbook::summary::difference_interval`. The JSON
+contract stays unchanged. The [reference cases](../ledgerbook-consumer/tests/interval.rs)
+use the [independent Newcombe method](https://www.statsmodels.org/stable/generated/statsmodels.stats.proportion.confint_proportions_2indep.html)
+with Wilson limits and no continuity correction.
+
+## Core concepts
+
 The core of the product: what a measurement is, and the rules for recording and comparing runs. It depends on nothing else in ledgerbook. The other components depend on it ([ADR bdbx](../../docs/adr/2026-12-03-095415-bdbx-ledgerbook-product.md)).
 
 ## Contents

@@ -1734,6 +1734,10 @@ fn compare_of_flags_gives_the_counts_the_rates_and_the_p_value() {
         "{shown}"
     );
     assert!(
+        shown.contains("95% Newcombe interval (b - a): [-94.332 to -38.404] percentage points"),
+        "{shown}"
+    );
+    assert!(
         shown.contains("p (Fisher's exact test, two-sided"),
         "{shown}"
     );

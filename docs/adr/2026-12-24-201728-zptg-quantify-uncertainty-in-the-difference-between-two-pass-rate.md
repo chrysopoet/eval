@@ -6,7 +6,7 @@ The work on “An interval for the difference of two pass rates” needs a clear
 
 ## Decision
 
-Use a Newcombe interval based on Wilson bounds alongside observed rates.
+Report the 95% independent Newcombe interval for B minus A in percentage points. Combine opposing Wilson score distances by quadrature without continuity correction. The library refuses empty or impossible counts. Text shows the limits alongside rates and the existing Fisher verdict. Preserve the closed JSON schema. The reference test checks examples to 1e-9 percentage points including zero and perfect rates. Dependence between runs invalidates the independent sampling assumption.
 
 ## Consequences
 
