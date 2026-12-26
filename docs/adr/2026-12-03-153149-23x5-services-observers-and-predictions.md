@@ -30,6 +30,8 @@
 
 ### Observers recorded for every run
 
+Keep fractional MiB (1,048,576 bytes) for command, service and tree memory. In the reference archive, run 24076 records peak_memory, service_peak_memory, tree_peak_footprint and service_peak_footprint in MiB, including fractional values. Changing the stored unit would split comparisons with these records. Convert predictions from bytes, KiB or GiB before comparison. This evidence supports compatibility only. The observations measure different populations and sampling methods, and the archive does not establish a preferred display unit.
+
 - **`peak_memory`:** a number in `MiB`, lower is better, the largest memory the command used. It is the operating system's own figure for the command, exact, not sampled; a system call that fails is an error of the run, never a missing value, reported like a command that cannot be started (`command_not_started`, exit 1). On macOS it is the largest of the command and the processes it waited for. It is not recorded with `copies`.
 - **`tree_peak_footprint` (macOS only):** a number in `MiB`, lower is better, for a command run without copies. It is the sum over the command's process and every process below it by parent ID, of the physical footprint, sampled every 5 ms while the command runs, so a lower bound of the tree's peak. It is recorded when sequester gives a figure, and absent otherwise. Its `when` says it is a sampled lower bound, so a reader does not take it for an exact peak. It is the measure for a command whose memory is held below it, such as a VM runner in another process group.
 - **`http_first_byte` and `http_total`** (below), when the spec has an `http` request.
