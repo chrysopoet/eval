@@ -70,7 +70,7 @@ Inspect a solution with `cr8ctl model show adr:ID`. Revise its Decision section 
 - [`chrysopoet/ledgerbook/q367` Reconcile numeric stream observations by model step](adr/2026-12-23-133033-q367-reconcile-numeric-stream-observations-by-model-step.md#decision)
   > Accept numeric stream events in the core. Give each generation a dense ordinal within its attempt. Count the first nonempty fragment including reasoning and tool arguments. A zero delay is observed immediately. No output leaves the delay…
 - [`chrysopoet/ledgerbook/zptg` Quantify uncertainty in the difference between two pass rates](adr/2026-12-24-201728-zptg-quantify-uncertainty-in-the-difference-between-two-pass-rate.md#decision)
-  > Use a Newcombe interval based on Wilson bounds alongside observed rates.
+  > Report the 95% independent Newcombe interval for B minus A in percentage points. Combine opposing Wilson score distances by quadrature without continuity correction. The library refuses empty or impossible counts. Text shows the limits…
 
 ## Reference
 

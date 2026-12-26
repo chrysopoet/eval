@@ -398,6 +398,32 @@ fn erfc(x: f64) -> f64 {
     }
 }
 
+/// Newcombe's independent 95% interval for B minus A in percentage points.
+/// Returns no bounds for empty groups or impossible success counts.
+pub fn difference_interval(a: &FlagSummary, b: &FlagSummary) -> Option<(f64, f64)> {
+    let (pa, la, ua) = wilson(a)?;
+    let (pb, lb, ub) = wilson(b)?;
+    let delta = pb - pa;
+    Some((
+        100.0 * (delta - (pb - lb).hypot(ua - pa)),
+        100.0 * (delta + (ub - pb).hypot(pa - la)),
+    ))
+}
+
+/// Proportion and Wilson score limits without continuity correction.
+fn wilson(group: &FlagSummary) -> Option<(f64, f64, f64)> {
+    if group.total == 0 || group.completed > group.total {
+        return None;
+    }
+    const Z: f64 = 1.959_963_984_540_054;
+    let n = group.total as f64;
+    let p = group.completed as f64 / n;
+    let z2 = Z * Z;
+    let center = (group.completed as f64 + z2 / 2.0) / (n + z2);
+    let radius = Z * (n * p * (1.0 - p) + z2 / 4.0).sqrt() / (n + z2);
+    Some((p, (center - radius).max(0.0), (center + radius).min(1.0)))
+}
+
 /// Compares two groups' flags (ADR dz8c).
 pub fn compare_flags(a: &FlagSummary, b: &FlagSummary) -> FlagComparison {
     let rate = |flags: &FlagSummary| flags.completed as f64 / flags.total as f64 * 100.0;

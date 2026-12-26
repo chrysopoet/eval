@@ -493,6 +493,14 @@ fn flag_comparison<'a>(
         "difference of shares (b - a): {} percentage points",
         number_text(compared.difference)
     );
+    if let Some((low, high)) = ledgerbook::summary::difference_interval(&compared.a, &compared.b) {
+        let _ = writeln!(
+            text,
+            "95% Newcombe interval (b - a): [{} to {}] percentage points",
+            number_text(low),
+            number_text(high)
+        );
+    }
     let _ = writeln!(
         text,
         "p (Fisher's exact test, two-sided, each run taken as independent): {}",

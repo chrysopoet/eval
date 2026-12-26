@@ -245,7 +245,8 @@ enum Command {
     /// two-sided): the difference is within the noise when p is above 0.05 and the ranges of the two
     /// groups overlap; the ranges alone decide for groups too small for p to reach 0.05, three runs
     /// each. Flags, `completed` included, are compared by their counts: the share of
-    /// true in each group, and the p-value of Fisher's exact test, two-sided. The difference is
+    /// true in each group and the p-value of Fisher's exact test, two-sided. Text output includes
+    /// the 95% Newcombe interval for B minus A in percentage points. The difference is
     /// within the noise when p is above 0.05. The test takes each run as independent; runs of one
     /// case repeated tend to agree, which makes p smaller than the evidence deserves.
     Compare {

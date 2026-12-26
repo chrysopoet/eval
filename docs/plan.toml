@@ -33,8 +33,7 @@ adr = "chrysopoet/ledgerbook/zptg"
 id = "chrysopoet/ledgerbook/difference-interval"
 horizon = "next"
 title = "An interval for the difference of two pass rates"
-adr = ["chrysopoet/ledgerbook/j3at"]
-delivers = ["chrysopoet/ledgerbook/zptg/c1"]
+adr = ["chrysopoet/ledgerbook/j3at", "chrysopoet/ledgerbook/zptg"]
 design = '''
 An interval for the difference (Wilson, Newcombe) gives its size, which Fisher's exact test does not. The counts and rates are shown, and the verdict stays one answer.
 '''
