@@ -1179,12 +1179,15 @@ version = "0.1.0"
 dependencies = [
  "ledgerbook",
  "ledgerbook-http",
+ "ledgerbook-json",
  "ledgerbook-run",
  "ledgerbook-runner",
  "ledgerbook-spec",
  "ledgerbook-sqlite",
  "sequester-process",
  "tempfile",
+ "touchmark",
+ "touchmark-aws-lc",
  "workroom",
  "workroom-fs",
 ]
@@ -2342,6 +2345,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d99f8c9a7727884afe522e9bd5edbfc91a3312b36a77b5fb8926e4c31a41801"
 
 [[package]]
+name = "touchmark"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "touchmark-aws-lc"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "touchmark",
+]
+
+[[package]]
 name = "tower"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2813,6 +2831,7 @@ version = "0.1.0"
 name = "workroom-fs"
 version = "0.1.0"
 dependencies = [
+ "sha2",
  "workroom",
 ]
 

@@ -57,6 +57,15 @@ design = '''
 Run the Windows memory tests in the manually triggered job with the declared sibling repositories available. Check that the Windows-specific code compiled and its tests ran. Record any unverified behavior explicitly.
 '''
 
+[[item]]
+id = "chrysopoet/ledgerbook/signed-export"
+horizon = "next"
+title = "Sign exported runs using Touchmark library crates"
+acceptance = "Verify a run with a fractional observation and reject a changed value and a different signer."
+design = '''
+Consumer fixture for chrysopoet/touchmark/second-user. Bind the exported JSON bytes and check the expected key offline.
+'''
+
 # ---- later
 
 [[item]]
