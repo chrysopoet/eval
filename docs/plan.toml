@@ -49,6 +49,7 @@ id = "chrysopoet/ledgerbook/smaller-run-memory"
 horizon = "later"
 title = "Measure the memory of a small run"
 adr = ["chrysopoet/ledgerbook/j3at"]
+category = "experiment"
 design = '''
 A run of three observations takes 8.5 KB. Not worth reducing while the default is bounded; measure before deciding.
 '''

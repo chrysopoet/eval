@@ -1,0 +1,61 @@
+//! Synthetic SQLite fixture. One process per Ledgerbook trial.
+use ledgerbook::domain::{Direction, Observation, RunData, Value};
+use ledgerbook::store::{record, Filter, RunStore};
+use ledgerbook_sqlite::SqliteStore;
+use std::path::PathBuf;
+
+const ROWS: usize = 20_000;
+
+fn row(index: usize) -> RunData {
+    let metric = |name: &str, value| Observation {
+        name: name.into(),
+        value,
+    };
+    RunData {
+        measurement: "synthetic".into(),
+        group: Some("fixed".into()),
+        recorded_at_ms: index as i64,
+        conditions: [("cache".into(), "cold".into())].into(),
+        observations: vec![
+            metric("completed", Value::Flag(true)),
+            metric("mode", Value::Text("local".into())),
+            metric(
+                "cost",
+                Value::Number {
+                    value: index as f64,
+                    unit: "ms".into(),
+                    better: Direction::LowerIsBetter,
+                },
+            ),
+        ],
+        raw: None,
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let path = PathBuf::from(std::env::var_os("LEDGERBOOK_FIXTURE").expect("scratch directory"))
+        .join("runs.sqlite");
+    let arg = std::env::args().nth(1).expect("seed or limit");
+    if arg == "seed" {
+        std::fs::File::create_new(&path)?;
+        let mut store = SqliteStore::open(&path)?;
+        for index in 0..ROWS {
+            record(&mut store, row(index))?;
+        }
+        return Ok(());
+    }
+    assert!(path.is_file());
+    let limit: usize = arg.parse()?;
+    let store = SqliteStore::open(&path)?;
+    let runs = store.list(&Filter {
+        limit: Some(limit),
+        ..Filter::default()
+    })?;
+    assert_eq!(runs.len(), limit);
+    for (index, run) in (ROWS - limit..ROWS).zip(&runs) {
+        assert_eq!(run.data.recorded_at_ms, index as i64);
+        assert_eq!(run.data.observations.len(), 3);
+    }
+    std::hint::black_box(&runs);
+    Ok(())
+}
