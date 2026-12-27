@@ -63,15 +63,6 @@ The job is terminated at once on Windows. A graceful stop is not built.
 '''
 
 [[item]]
-id = "chrysopoet/ledgerbook/windows-process-tests"
-horizon = "later"
-title = "Windows twins of the process tests"
-adr = ["chrysopoet/ledgerbook/23x5"]
-design = '''
-The Unix tests for process groups, services and interruption have no Windows twin.
-'''
-
-[[item]]
 id = "chrysopoet/ledgerbook/cell-limit-evidence"
 horizon = "later"
 title = "Set the cell limit from evidence"
