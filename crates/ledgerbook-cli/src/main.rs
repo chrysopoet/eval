@@ -182,7 +182,8 @@ enum Command {
     },
     /// A table of one observation, one row per group, against a baseline.
     ///
-    /// Each row has the count, the median, the range and the unit, and, against --baseline, the
+    /// Text rows show counts and missing values. Against --baseline, complete groups
+    /// compare exact counts for all values. Numeric rows have the count, median, range and unit, and against --baseline, the
     /// difference in percent and whether it is within the noise (as `compare` says). A group of eight numbers or more whose
     /// earlier and later halves differ beyond the noise is flagged as drifted, with how far its median moved.
     /// With --markdown, a Markdown table for a document.

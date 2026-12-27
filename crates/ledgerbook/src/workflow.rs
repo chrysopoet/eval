@@ -133,17 +133,36 @@ pub struct ReportRow {
     pub drift_percent: Option<f64>,
 }
 
-/// The rows of a report of one observation (ADR yufv): one per group, with the spread `summary`
-/// gives, and, when `baseline` names a group, each group's difference from it in percent and the
-/// noise verdict `compare` gives. A baseline that is not a group is [`SummaryError::NoFigures`]
-/// when it is there without numbers; the caller checks that it exists.
+impl ReportRow {
+    /// Eligible runs without a value in a text report. Failed runs excluded by the
+    /// caller do not count as missing.
+    pub fn missing_texts(&self) -> usize {
+        let group = &self.summary;
+        group.runs - group.not_completed - group.texts.as_ref().map_or(0, |t| t.total)
+    }
+
+    /// Compare complete histograms, including values omitted from a short display.
+    pub fn same_text_counts(&self, baseline: &Self) -> Option<bool> {
+        if self.missing_texts() > 0 || baseline.missing_texts() > 0 {
+            return None;
+        }
+        Some(self.summary.texts.as_ref()? == baseline.summary.texts.as_ref()?)
+    }
+}
+
+/// Numeric reports compare spreads. Text reports retain groups with no values
+/// so the caller can distinguish missing evidence from equal counts.
 pub fn report(
     runs: &[Run],
     observation: &str,
     which: Runs,
     baseline: Option<&str>,
 ) -> Result<Vec<ReportRow>, SummaryError> {
-    let groups = summary::summarise(runs, observation, which)?;
+    let mut scan = summary::SummaryScan::new(observation, which);
+    for run in runs {
+        scan.add(run);
+    }
+    let groups = scan.finish_report()?;
     let base = baseline
         .and_then(|key| groups.iter().find(|group| group.key == key))
         .and_then(|group| group.number.as_ref());
@@ -162,7 +181,7 @@ pub fn report(
                 }
                 _ => (None, None),
             };
-            let drift = drift(runs, &group.key, observation, which);
+            let drift = numbers.and_then(|_| drift(runs, &group.key, observation, which));
             ReportRow {
                 summary: group.clone(),
                 percent: against.0,
@@ -365,6 +384,34 @@ mod tests {
         ];
         assert_eq!(latest_batch(&tie).as_deref(), Some("y"));
         assert_eq!(latest_batch(&[run(7, "a", 1, 1.0, None)]), None);
+    }
+
+    #[test]
+    fn text_comparisons_include_hidden_counts_and_respect_failed_runs() {
+        let mut runs = Vec::new();
+        for group in ["a", "b"] {
+            for i in 0..11 {
+                let mut sample = run(runs.len() as i64, group, 0, 0.0, None);
+                sample.data.observations[0].value = Value::Text(format!("v{i:02}"));
+                runs.push(sample);
+            }
+        }
+        let mut last = run(22, "b", 0, 0.0, None);
+        last.data.observations[0].value = Value::Text("z".into());
+        last.data.observations.push(Observation {
+            name: "completed".into(),
+            value: Value::Flag(false),
+        });
+        runs.push(last);
+        let rows = report(&runs, "t", Runs::Completed, Some("a")).unwrap();
+        assert_eq!(rows[1].same_text_counts(&rows[0]), Some(true));
+        let rows = report(&runs, "t", Runs::All, Some("a")).unwrap();
+        assert_eq!(rows[1].same_text_counts(&rows[0]), Some(false));
+        runs.push(run(23, "numeric", 0, 0.0, None));
+        assert!(matches!(
+            report(&runs, "t", Runs::All, None),
+            Err(SummaryError::MixedKinds(_))
+        ));
     }
 
     #[test]

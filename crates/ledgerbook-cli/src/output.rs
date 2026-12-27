@@ -664,6 +664,63 @@ pub fn spec_run(recorded: &[RecordedRun], batch: &str) -> Answer {
     }
 }
 
+fn text_report(
+    rows: &[ledgerbook::workflow::ReportRow],
+    baseline: Option<&str>,
+    markdown: bool,
+) -> String {
+    let mut text = String::new();
+    let base = rows
+        .iter()
+        .find(|r| Some(r.summary.key.as_str()) == baseline);
+    let escape = |s: &str| {
+        s.replace('\\', "\\\\")
+            .replace('|', "\\|")
+            .replace(['\r', '\n'], " ")
+    };
+    if markdown {
+        let head = baseline.map_or(String::new(), |b| format!(" Against {} |", escape(b)));
+        let rule = if baseline.is_some() { "---|" } else { "" };
+        let _ = writeln!(text, "| Group | n | Missing | Counts |{head}");
+        let _ = writeln!(text, "|---|---|---|---|{rule}");
+    }
+    for row in rows {
+        let key = &row.summary.key;
+        let counts = row.summary.texts.as_ref();
+        let n = counts.map_or(0, |t| t.total);
+        let values = counts.map_or_else(|| "values=-".to_owned(), texts_text);
+        let missing = row.missing_texts();
+        let against = base.map(|b| {
+            if b.summary.key == *key {
+                return "baseline";
+            }
+            match row.same_text_counts(b) {
+                Some(true) => "same counts",
+                Some(false) => "changed counts",
+                None => "incomplete",
+            }
+        });
+        if markdown {
+            let _ = write!(
+                text,
+                "| {} | {n} | {missing} | {} |",
+                escape(key),
+                escape(&values)
+            );
+            if let Some(label) = against {
+                let _ = write!(text, " {label} |");
+            }
+        } else {
+            let _ = write!(text, "{key}\tn={n}\tmissing={missing}\t{values}");
+            if let Some(label) = against {
+                let _ = write!(text, "\t{label}");
+            }
+        }
+        text.push('\n');
+    }
+    text
+}
+
 /// A report (ADR yufv): one row per group, as text, as Markdown, or as JSON.
 pub fn report(
     observation: &str,
@@ -710,7 +767,9 @@ pub fn report(
     };
     // Without a baseline there is nothing to be against, so that column is left out.
     let mut text = String::new();
-    if markdown {
+    if rows.iter().any(|r| r.summary.texts.is_some()) {
+        text = text_report(rows, baseline, markdown);
+    } else if markdown {
         let against_head = baseline.map_or(String::new(), |b| format!(" Against {b} |"));
         let against_rule = if baseline.is_some() { "---|" } else { "" };
         let _ = writeln!(

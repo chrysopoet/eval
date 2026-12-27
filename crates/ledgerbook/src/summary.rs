@@ -692,9 +692,27 @@ impl<'a> SummaryScan<'a> {
 
     /// Finish after a successful scan. A missing observation yields no groups.
     pub fn finish(self) -> Result<Vec<GroupSummary>, SummaryError> {
+        self.finish_groups(false)
+    }
+
+    /// Keep empty groups in a text report so an absent outcome is visible.
+    pub(crate) fn finish_report(self) -> Result<Vec<GroupSummary>, SummaryError> {
+        let text = self.groups.values().any(|g| !g.texts.is_empty());
+        if text
+            && self
+                .groups
+                .values()
+                .any(|g| !g.values.is_empty() || g.total > 0 || !g.errors.is_empty())
+        {
+            return Err(SummaryError::MixedKinds(self.observation.to_owned()));
+        }
+        self.finish_groups(text)
+    }
+
+    fn finish_groups(self, include_missing: bool) -> Result<Vec<GroupSummary>, SummaryError> {
         self.groups
             .into_iter()
-            .filter(|(_, group)| group.present)
+            .filter(|(_, group)| include_missing || group.present)
             .map(|(key, group)| group.finish(key, self.observation))
             .collect()
     }
