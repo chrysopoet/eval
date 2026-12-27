@@ -24,7 +24,6 @@ No goal recorded.
 
 - `chrysopoet/ledgerbook/record-reads-lines` `record` reads JSON Lines
 - `chrysopoet/ledgerbook/graceful-stop-windows` A graceful stop on Windows
-- `chrysopoet/ledgerbook/cell-limit-evidence` Set the cell limit from evidence
 
 ## Open questions
 
