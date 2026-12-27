@@ -21,3 +21,10 @@ python3.14 measurements/grid/audit.py --check
 target/debug/ledgerbook spec check measurements/grid/grid.toml
 cr8st --workspace chrysopoet scratch run grid -- target/debug/ledgerbook spec run measurements/grid/grid.toml
 ```
+
+Batch `20261227T160218-4402` in the Ledgerbook workspace used reader
+revision `fdfa580` and project revision `8b76f08`. All 475 specs passed.
+Another 57 TOML files were outside the version 1 cohort. The nearest-rank
+95th percentile was 17 cells and the maximum was 475. No size refusal
+supports raising the guard. Keep 1,000 for compatibility. The controls
+also show that 1,000 cells with two repeats schedule 2,000 recorded runs.

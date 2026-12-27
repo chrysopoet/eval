@@ -506,7 +506,7 @@ context = [4096, 8192]
 ```
 
 - **Placeholders.** `{name}` in an argument, or in `group`, is replaced by the cell's value. A name that is not in `[grid]` is refused. A literal brace is written `{{` or `}}`.
-- **Grid.** The cartesian product of the parameter lists, in the order the lists are given. Parameters are visited in name order. Values may be strings, integers, floats or booleans. A grid over 1000 cells is refused, so a typo cannot start days of work.
+- **Grid.** The cartesian product of the parameter lists, in the order the lists are given. Parameters are visited in name order. Values may be strings, integers, floats or booleans. Refuse grids above 1,000 cells before expansion. In the [grid audit](../../measurements/grid/README.md), 475 project specs validated, the largest had 475 cells and none were refused for size. Keep the existing limit to preserve compatibility and catch accidental expansion. Repeats and command duration still require separate budgeting.
 - **Conditions.** Each grid parameter is recorded as a condition with its name and value, next to the static `conditions`. A name in both is refused. The machine conditions (operating system, architecture, ledgerbook version) are added as they are for `record`, with the further machine and source conditions of [ADR yufv](2026-12-06-150927-yufv-measurement-workflow-and-discovery.md).
 - **Command line.** `command` is started directly, with no shell, as in `run`.
 - **Spec identity.** Each run records the condition `spec_sha256` (the SHA-256 of the spec file's bytes) and `spec_version`. A changed spec is never mistaken for the old one.
