@@ -1,5 +1,16 @@
 # ledgerbook-consumer
 
+## Failed requests and calibration
+
+Run `cargo test -p ledgerbook-consumer --test failed`. In the
+[fixture](tests/failed.rs) the mixed group costs 100 ms including a
+70 ms failure. Use `Runs::All` for cost and observed startup peaks.
+Use `Runs::Completed` for each phase's calibration. The two completed
+requests have a median absolute error of 15% for startup and 5% for
+decode. One attempt is excluded. The all-failed group has no estimate.
+Join the phase summaries back to the cost groups by name because a phase
+that never started can have no row.
+
 ## Sign an exported run
 
 Run `cargo test -p ledgerbook-consumer --test signed_export` with the sibling
