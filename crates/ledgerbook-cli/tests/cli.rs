@@ -986,6 +986,7 @@ fn usage_errors_follow_the_same_rules() {
     assert_eq!(json_of(&stderr(&as_json))["error"]["code"], "usage");
 
     let bare = Command::new(env!("CARGO_BIN_EXE_ledgerbook"))
+        .env_remove("LEDGERBOOK_DB")
         .output()
         .unwrap();
     assert_eq!(bare.status.code(), Some(2));
@@ -2844,6 +2845,7 @@ mod security {
                 .args(args)
                 .current_dir(&project)
                 .env("HOME", &home)
+                .env_remove("LEDGERBOOK_DB")
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())

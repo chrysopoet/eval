@@ -30,3 +30,13 @@ Compare median peak RSS across limits. The difference divided by the
 additional records estimates the incremental process cost, including
 SQLite cache and allocator effects. This excludes CLI rendering. Keep
 the fixture only while readers need it.
+
+On Apple silicon, batch `20261227T042520-6858` completed all 28 reads at
+`e8c8368`. Median peak RSS for 1, 1000, 10000 and 20000 rows was 3.344,
+5.000, 19.156 and 31.156 MiB respectively. The last 10000 records added
+12 MiB, about 1.23 KiB per record. These figures support keeping the
+bounded list unchanged. They do not predict costs for long payloads.
+
+Scope the database override to measurement commands. To test CLI
+isolation, run its tests with `LEDGERBOOK_DB` pointing to an absent
+file in disposable scratch and check that the file remains absent.
