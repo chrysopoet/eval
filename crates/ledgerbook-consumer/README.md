@@ -1,5 +1,21 @@
 # ledgerbook-consumer
 
+## Replay a budget decision
+
+The [scripted comparison](tests/budget.rs) includes timeouts in the cost
+of each of eight paired tasks. Both candidates save a median 20 tokens.
+The exact two-sided signed-rank p-value is 0.0078125 on these synthetic
+inputs. This checks the arithmetic and says nothing about future tasks.
+
+| Replay | Verified | Timeouts | Discarded time | Decision |
+|---|---:|---:|---:|---|
+| Baseline | 7/8 | 1 | 16 ms | Reference |
+| Cheaper with failures | 5/8 | 2 | 48 ms | Reject |
+| Cheaper with the same verdict on each task | 7/8 | 1 | 16 ms | Accept for this fixture |
+
+Run `cargo test -p ledgerbook-consumer --test budget`. The decision belongs
+to the scripted consumer. No runtime policy changes.
+
 ## Failed requests and calibration
 
 Run `cargo test -p ledgerbook-consumer --test failed`. In the
