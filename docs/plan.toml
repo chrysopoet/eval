@@ -36,46 +36,6 @@ Run the Windows memory tests in the manually triggered job with the declared sib
 # ---- later
 
 [[item]]
-id = "chrysopoet/ledgerbook/compounder-measurement"
-horizon = "later"
-title = "Expose reproducible measurement queries to a read-only consumer"
-design = '''
-Supply recorded conditions, comparable groups and supported summaries for a fixed fixture. Compare composed queries with direct Ledgerbook answers. Flag incompatible conditions and missing observations. Keep statistics and measurement records in Ledgerbook. Exercise this optional adapter with a fixture for the Chrysopoet compounder-measurement comparison.
-'''
-
-[[item]]
-id = "chrysopoet/ledgerbook/paired-observations"
-horizon = "later"
-title = "Pair predicted and measured phases without leaking evaluation data"
-design = '''
-Provide a read-only query fixture keyed by workload, calibration, configuration and attempt. Require exact units and matched conditions. Reject cross-split joins and ambiguous duplicates. Retain failed attempts, missing phases and frozen predictions separately from later observations.
-'''
-
-[[item]]
-id = "chrysopoet/ledgerbook/failed-observations"
-horizon = "later"
-title = "Keep failed requests visible without corrupting fit estimates"
-design = '''
-Use a fixture with a failed request and a measured startup peak beside two completed requests. Preserve every attempt and elapsed cost. Report memory calibration for comparable phases separately, including excluded counts and an all-failed group with unknown accuracy.
-'''
-
-[[item]]
-id = "chrysopoet/ledgerbook/failure-bundle"
-horizon = "later"
-title = "Reproduce the first divergent event without exporting private inputs"
-design = '''
-Bind task, world, model, template, grants and ordered event digests to a local manifest. Replay a synthetic failure, change one observation and report the first divergence. A missing private payload must give incomplete replay. Keep raw inputs local.
-'''
-
-[[item]]
-id = "chrysopoet/ledgerbook/budget-regression"
-horizon = "later"
-title = "Check task cost and verified success together"
-design = '''
-Replay a scripted task suite with fewer tokens but more failures and a second with equal outcomes. Report uncertainty, timeouts and time spent on discarded branches before accepting savings.
-'''
-
-[[item]]
 id = "chrysopoet/ledgerbook/children-when-parent-dies"
 horizon = "later"
 title = "Signal the children when the parent is killed"
@@ -145,14 +105,6 @@ title = "Set the cell limit from evidence"
 adr = ["chrysopoet/ledgerbook/dz8c"]
 design = '''
 1000 is a first guess; it changes with evidence.
-'''
-
-[[item]]
-id = "chrysopoet/ledgerbook/gridless-spec-group"
-horizon = "later"
-title = "Give the runs of a spec with no grid one group, so summary reads them together"
-design = '''
-Seen on a spec of 30 runs with no grid and no `group`: `Spec::group_for` (crates/ledgerbook-spec/src/lib.rs) gives such a run no group, and `summarise` (crates/ledgerbook/src/summary.rs) then lists each run as its own group, `run <id>`, so `summary --batch` shows 30 lines of one run each and no spread. The caller worked around it by setting `group` in the spec. Options: default the group to the measurement's name when the grid is empty, or have `summary` put every run without a group in one line; either changes the spec schema's description of the default and a snapshot, and needs a test of a gridless spec read by `summary`. Small: one function and its test.
 '''
 
 [[item]]

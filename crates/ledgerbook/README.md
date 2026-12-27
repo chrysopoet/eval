@@ -1,5 +1,30 @@
 # ledgerbook
 
+## Read-only development queries
+
+For a numeric phase, call `phases::join` with separate frozen and observed
+records from one measurement. Each input must have a development split,
+workload, calibration, configuration and attempt. The caller supplies the
+exact unit. Observation names identify phases. A missing record and a record
+without that observation are distinct. A failed trial keeps any values
+recorded before failure. The [fixture](../ledgerbook-consumer/tests/phases.rs)
+exercises refusals. Timestamps establish order only when the clock is trusted.
+Use an immutable snapshot for predictions. This query cannot prove that
+the caller froze them before seeing the results.
+
+Pass a caller-approved slice of validated records to `development::query`.
+Keep sealed tasks and private conditions outside the catalog. Only a
+matching measurement marked `split=development` is visible. Vary the
+interface through the group and keep every condition fixed. The returned
+attempts show incompatible limits, absent observations and recorded
+completion and timeout flags. Use `completed` for all attempts and query
+the desired metric separately for completed runs. Supply `completed=false`
+for a timeout. Missing flags stay unknown. The caller must enforce access
+before querying.
+
+The [consumer fixture](../ledgerbook-consumer/tests/development.rs)
+checks summary and comparison parity against the direct library calls.
+
 ## Compare pass rates
 
 For independent flag groups, `compare` prints a 95% Newcombe interval for

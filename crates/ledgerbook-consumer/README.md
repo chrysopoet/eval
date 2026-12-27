@@ -1,5 +1,32 @@
 # ledgerbook-consumer
 
+## Replay a budget decision
+
+The [scripted comparison](tests/budget.rs) includes timeouts in the cost
+of each of eight paired tasks. Both candidates save a median 20 tokens.
+The exact two-sided signed-rank p-value is 0.0078125 on these synthetic
+inputs. This checks the arithmetic and says nothing about future tasks.
+
+| Replay | Verified | Timeouts | Discarded time | Decision |
+|---|---:|---:|---:|---|
+| Baseline | 7/8 | 1 | 16 ms | Reference |
+| Cheaper with failures | 5/8 | 2 | 48 ms | Reject |
+| Cheaper with the same verdict on each task | 7/8 | 1 | 16 ms | Accept for this fixture |
+
+Run `cargo test -p ledgerbook-consumer --test budget`. The decision belongs
+to the scripted consumer. No runtime policy changes.
+
+## Failed requests and calibration
+
+Run `cargo test -p ledgerbook-consumer --test failed`. In the
+[fixture](tests/failed.rs) the mixed group costs 100 ms including a
+70 ms failure. Use `Runs::All` for cost and observed startup peaks.
+Use `Runs::Completed` for each phase's calibration. The two completed
+requests have a median absolute error of 15% for startup and 5% for
+decode. One attempt is excluded. The all-failed group has no estimate.
+Join the phase summaries back to the cost groups by name because a phase
+that never started can have no row.
+
 ## Sign an exported run
 
 Run `cargo test -p ledgerbook-consumer --test signed_export` with the sibling

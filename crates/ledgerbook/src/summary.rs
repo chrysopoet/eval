@@ -633,6 +633,14 @@ pub fn summarise(
     observation: &str,
     which: Runs,
 ) -> Result<Vec<GroupSummary>, SummaryError> {
+    summarise_refs(runs, observation, which)
+}
+
+pub(crate) fn summarise_refs<'a>(
+    runs: impl IntoIterator<Item = &'a Run>,
+    observation: &str,
+    which: Runs,
+) -> Result<Vec<GroupSummary>, SummaryError> {
     let mut groups: BTreeMap<String, Vec<&Run>> = BTreeMap::new();
     for run in runs {
         let key = run

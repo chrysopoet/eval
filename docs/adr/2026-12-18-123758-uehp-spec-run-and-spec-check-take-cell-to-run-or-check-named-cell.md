@@ -7,7 +7,7 @@ A measurement sometimes needs one cell rerun after a fix to the program it measu
 ## Decision
 
 - **`spec run FILE --cell NAME`** runs only the named cells, each with its whole grid of warm-up and recorded runs. `--cell` is repeatable. The cells run in the spec's `order`, among the chosen cells only.
-- **A cell is named by its group:** the `[[cell]]` name, or the grid values joined by `_`, or the group the spec's `group` template gives. The runner and the CLI use the same naming.
+- **A cell is named by its group.** The runner and CLI use the same explicit group, joined grid values including any named cell, or measurement name for a cell with no parameters.
 - **A chosen cell keeps its grid position.** Its runs record it as `cell`, as a run of the whole spec does, and progress counts it among all the cells.
 - **`spec check FILE --cell NAME`** lists and counts only the named cells, and its recorded runs are those of the chosen cells.
 - **A name no cell has is refused** with exit 2 and the code `no_such_cell`. The error lists the names there are, in `known`. It is refused before a batch is announced, and before a background job starts. Nothing is recorded.

@@ -1178,6 +1178,7 @@ dependencies = [
  "ledgerbook-spec",
  "ledgerbook-sqlite",
  "sequester-process",
+ "serde_json",
  "tempfile",
  "touchmark",
  "touchmark-aws-lc",

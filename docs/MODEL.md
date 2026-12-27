@@ -21,11 +21,6 @@ No goal recorded.
 
 ### Later
 
-- `chrysopoet/ledgerbook/compounder-measurement` Expose reproducible measurement queries to a read-only consumer
-- `chrysopoet/ledgerbook/paired-observations` Pair predicted and measured phases without leaking evaluation data
-- `chrysopoet/ledgerbook/failed-observations` Keep failed requests visible without corrupting fit estimates
-- `chrysopoet/ledgerbook/failure-bundle` Reproduce the first divergent event without exporting private inputs
-- `chrysopoet/ledgerbook/budget-regression` Check task cost and verified success together
 - `chrysopoet/ledgerbook/children-when-parent-dies` Signal the children when the parent is killed
 - `chrysopoet/ledgerbook/smaller-run-memory` Measure the memory of a small run
 - `chrysopoet/ledgerbook/streaming-summary` Measure whether a streaming summary is needed
@@ -34,7 +29,6 @@ No goal recorded.
 - `chrysopoet/ledgerbook/graceful-stop-windows` A graceful stop on Windows
 - `chrysopoet/ledgerbook/windows-process-tests` Windows twins of the process tests
 - `chrysopoet/ledgerbook/cell-limit-evidence` Set the cell limit from evidence
-- `chrysopoet/ledgerbook/gridless-spec-group` Give the runs of a spec with no grid one group, so summary reads them together
 - `chrysopoet/ledgerbook/text-comparison` Report changes in categorical text observations
 
 ## Open questions
