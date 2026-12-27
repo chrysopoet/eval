@@ -15,6 +15,8 @@
 // The schema is one `json!` document, deeper than the macro's default limit.
 #![recursion_limit = "256"]
 
+pub mod replay;
+
 use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;

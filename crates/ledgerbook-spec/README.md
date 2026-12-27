@@ -2,6 +2,18 @@
 
 Measurement specs: parses and checks a spec file, expands its grid, and reads the values a spec's `[[observe]]` entries name from a command's JSON output. It starts nothing and stores nothing. It depends on [`ledgerbook`](../ledgerbook/README.md), for the rules of names and the types of observations, and on `serde_json` to read JSON ([ADR dz8c](../../docs/adr/2026-12-03-153149-dz8c-spec-and-runner.md), [ADR 23x5](../../docs/adr/2026-12-03-153149-23x5-services-observers-and-predictions.md)).
 
+## Local failure replay
+
+The [consumer](../ledgerbook-consumer/tests/replay.rs) captures a failed
+script, saves only `replay::Manifest` as local JSON and checks a new trace
+against it. Run `cargo test -p ledgerbook-consumer --test replay`.
+Use stable bytes for each input and event, including its type. Supply the
+exact ordered trace, including the terminal event. A missing payload is
+`None`. A shorter complete trace diverges at its end. Indexes start at zero.
+Resolve current grants independently before running anything. A manifest
+compares identities and never grants authority or starts a process.
+Keep manifests local because digests may identify predictable inputs.
+
 ## The format
 
 A spec is a TOML file. `ledgerbook schema` prints its JSON Schema under `input.spec`; `ledgerbook spec check FILE` lists the cells it makes and runs nothing.
