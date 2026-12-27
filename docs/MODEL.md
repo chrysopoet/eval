@@ -27,7 +27,6 @@ No goal recorded.
 - `chrysopoet/ledgerbook/graceful-stop-windows` A graceful stop on Windows
 - `chrysopoet/ledgerbook/windows-process-tests` Windows twins of the process tests
 - `chrysopoet/ledgerbook/cell-limit-evidence` Set the cell limit from evidence
-- `chrysopoet/ledgerbook/text-comparison` Report changes in categorical text observations
 
 ## Open questions
 

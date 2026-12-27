@@ -79,11 +79,3 @@ adr = ["chrysopoet/ledgerbook/dz8c"]
 design = '''
 1000 is a first guess; it changes with evidence.
 '''
-
-[[item]]
-id = "chrysopoet/ledgerbook/text-comparison"
-horizon = "later"
-title = "Report changes in categorical text observations"
-design = '''
-When a consumer needs it, test grouped text counts, missing values and changed outcomes on a fixed pair. Keep numeric summaries unchanged.
-'''

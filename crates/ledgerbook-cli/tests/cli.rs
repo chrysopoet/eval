@@ -4183,6 +4183,58 @@ fn record_outcome(store: &Store, group: &str, outcome: &str) {
 }
 
 #[test]
+fn report_compares_all_text_counts_and_shows_missing_values() {
+    let store = Store::new("text-report");
+    for group in ["base", "same", "other", "partial"] {
+        record_outcome(&store, group, "a|b");
+        record_outcome(
+            &store,
+            group,
+            if group == "other" { "fault" } else { "a|b" },
+        );
+    }
+    for group in ["partial", "absent"] {
+        let run = format!(
+            r#"{{"measurement":"probe","group":"{group}","observations":[{{"name":"different","kind":"text","value":"ok"}}]}}"#
+        );
+        let output = store.run(&["record"], &run);
+        assert_eq!(code(&output), Some(0), "{}", stderr(&output));
+    }
+    let mut args = vec![
+        "report",
+        "--measurement",
+        "probe",
+        "--observation",
+        "outcome",
+        "--baseline",
+        "base",
+    ];
+    let output = store.run(&args, "");
+    assert_eq!(code(&output), Some(0), "{}", stderr(&output));
+    let text = stdout(&output);
+    for expected in [
+        "base\tn=2\tmissing=0\tvalues=\"a|b\":2\tbaseline",
+        "same\tn=2\tmissing=0\tvalues=\"a|b\":2\tsame counts",
+        "other\tn=2\tmissing=0\tvalues=\"a|b\":1,\"fault\":1\tchanged counts",
+        "partial\tn=2\tmissing=1\tvalues=\"a|b\":2\tincomplete",
+        "absent\tn=0\tmissing=1\tvalues=-\tincomplete",
+    ] {
+        assert!(text.contains(expected), "{text}");
+    }
+    args.push("--markdown");
+    let md = store.run(&args, "");
+    assert!(
+        stdout(&md).contains(r#"| same | 2 | 0 | values="a\|b":2 | same counts |"#),
+        "{}",
+        stdout(&md)
+    );
+    args.pop();
+    args.push("--json");
+    let json = store.run(&args, "");
+    assert_matches(&schema_document(), "report", &stdout(&json));
+}
+
+#[test]
 fn summary_counts_the_values_of_a_text_observation_in_each_group() {
     let store = Store::new("text-summary");
     for outcome in ["fault", "exited", "fault"] {
