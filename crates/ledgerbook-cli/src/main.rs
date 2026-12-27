@@ -783,7 +783,19 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             let (store, _) = read()?;
             let show_selection = filter.selection;
             let filter = resolve_batch(&store, filter.into())?;
-            let runs = store.list(&filter_from(&filter)?)?;
+            let query = filter_from(&filter)?;
+            let stream = observation.is_some()
+                && !show_selection
+                && !require_completed
+                && require_coverage.is_empty()
+                && expect_group.is_empty()
+                && require_one_value.is_none()
+                && require_median_at_most.is_none();
+            let runs = if stream {
+                Vec::new()
+            } else {
+                store.list(&query)?
+            };
             let selection = selection::Selection {
                 filter: &filter,
                 runs: &runs,
@@ -791,6 +803,11 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             };
             let which = which_runs(include_failed);
             let summaries = match &observation {
+                Some(name) if stream => {
+                    let mut scan = summary::SummaryScan::new(name, which);
+                    store.scan(&query, &mut |run| scan.add(run))?;
+                    vec![(name.clone(), scan.finish()?)]
+                }
                 Some(name) => vec![(name.clone(), summary::summarise(&runs, name, which)?)],
                 None => summary::summarise_all(&runs, which)?,
             };

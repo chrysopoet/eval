@@ -445,6 +445,31 @@ fn summary_leaves_out_failed_runs_and_says_how_many() {
 }
 
 #[test]
+fn a_single_observation_scan_matches_the_full_report_with_failures() {
+    let store = Store::new("scan-parity");
+    store.record_with_completed("b", 7.0, true);
+    store.record_with_completed("a", 9.0, false);
+    store.record_with_completed("b", 3.0, true);
+    store.record_with_completed("b", 20.0, false);
+    for extra in [vec![], vec!["--include-failed"]] {
+        let mut args = vec!["--json", "summary", "--measurement", "m"];
+        args.extend_from_slice(&extra);
+        let full = store.run(&args, "");
+        assert_eq!(code(&full), Some(0), "{}", stderr(&full));
+        let json = json_of(&stdout(&full));
+        let all = json["summaries"].as_array().unwrap();
+        assert_eq!(all.len(), 2);
+        for expected in all {
+            let name = expected["observation"].as_str().unwrap();
+            let scanned = store.summary_of(name, &extra);
+            assert_eq!(code(&scanned), Some(0), "{}", stderr(&scanned));
+            let one = json_of(&stdout(&scanned));
+            assert_eq!(&one["summaries"][0], expected);
+        }
+    }
+}
+
+#[test]
 fn a_group_whose_every_run_failed_is_listed_and_not_compared() {
     let store = Store::new("summary-all-failed");
     store.record_with_completed("bad", 5.0, false);

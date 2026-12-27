@@ -40,3 +40,22 @@ bounded list unchanged. They do not predict costs for long payloads.
 Scope the database override to measurement commands. To test CLI
 isolation, run its tests with `LEDGERBOOK_DB` pointing to an absent
 file in disposable scratch and check that the file remains absent.
+
+## Summary memory
+
+Use the same seeded store and resource budget. Run `"$bin" list` and
+`"$bin" scan` first. Both require one group with 20000 observations,
+minimum 0, median 9999.5 and maximum 19999. The first loads all rows
+before summarising. The second uses the visitor with `SummaryScan`.
+Both retain exact numeric values. Require seven successful trials per
+method and compare peak RSS. An invalid mode must fail.
+
+```sh
+ledgerbook spec check "$folder/summary.toml"
+ledgerbook spec run "$folder/summary.toml"
+ledgerbook summary --measurement ledgerbook-summary-memory --batch last --require-completed
+```
+
+Batch `20261227T042753-711a` used an exploratory scan limited to numeric
+costs on this all-completed fixture. It informed the implementation.
+Use the comparison of the two library paths for the shipped behavior.

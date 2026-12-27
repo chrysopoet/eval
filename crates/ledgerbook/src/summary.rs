@@ -641,150 +641,175 @@ pub(crate) fn summarise_refs<'a>(
     observation: &str,
     which: Runs,
 ) -> Result<Vec<GroupSummary>, SummaryError> {
-    let mut groups: BTreeMap<String, Vec<&Run>> = BTreeMap::new();
+    let mut scan = SummaryScan::new(observation, which);
     for run in runs {
+        scan.add(run);
+    }
+    scan.finish()
+}
+
+/// A single-observation summary built from borrowed rows in store order.
+/// Exact medians still need the values. Raw records and unrelated columns
+/// can be dropped as soon as the visitor returns.
+pub struct SummaryScan<'a> {
+    observation: &'a str,
+    which: Runs,
+    groups: BTreeMap<String, Figures>,
+}
+
+impl<'a> SummaryScan<'a> {
+    /// Start an empty scan with the same failure policy as [`summarise`].
+    pub fn new(observation: &'a str, which: Runs) -> Self {
+        Self {
+            observation,
+            which,
+            groups: BTreeMap::new(),
+        }
+    }
+
+    /// Visit one row. Errors are returned in group order at finish.
+    pub fn add(&mut self, run: &Run) {
         let key = run
             .data
             .group
             .clone()
             .unwrap_or_else(|| format!("run {}", run.id.0));
-        groups.entry(key).or_default().push(run);
-    }
-
-    let mut summaries = Vec::new();
-    for (key, members) in groups {
-        let mut values = Vec::new();
-        let mut unit_and_direction: Option<(String, Direction)> = None;
-        let (mut passed, mut total) = (0, 0);
-        let mut errors = Vec::new();
-        let mut signed_errors = Vec::new();
-        let mut predicted_unit: Option<String> = None;
-        let mut texts: BTreeMap<&str, usize> = BTreeMap::new();
-        let mut present = false;
-        let leave_out = which == Runs::Completed && observation != COMPLETED;
-        let left_out: Vec<&&Run> = members
-            .iter()
-            .filter(|run| leave_out && failed(run))
-            .collect();
-        let carried_by_left_out = left_out
-            .iter()
-            .any(|run| run.data.observations.iter().any(|o| o.name == observation));
-
-        for run in members.iter().filter(|run| !(leave_out && failed(run))) {
-            for observed in run
-                .data
-                .observations
-                .iter()
-                .filter(|o| o.name == observation)
-            {
-                present = true;
-                match &observed.value {
-                    Value::Number {
-                        value,
-                        unit,
-                        better,
-                    } => {
-                        match &unit_and_direction {
-                            None => unit_and_direction = Some((unit.clone(), *better)),
-                            Some((u, b)) if u == unit && b == better => {}
-                            Some(_) => {
-                                return Err(SummaryError::MixedUnits(observation.to_string()))
-                            }
-                        }
-                        values.push(*value);
-                    }
-                    Value::Flag(flag) => {
-                        total += 1;
-                        if *flag {
-                            passed += 1;
-                        }
-                    }
-                    Value::Predicted {
-                        predicted,
-                        measured,
-                        unit,
-                    } => {
-                        match &predicted_unit {
-                            None => predicted_unit = Some(unit.clone()),
-                            Some(u) if u == unit => {}
-                            Some(_) => {
-                                return Err(SummaryError::MixedUnits(observation.to_string()))
-                            }
-                        }
-                        let (error, signed) =
-                            prediction_errors(observation, *predicted, *measured)?;
-                        errors.push(error);
-                        signed_errors.push(signed);
-                    }
-                    Value::Text(text) => *texts.entry(text.as_str()).or_default() += 1,
+        let group = self.groups.entry(key).or_default();
+        group.runs += 1;
+        let skip = self.which == Runs::Completed && self.observation != COMPLETED && failed(run);
+        if skip {
+            group.not_completed += 1;
+        }
+        for o in &run.data.observations {
+            if o.name == self.observation {
+                group.present = true;
+                if !skip && group.error.is_none() {
+                    group.error = group.record(self.observation, &o.value).err();
                 }
             }
         }
+    }
 
+    /// Finish after a successful scan. A missing observation yields no groups.
+    pub fn finish(self) -> Result<Vec<GroupSummary>, SummaryError> {
+        self.groups
+            .into_iter()
+            .filter(|(_, group)| group.present)
+            .map(|(key, group)| group.finish(key, self.observation))
+            .collect()
+    }
+}
+
+#[derive(Default)]
+struct Figures {
+    runs: usize,
+    not_completed: usize,
+    present: bool,
+    error: Option<SummaryError>,
+    values: Vec<f64>,
+    number: Option<(String, Direction)>,
+    passed: usize,
+    total: usize,
+    errors: Vec<f64>,
+    signed_errors: Vec<f64>,
+    predicted_unit: Option<String>,
+    texts: BTreeMap<String, usize>,
+}
+
+impl Figures {
+    fn record(&mut self, name: &str, value: &Value) -> Result<(), SummaryError> {
+        match value {
+            Value::Number {
+                value,
+                unit,
+                better,
+            } => {
+                match &self.number {
+                    None => self.number = Some((unit.clone(), *better)),
+                    Some((u, b)) if u == unit && b == better => {}
+                    Some(_) => return Err(SummaryError::MixedUnits(name.to_string())),
+                }
+                self.values.push(*value);
+            }
+            Value::Flag(flag) => {
+                self.total += 1;
+                self.passed += usize::from(*flag);
+            }
+            Value::Predicted {
+                predicted,
+                measured,
+                unit,
+            } => {
+                match &self.predicted_unit {
+                    None => self.predicted_unit = Some(unit.clone()),
+                    Some(u) if u == unit => {}
+                    Some(_) => return Err(SummaryError::MixedUnits(name.to_string())),
+                }
+                let (error, signed) = prediction_errors(name, *predicted, *measured)?;
+                self.errors.push(error);
+                self.signed_errors.push(signed);
+            }
+            Value::Text(text) => *self.texts.entry(text.clone()).or_default() += 1,
+        }
+        Ok(())
+    }
+
+    fn finish(self, key: String, name: &str) -> Result<GroupSummary, SummaryError> {
+        if let Some(error) = self.error {
+            return Err(error);
+        }
         let kinds = [
-            !values.is_empty(),
-            total > 0,
-            !errors.is_empty(),
-            !texts.is_empty(),
+            !self.values.is_empty(),
+            self.total > 0,
+            !self.errors.is_empty(),
+            !self.texts.is_empty(),
         ];
         if kinds.iter().filter(|present| **present).count() > 1 {
-            return Err(SummaryError::MixedKinds(observation.to_string()));
+            return Err(SummaryError::MixedKinds(name.to_string()));
         }
-        if !present && !carried_by_left_out {
-            continue;
-        }
-        let number = match unit_and_direction {
-            Some((unit, better)) => spread(&values).map(|spread| NumberSummary {
+        let number = self.number.and_then(|(unit, better)| {
+            spread(&self.values).map(|spread| NumberSummary {
                 unit,
                 better,
                 spread,
-                values: values.clone(),
-            }),
-            None => None,
-        };
-        let flags = (total > 0).then_some(FlagSummary {
-            completed: passed,
-            total,
+                values: self.values,
+            })
         });
-        let texts = (!texts.is_empty()).then(|| text_summary(texts));
-        let predicted = match (predicted_unit, spread(&errors), spread(&signed_errors)) {
+        let flags = (self.total > 0).then_some(FlagSummary {
+            completed: self.passed,
+            total: self.total,
+        });
+        let texts = (!self.texts.is_empty()).then(|| text_summary(self.texts));
+        let predicted = match (
+            self.predicted_unit,
+            spread(&self.errors),
+            spread(&self.signed_errors),
+        ) {
             (Some(unit), Some(error), Some(signed_error)) => Some(PredictedSummary {
                 unit,
                 error,
-                errors: errors.clone(),
+                errors: self.errors,
                 signed_error,
             }),
             _ => None,
         };
-        if number.is_none()
-            && flags.is_none()
-            && texts.is_none()
-            && predicted.is_none()
-            && !carried_by_left_out
-        {
-            continue;
-        }
-        summaries.push(GroupSummary {
+        Ok(GroupSummary {
             key,
-            runs: members.len(),
-            not_completed: left_out.len(),
+            runs: self.runs,
+            not_completed: self.not_completed,
             number,
             flags,
             texts,
             predicted,
-        });
+        })
     }
-    Ok(summaries)
 }
 
 /// The counted texts in their order: the largest count first, then by text.
-fn text_summary(counts: BTreeMap<&str, usize>) -> TextSummary {
+fn text_summary(counts: BTreeMap<String, usize>) -> TextSummary {
     let mut values: Vec<TextCount> = counts
         .into_iter()
-        .map(|(value, count)| TextCount {
-            value: value.to_string(),
-            count,
-        })
+        .map(|(value, count)| TextCount { value, count })
         .collect();
     // The map is sorted by text, and the sort is stable, so equal counts keep that order.
     values.sort_by_key(|v| std::cmp::Reverse(v.count));

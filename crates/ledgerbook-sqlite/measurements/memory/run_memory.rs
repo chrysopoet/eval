@@ -1,6 +1,7 @@
 //! Synthetic SQLite fixture. One process per Ledgerbook trial.
 use ledgerbook::domain::{Direction, Observation, RunData, Value};
 use ledgerbook::store::{record, Filter, RunStore};
+use ledgerbook::summary::{summarise, Runs, SummaryScan};
 use ledgerbook_sqlite::SqliteStore;
 use std::path::PathBuf;
 
@@ -45,8 +46,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     assert!(path.is_file());
-    let limit: usize = arg.parse()?;
     let store = SqliteStore::open(&path)?;
+    if matches!(arg.as_str(), "list" | "scan") {
+        let filter = Filter::default();
+        let groups = if arg == "list" {
+            let runs = store.list(&filter)?;
+            summarise(&runs, "cost", Runs::Completed)?
+        } else {
+            let mut scan = SummaryScan::new("cost", Runs::Completed);
+            store.scan(&filter, &mut |run| scan.add(run))?;
+            scan.finish()?
+        };
+        assert_eq!(groups.len(), 1);
+        let result = &groups[0].number.as_ref().expect("cost is numeric").spread;
+        assert_eq!(result.count, ROWS);
+        assert_eq!(result.min, 0.0);
+        assert_eq!(result.median, 9999.5);
+        assert_eq!(result.max, 19999.0);
+        return Ok(());
+    }
+    let limit: usize = arg.parse()?;
     let runs = store.list(&Filter {
         limit: Some(limit),
         ..Filter::default()
