@@ -59,3 +59,23 @@ ledgerbook summary --measurement ledgerbook-summary-memory --batch last --requir
 Batch `20261227T042753-711a` used an exploratory scan limited to numeric
 costs on this all-completed fixture. It informed the implementation.
 Use the comparison of the two library paths for the shipped behavior.
+
+## Condition filters
+
+With the same budget, build the release example and use `"$bin" filter-seed`
+once in fresh scratch. The separate filter database has 20000 records
+with two conditions. Check `"$bin" filter-store rare` and
+`"$bin" filter-rust all`. An unknown selectivity must fail. Run
+`ledgerbook spec check "$folder/filter.toml"` then
+`ledgerbook spec run "$folder/filter.toml"`. Check all 28 runs with
+`ledgerbook summary --measurement ledgerbook-condition-filter --batch last --require-completed`.
+Each trial checks every returned timestamp and the count. One condition
+matches 1% and the other matches every row. The control checks the same
+conditions in the caller after decoding.
+
+Batch `20261227T043330-1b11` found little difference between the original
+adapter and the caller. A SQL JSON lookup in `20261227T043356-4dcb`
+helped selective queries but repeated parsing on full matches. The
+adapter now checks all conditions before decoding observations. This
+still reads the candidate rows. It cannot catch damaged observations
+in excluded records. Use a full read to check the whole store.

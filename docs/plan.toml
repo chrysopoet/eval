@@ -49,6 +49,7 @@ id = "chrysopoet/ledgerbook/condition-filter-in-store"
 horizon = "later"
 title = "Filter conditions in the store"
 adr = ["chrysopoet/ledgerbook/bdbx"]
+category = "experiment"
 design = '''
 Conditions are matched in Rust, so filtering on them loads the runs into memory. Index or filter them in the store when the data needs it.
 '''

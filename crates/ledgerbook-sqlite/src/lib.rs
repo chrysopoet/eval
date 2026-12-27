@@ -209,8 +209,10 @@ impl SqliteStore {
             .map_err(unreachable)?;
         let tagged = self.tagged_with(&filter.without_tags)?;
         for row in rows {
-            let run = to_run(row.map_err(unreachable)?)?;
-            if filter.matches(&run) && !tagged.contains(&run.id.0) && !take(run) {
+            let Some(run) = to_run(row.map_err(unreachable)?, filter)? else {
+                continue;
+            };
+            if !tagged.contains(&run.id.0) && !take(run) {
                 break;
             }
         }
@@ -242,10 +244,14 @@ fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
 
 fn to_run(
     (id, measurement, group, recorded_at_ms, conditions, observations, raw): Row,
-) -> Result<Run, StoreError> {
+    filter: &Filter,
+) -> Result<Option<Run>, StoreError> {
     let conditions = json::conditions_from_json(&parse(&conditions)?).map_err(corrupt)?;
+    if !filter.matches_conditions(&conditions) {
+        return Ok(None);
+    }
     let observations = json::observations_from_json(&parse(&observations)?).map_err(corrupt)?;
-    Ok(Run {
+    Ok(Some(Run {
         id: RunId(id),
         data: RunData {
             measurement,
@@ -255,7 +261,7 @@ fn to_run(
             observations,
             raw,
         },
-    })
+    }))
 }
 
 fn parse(text: &str) -> Result<Json, StoreError> {
@@ -301,7 +307,7 @@ impl RunStore for SqliteStore {
             .optional()
             .map_err(unreachable)?;
         match row {
-            Some(row) => to_run(row),
+            Some(row) => to_run(row, &Filter::default())?.ok_or(StoreError::NotFound(id)),
             None => Err(StoreError::NotFound(id)),
         }
     }
@@ -443,6 +449,62 @@ mod tests {
     #[test]
     fn the_sqlite_store_passes_the_store_contract() {
         run_store_contract(&mut SqliteStore::in_memory().unwrap());
+    }
+
+    #[test]
+    fn excluded_observations_are_not_parsed_and_selected_corruption_is_reported() {
+        let mut store = SqliteStore::in_memory().unwrap();
+        let mut data = ledgerbook_testkit::number_run("m", None, 1.0);
+        data.conditions.insert("cell".into(), "other".into());
+        let id = store.insert(data).unwrap();
+        store
+            .conn
+            .execute(
+                "UPDATE runs SET observations = 'invalid' WHERE id = ?1",
+                [id.0],
+            )
+            .unwrap();
+        let mut filter = Filter::default();
+        filter.conditions.insert("cell".into(), "wanted".into());
+        assert!(store.list(&filter).unwrap().is_empty());
+        filter.conditions.insert("cell".into(), "other".into());
+        assert!(matches!(
+            store.list(&filter),
+            Err(StoreError::CorruptData(_))
+        ));
+        assert!(matches!(store.get(id), Err(StoreError::CorruptData(_))));
+    }
+
+    #[test]
+    fn condition_filter_uses_literal_keys_and_checks_every_pair_before_limiting() {
+        let mut store = SqliteStore::in_memory().unwrap();
+        let mut ids = Vec::new();
+        for (value, mode) in [
+            ("α", "a"),
+            ("a\0b", "a"),
+            ("α", "b"),
+            ("α", "a"),
+            ("β", "a"),
+        ] {
+            let mut run = ledgerbook_testkit::number_run("m", Some("g"), 1.0);
+            run.conditions.insert("a.b".into(), value.into());
+            run.conditions.insert("mode".into(), mode.into());
+            ids.push(store.insert(run).unwrap());
+        }
+        let mut filter = Filter {
+            conditions: [("a.b".into(), "α".into()), ("mode".into(), "a".into())].into(),
+            limit: Some(1),
+            ..Filter::default()
+        };
+        assert_eq!(store.list(&filter).unwrap()[0].id, ids[3]);
+        filter.limit = None;
+        let mut seen = Vec::new();
+        store.scan(&filter, &mut |run| seen.push(run.id)).unwrap();
+        assert_eq!(seen, [ids[0], ids[3]]);
+        filter.conditions.insert("a.b".into(), "a\0b".into());
+        assert_eq!(store.list(&filter).unwrap()[0].id, ids[1]);
+        filter.conditions.insert("missing".into(), "".into());
+        assert!(store.list(&filter).unwrap().is_empty());
     }
 
     #[test]

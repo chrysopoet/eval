@@ -1,0 +1,19 @@
+spec = 1
+measurement = "ledgerbook-condition-filter"
+command = ["target/release/examples/run_memory", "filter-{method}", "{selectivity}"]
+group = "{method}-{selectivity}"
+output = "none"
+repeat = 7
+warmup = 1
+order = "interleaved"
+timeout = "10s"
+
+[grid]
+method = ["rust", "store"]
+selectivity = ["rare", "all"]
+
+[conditions]
+item = "chrysopoet/ledgerbook/condition-filter-in-store"
+fixture = "20000 synthetic SQLite records, cell matches 1%, cache matches 100%, check every returned timestamp"
+[conditions_from]
+revision = ["git", "describe", "--always", "--dirty"]

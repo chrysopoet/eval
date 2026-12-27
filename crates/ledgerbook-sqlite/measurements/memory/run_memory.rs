@@ -34,19 +34,60 @@ fn row(index: usize) -> RunData {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let path = PathBuf::from(std::env::var_os("LEDGERBOOK_FIXTURE").expect("scratch directory"))
-        .join("runs.sqlite");
     let arg = std::env::args().nth(1).expect("seed or limit");
-    if arg == "seed" {
+    let filtered = arg.starts_with("filter-");
+    let root = PathBuf::from(std::env::var_os("LEDGERBOOK_FIXTURE").expect("scratch directory"));
+    let path = root.join(if filtered {
+        "filter.sqlite"
+    } else {
+        "runs.sqlite"
+    });
+    if arg == "seed" || arg == "filter-seed" {
         std::fs::File::create_new(&path)?;
         let mut store = SqliteStore::open(&path)?;
         for index in 0..ROWS {
-            record(&mut store, row(index))?;
+            let mut data = row(index);
+            if filtered {
+                data.conditions
+                    .insert("cell".into(), (index % 100).to_string());
+            }
+            record(&mut store, data)?;
         }
         return Ok(());
     }
     assert!(path.is_file());
     let store = SqliteStore::open(&path)?;
+    if filtered {
+        let query = std::env::args().nth(2).expect("selectivity");
+        let (key, value, count) = match query.as_str() {
+            "rare" => ("cell", "7", ROWS / 100),
+            "all" => ("cache", "cold", ROWS),
+            _ => return Err("unknown selectivity".into()),
+        };
+        let wanted = Filter {
+            conditions: [(key.into(), value.into())].into(),
+            ..Filter::default()
+        };
+        let scan = match arg.as_str() {
+            "filter-store" => wanted.clone(),
+            "filter-rust" => Filter::default(),
+            _ => return Err("unknown filter".into()),
+        };
+        let mut found = 0;
+        store.scan(&scan, &mut |run| {
+            if arg == "filter-store" || wanted.matches(run) {
+                let expected = if query == "all" {
+                    found
+                } else {
+                    100 * found + 7
+                };
+                assert_eq!(run.data.recorded_at_ms, expected as i64);
+                found += 1;
+            }
+        })?;
+        assert_eq!(found, count);
+        return Ok(());
+    }
     if matches!(arg.as_str(), "list" | "scan") {
         let filter = Filter::default();
         let groups = if arg == "list" {
