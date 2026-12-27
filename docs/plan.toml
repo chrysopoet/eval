@@ -36,14 +36,6 @@ Run the Windows memory tests in the manually triggered job with the declared sib
 # ---- later
 
 [[item]]
-id = "chrysopoet/ledgerbook/failure-bundle"
-horizon = "later"
-title = "Reproduce the first divergent event without exporting private inputs"
-design = '''
-Bind task, world, model, template, grants and ordered event digests to a local manifest. Replay a synthetic failure, change one observation and report the first divergence. A missing private payload must give incomplete replay. Keep raw inputs local.
-'''
-
-[[item]]
 id = "chrysopoet/ledgerbook/children-when-parent-dies"
 horizon = "later"
 title = "Signal the children when the parent is killed"
