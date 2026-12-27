@@ -70,7 +70,7 @@ copies = [1, 4, 8]
 | `timeout` | yes | The time limit of each run: a number and `ms`, `s`, `m` or `h`, more than zero |
 | `repeat` | yes | Recorded runs per cell, at least 1 |
 | `warmup` | no | Runs per cell that are not recorded. Default 0 |
-| `group` | no | The group of the runs; placeholders allowed. Default: the cell's grid values joined by `_` |
+| `group` | no | An explicit template overrides the default group. Join grid values with `_` or use the measurement name when there are no parameters. |
 | `conditions` | no | Facts that hold for every run: names and string values |
 | `[http]` | no | A request sent after each command that passes, or, without a command, once the service is ready ([ADR 23x5](../../docs/adr/2026-12-03-153149-23x5-services-observers-and-predictions.md)) |
 | `[service]` | no | A service started before the command and stopped after it ([ADR 23x5](../../docs/adr/2026-12-03-153149-23x5-services-observers-and-predictions.md)) |
@@ -127,7 +127,7 @@ The runner records `batch`, `order` and `order_seed` itself, so a spec may not u
 - **The grid** is every combination of the parameters, visited in name order with the first name changing slowest. A grid over 1000 cells is refused.
 - **Each grid value is a condition** of its runs, next to the spec's `conditions`. A name in both is refused.
 - **A group must be a name.** A grid whose values make no valid name needs `group`.
-- **A cell is named by its group** when the caller chooses cells (`cells_named`, the CLI's `--cell`). A name that no cell's group is refused as `NoSuchCell`, with the groups there are, sorted. A chosen cell keeps its grid position (1-based), which is the `cell` its runs record. A cell with no group, which only a spec without a grid and `[[cell]]` makes, cannot be named.
+- **A cell is named by its group** when the caller chooses cells (`cells_named`, the CLI's `--cell`). A name that no cell's group is refused as `NoSuchCell`, with the groups there are, sorted. A chosen cell keeps its grid position (1-based), which is the `cell` its runs record. A cell with no parameters and no explicit group is selected by the measurement name.
 - **A spec holds no secret.** It is a shared file, and the commands in it are recorded as written, with the grid values filled in. Give a secret to a command through its environment, which is never recorded ([ADR tgwx](../../docs/adr/2026-12-03-102438-tgwx-workspaces-and-private-data.md)).
 - **`http` is a table.** The string form `http = "URL"` is refused, and the error names the table form.
 - **Predictions:** names are unique, and no name is any prediction's `of`. What a spec says of the observations the runner records (a name that is the runner's, an `of` that is not a number or that this spec's runs never record, units that do not convert) is checked by `check` of [`ledgerbook-runner`](../ledgerbook-runner/README.md), which owns that table; `spec check` and `spec run` call it when they read a spec.

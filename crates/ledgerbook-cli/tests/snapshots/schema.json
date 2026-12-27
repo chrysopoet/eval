@@ -2913,7 +2913,7 @@
           "type": "object"
         },
         "group": {
-          "description": "The group of the runs; placeholders allowed. Default: the grid values joined by `_`.",
+          "description": "An explicit template overrides the default group. Join grid values with `_` or use the measurement name when there are no parameters.",
           "pattern": "^([A-Za-z0-9_.-]|\\{[A-Za-z0-9_.-]+\\})+$",
           "type": "string"
         },

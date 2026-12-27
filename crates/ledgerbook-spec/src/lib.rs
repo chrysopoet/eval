@@ -1193,12 +1193,12 @@ impl Spec {
             .transpose()
     }
 
-    /// The group of the runs of one cell: `group` with its placeholders filled in, or `None` when
-    /// the spec sets no group and the cell has no grid parameters.
+    /// Resolve the template, falling back to grid values or the measurement name
+    /// for a cell with no parameters. Keep the optional return for existing callers.
     pub fn group_for(&self, cell: &Cell) -> Result<Option<String>, SpecError> {
         match &self.group {
             Some(group) => Ok(Some(group.fill(cell)?)),
-            None if cell.params.is_empty() => Ok(None),
+            None if cell.params.is_empty() => Ok(Some(self.measurement.clone())),
             None => Ok(Some(default_group(cell))),
         }
     }
@@ -1846,7 +1846,7 @@ pub fn schema() -> Json {
                     ],
                 },
             },
-            "group": { "type": "string", "pattern": "^([A-Za-z0-9_.-]|\\{[A-Za-z0-9_.-]+\\})+$", "description": "The group of the runs; placeholders allowed. Default: the grid values joined by `_`." },
+            "group": { "type": "string", "pattern": "^([A-Za-z0-9_.-]|\\{[A-Za-z0-9_.-]+\\})+$", "description": "An explicit template overrides the default group. Join grid values with `_` or use the measurement name when there are no parameters." },
             "setup": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^([^{}]|\\{\\{|\\}\\})*$" },
                 "description": "A command run once, before the first run, and not timed (ADR yufv). No placeholders. A setup that fails stops the spec with setup_failed." },
             "prepare": { "type": "array", "minItems": 1, "items": { "type": "string" },
@@ -2009,13 +2009,19 @@ context = [4096, 8192]
     }
 
     #[test]
-    fn a_spec_without_grid_has_one_cell_and_no_group() {
+    fn a_gridless_cell_uses_the_measurement_unless_a_group_is_set() {
         let text =
             "spec = 1\nmeasurement = \"m\"\ncommand = [\"bench\"]\ntimeout = \"5s\"\nrepeat = 2\n";
         let spec = Spec::parse(text).unwrap();
         let cells = spec.cells().unwrap();
         assert_eq!(cells.len(), 1);
-        assert_eq!(spec.group_for(&cells[0]).unwrap(), None);
+        assert_eq!(spec.group_for(&cells[0]).unwrap().as_deref(), Some("m"));
+        let named = Spec::parse(&format!("{text}group = 'custom'\n")).unwrap();
+        let cells = named.cells().unwrap();
+        assert_eq!(
+            named.group_for(&cells[0]).unwrap().as_deref(),
+            Some("custom")
+        );
     }
 
     #[test]

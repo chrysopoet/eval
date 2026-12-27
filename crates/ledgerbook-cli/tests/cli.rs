@@ -3182,6 +3182,40 @@ fn spec_batch(store: &Store, spec: &std::path::Path) -> String {
 }
 
 #[test]
+fn a_gridless_spec_summarises_its_repeats_as_one_group() {
+    let dir = spec_dir("gridless");
+    let store = Store::new("gridless");
+    let command = spec_command(&write_script(&dir, "ok", "", 0));
+    let path = dir.join("repeat.toml");
+    let text = format!(
+        "spec = 1\nmeasurement = 'solo'\ncommand = {command}\ntimeout = '1m'\nrepeat = 3\noutput = 'none'\n"
+    );
+    std::fs::write(&path, text).unwrap();
+    let batch = spec_batch(&store, &path);
+    let answer = store.run(
+        &[
+            "--json",
+            "summary",
+            "--measurement",
+            "solo",
+            "--batch",
+            &batch,
+            "--observation",
+            "wall_time",
+        ],
+        "",
+    );
+    assert_eq!(code(&answer), Some(0), "{}", stderr(&answer));
+    let json = json_of(&stdout(&answer));
+    let groups = json["summaries"][0]["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0]["group"], "solo");
+    assert_eq!(groups[0]["not_completed"], 0);
+    assert_eq!(groups[0]["number"]["count"], 3);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_spec_run_is_one_batch_that_report_and_list_select() {
     let dir = spec_dir("batch");
     let store = Store::new("batch");
