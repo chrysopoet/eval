@@ -4,6 +4,7 @@
 // Every public item is documented: a product that depends on ledgerbook reads this API in rustdoc.
 #![warn(missing_docs)]
 
+pub mod development;
 pub mod domain;
 pub mod error;
 pub mod overview;

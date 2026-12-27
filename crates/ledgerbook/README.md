@@ -1,5 +1,20 @@
 # ledgerbook
 
+## Read-only development queries
+
+Pass a caller-approved slice of validated records to `development::query`.
+Keep sealed tasks and private conditions outside the catalog. Only a
+matching measurement marked `split=development` is visible. Vary the
+interface through the group and keep every condition fixed. The returned
+attempts show incompatible limits, absent observations and recorded
+completion and timeout flags. Use `completed` for all attempts and query
+the desired metric separately for completed runs. Supply `completed=false`
+for a timeout. Missing flags stay unknown. The caller must enforce access
+before querying.
+
+The [consumer fixture](../ledgerbook-consumer/tests/development.rs)
+checks summary and comparison parity against the direct library calls.
+
 ## Compare pass rates
 
 For independent flag groups, `compare` prints a 95% Newcombe interval for
