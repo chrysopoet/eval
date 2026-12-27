@@ -36,14 +36,6 @@ Run the Windows memory tests in the manually triggered job with the declared sib
 # ---- later
 
 [[item]]
-id = "chrysopoet/ledgerbook/compounder-measurement"
-horizon = "later"
-title = "Expose reproducible measurement queries to a read-only consumer"
-design = '''
-Supply recorded conditions, comparable groups and supported summaries for a fixed fixture. Compare composed queries with direct Ledgerbook answers. Flag incompatible conditions and missing observations. Keep statistics and measurement records in Ledgerbook. Exercise this optional adapter with a fixture for the Chrysopoet compounder-measurement comparison.
-'''
-
-[[item]]
 id = "chrysopoet/ledgerbook/paired-observations"
 horizon = "later"
 title = "Pair predicted and measured phases without leaking evaluation data"
