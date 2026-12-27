@@ -3,6 +3,9 @@ project = "ledgerbook"
 github = "chrysopoet/ledgerbook"
 managed_pages = true
 
+[progress]
+"item:chrysopoet/ledgerbook/windows-ci-memory" = "At 2272719, Windows crosscheck (Chrysopoet b8e1683) passed Clippy and the full suite under Wine on retry. Both CLI memory tests passed before a Rosetta crash on the first run. Native Windows remains unverified."
+
 [types]
 
 [records]

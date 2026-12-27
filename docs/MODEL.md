@@ -18,6 +18,7 @@ No goal recorded.
 ### Next
 
 - `chrysopoet/ledgerbook/windows-ci-memory` Verify memory collection on native Windows in the manual workflow · ready
+  > Progress · At 2272719, Windows crosscheck (Chrysopoet b8e1683) passed Clippy and the full suite under Wine on retry. Both CLI memory tests passed before a Rosetta crash on the first run. Native Windows remains unverified.
 
 ### Later
 
