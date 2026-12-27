@@ -1,0 +1,20 @@
+spec = 1
+measurement = "ledgerbook-grid-limit"
+command = ["python3.14", "measurements/grid/audit.py", "8b76f08efaeeaf7cbcc8e17bd2bf19bdd8e3da18"]
+group = "project"
+repeat = 1
+timeout = "3m"
+observe = [
+  {name="valid", pointer="/valid", unit="files"},
+  {name="other", pointer="/other", unit="files"},
+  {name="invalid", pointer="/invalid", unit="files"},
+  {name="oversized", pointer="/oversized", unit="files"},
+  {name="p95", pointer="/p95", unit="cells"},
+  {name="largest", pointer="/largest", unit="cells"},
+  {name="above_half", pointer="/above_half", unit="files"},
+  {name="at_limit", pointer="/at_limit", unit="files"},
+]
+[conditions]
+item = "chrysopoet/ledgerbook/cell-limit-evidence"
+corpus = "8b76f08efaeeaf7cbcc8e17bd2bf19bdd8e3da18"
+[grid]

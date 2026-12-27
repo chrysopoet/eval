@@ -52,12 +52,3 @@ adr = ["chrysopoet/ledgerbook/23x5"]
 design = '''
 The job is terminated at once on Windows. A graceful stop is not built.
 '''
-
-[[item]]
-id = "chrysopoet/ledgerbook/cell-limit-evidence"
-horizon = "later"
-title = "Set the cell limit from evidence"
-adr = ["chrysopoet/ledgerbook/dz8c"]
-design = '''
-1000 is a first guess; it changes with evidence.
-'''
