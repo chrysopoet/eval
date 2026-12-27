@@ -22,7 +22,6 @@ No goal recorded.
 ### Later
 
 - `chrysopoet/ledgerbook/children-when-parent-dies` Signal the children when the parent is killed
-- `chrysopoet/ledgerbook/streaming-summary` Measure whether a streaming summary is needed
 - `chrysopoet/ledgerbook/condition-filter-in-store` Filter conditions in the store
 - `chrysopoet/ledgerbook/record-reads-lines` `record` reads JSON Lines
 - `chrysopoet/ledgerbook/graceful-stop-windows` A graceful stop on Windows

@@ -45,16 +45,6 @@ Linux can ask for children to be signalled when their parent dies. Not used yet.
 '''
 
 [[item]]
-id = "chrysopoet/ledgerbook/streaming-summary"
-horizon = "later"
-title = "Measure whether a streaming summary is needed"
-adr = ["chrysopoet/ledgerbook/j3at"]
-category = "experiment"
-design = '''
-The memory of `summary` is linear in the runs that match. Change it only when a measurement shows it matters.
-'''
-
-[[item]]
 id = "chrysopoet/ledgerbook/condition-filter-in-store"
 horizon = "later"
 title = "Filter conditions in the store"
