@@ -713,7 +713,7 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
                 return Err(CliError::Usage("run needs a program name".into()));
             }
             let mut store = open()?;
-            let program = System::new(interrupt_flag());
+            let program = measurement_system(interrupt_flag());
             let mut data = ledgerbook_run::measure(&program, &command, now_ms()?)?;
             data.conditions = layer_conditions(machine_conditions(), data.conditions, from_flags);
             let id = record(&mut store, data).map_err(|error| match error {
@@ -1313,7 +1313,7 @@ fn spec_command(
                 now_ms()?;
                 let clock = || now_ms().unwrap_or_default();
                 let interrupted = interrupt_flag();
-                let program = System::new(interrupted.clone());
+                let program = measurement_system(interrupted.clone());
                 let is_interrupted = || interrupted.load(Ordering::SeqCst);
                 let mut machine = machine_conditions();
                 machine.extend(machine_details(&program));
@@ -1380,6 +1380,15 @@ fn runner_error(error: RunnerError) -> CliError {
         RunnerError::SetupFailed(reason) => CliError::SetupFailed(reason),
         RunnerError::Interrupted => CliError::Measure(ledgerbook_run::MeasureError::Interrupted),
     }
+}
+
+/// The measurement keeps each launching thread alive while it owns a child.
+/// The detached job worker itself must survive the CLI that submitted it.
+fn measurement_system(interrupted: Arc<AtomicBool>) -> System {
+    let system = System::new(interrupted);
+    #[cfg(target_os = "linux")]
+    let system = system.kill_on_parent_exit();
+    system
 }
 
 /// How long the runner waits between two requests to a service's `ready` URL.
