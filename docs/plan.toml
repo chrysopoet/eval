@@ -36,14 +36,6 @@ Run the Windows memory tests in the manually triggered job with the declared sib
 # ---- later
 
 [[item]]
-id = "chrysopoet/ledgerbook/paired-observations"
-horizon = "later"
-title = "Pair predicted and measured phases without leaking evaluation data"
-design = '''
-Provide a read-only query fixture keyed by workload, calibration, configuration and attempt. Require exact units and matched conditions. Reject cross-split joins and ambiguous duplicates. Retain failed attempts, missing phases and frozen predictions separately from later observations.
-'''
-
-[[item]]
 id = "chrysopoet/ledgerbook/failed-observations"
 horizon = "later"
 title = "Keep failed requests visible without corrupting fit estimates"
