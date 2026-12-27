@@ -15,3 +15,7 @@ workroom.workspace = true
 [dev-dependencies]
 ledgerbook-testkit = { path = "../ledgerbook-testkit" }
 workroom-fs.workspace = true
+
+[[example]]
+name = "run_memory"
+path = "measurements/memory/run_memory.rs"

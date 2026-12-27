@@ -45,33 +45,6 @@ Linux can ask for children to be signalled when their parent dies. Not used yet.
 '''
 
 [[item]]
-id = "chrysopoet/ledgerbook/smaller-run-memory"
-horizon = "later"
-title = "Measure the memory of a small run"
-adr = ["chrysopoet/ledgerbook/j3at"]
-design = '''
-A run of three observations takes 8.5 KB. Not worth reducing while the default is bounded; measure before deciding.
-'''
-
-[[item]]
-id = "chrysopoet/ledgerbook/streaming-summary"
-horizon = "later"
-title = "Measure whether a streaming summary is needed"
-adr = ["chrysopoet/ledgerbook/j3at"]
-design = '''
-The memory of `summary` is linear in the runs that match. Change it only when a measurement shows it matters.
-'''
-
-[[item]]
-id = "chrysopoet/ledgerbook/condition-filter-in-store"
-horizon = "later"
-title = "Filter conditions in the store"
-adr = ["chrysopoet/ledgerbook/bdbx"]
-design = '''
-Conditions are matched in Rust, so filtering on them loads the runs into memory. Index or filter them in the store when the data needs it.
-'''
-
-[[item]]
 id = "chrysopoet/ledgerbook/record-reads-lines"
 horizon = "later"
 title = "`record` reads JSON Lines"

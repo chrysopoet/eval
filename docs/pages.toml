@@ -77,6 +77,7 @@ One file holds every run. The core defines the `RunStore` port (`insert`, `get`,
 
 - **Schema version.** The file records its schema version in `PRAGMA user_version`. A file with a newer version is refused, never changed.
 - **Observations and conditions** are stored as JSON text in the same format as the input, so the stored form and the input form cannot drift.
+- **Condition filters.** The SQLite adapter checks every requested pair with the core filter before parsing observation JSON. Excluded observations are never decoded. Use a full read to detect damage in them. Ordering, tags and limits still apply to matching runs.
 - **The raw input** is kept as text, so a run can be read again exactly as it was given.
 - **Filters** on measurement and group are done in SQL. Conditions are matched in Rust. Conditions are indexed when the data needs it, not before.
 - **Contract tests.** The store contract lives in the test kit. Every store runs it on an empty store, so the in-memory and SQLite stores behave the same.
@@ -150,7 +151,7 @@ body = """
 - A larger product to build and keep, next to the main work.
 - The runner needs care around process control, timeouts and resource limits, which must be tested.
 - An existing script must print or record a run in ledgerbook's form, or be replaced by a spec.
-- Filtering on conditions loads runs into memory.
+- Condition filters still read each candidate row and decode its conditions.
 - The schema is part of the format. Changing it needs a version bump and a migration.
 - Two more crates to keep, and a consumer test that is updated when the way to use the libraries changes.
 - Workloads that need more than a command, such as a multi-step agent session, must fit through the command and the service of the spec, or the product composes the library. A gap in the spec format is fixed in ledgerbook by its own ADR.
@@ -705,6 +706,7 @@ body = """
 - **`summary` counts a text observation in each group:** every distinct value with the number of runs that gave it, and the total. The values are ordered by count, the largest first, then by value, so the order is the same every time.
 - **It reads the runs as for any other kind:** the runs that passed, or every run with `--include-failed`, and only the runs that match the filters. A group whose every run was left out is listed with no figures.
 - **Without `--observation`, `summary` summarises every observation of the measurement,** text included, in the order they first appear. With it, only that one. The JSON has one shape, `{ "measurement", "summaries": [ { "observation", "groups" } ] }`, built by the core's `summarise_all`.
+- **Reading one observation.** A plain single-observation summary feeds borrowed rows to SummaryScan. Keep counts per group, distinct text counts and the numeric values needed for exact spreads. Queries with selection details or requirements and queries covering every observation still load the selected runs.
 - **Text and another kind in one group is `mixed_kinds`,** as numbers and flags in one group are.
 - **The library gives it:** `GroupSummary` has `texts`, a `TextSummary` with the total and the counted values. With `--json`, each group has `texts`, null for other kinds, else `{"total": N, "values": [{"value": TEXT, "count": N}]}` with every value. `report` lists a text group with no median, as it does for flags, and its rows carry `texts`.
 - **Text output** is `values=` followed by the counts, each value quoted as in JSON, such as `values="fault":3,"exited":1`. At most ten values are shown, then `+N more`.

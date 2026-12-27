@@ -64,10 +64,14 @@ impl Filter {
                 .group
                 .as_ref()
                 .is_none_or(|g| run.data.group.as_ref() == Some(g))
-            && self
-                .conditions
-                .iter()
-                .all(|(key, value)| run.data.conditions.get(key) == Some(value))
+            && self.matches_conditions(&run.data.conditions)
+    }
+
+    /// Check condition pairs before a store decodes the observations.
+    pub fn matches_conditions(&self, conditions: &Conditions) -> bool {
+        self.conditions
+            .iter()
+            .all(|(key, value)| conditions.get(key) == Some(value))
     }
 }
 
