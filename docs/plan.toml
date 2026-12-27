@@ -44,14 +44,6 @@ Bind task, world, model, template, grants and ordered event digests to a local m
 '''
 
 [[item]]
-id = "chrysopoet/ledgerbook/budget-regression"
-horizon = "later"
-title = "Check task cost and verified success together"
-design = '''
-Replay a scripted task suite with fewer tokens but more failures and a second with equal outcomes. Report uncertainty, timeouts and time spent on discarded branches before accepting savings.
-'''
-
-[[item]]
 id = "chrysopoet/ledgerbook/children-when-parent-dies"
 horizon = "later"
 title = "Signal the children when the parent is killed"

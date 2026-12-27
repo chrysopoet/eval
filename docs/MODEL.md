@@ -22,7 +22,6 @@ No goal recorded.
 ### Later
 
 - `chrysopoet/ledgerbook/failure-bundle` Reproduce the first divergent event without exporting private inputs
-- `chrysopoet/ledgerbook/budget-regression` Check task cost and verified success together
 - `chrysopoet/ledgerbook/children-when-parent-dies` Signal the children when the parent is killed
 - `chrysopoet/ledgerbook/smaller-run-memory` Measure the memory of a small run
 - `chrysopoet/ledgerbook/streaming-summary` Measure whether a streaming summary is needed
