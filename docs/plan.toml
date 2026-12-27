@@ -51,4 +51,6 @@ title = "A graceful stop on Windows"
 adr = ["chrysopoet/ledgerbook/23x5"]
 design = '''
 The job is terminated at once on Windows. A graceful stop is not built.
+
+Windows Crosscheck at Chrysopoet b8e1683 compiled a disposable windows-sys 0.61.2 probe. Under crosscheck-wine:5, GetConsoleProcessList reported zero and AllocConsole failed with error 5. GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, child PID) returned zero for a CREATE_NEW_PROCESS_GROUP child after handler readiness. This environment cannot verify delivery. Test targeted delivery and timeout cleanup with a shared Windows console before changing Sequester service stop. Preserve job termination for detached or unresponsive services.
 '''
