@@ -39,7 +39,7 @@ The data of one project is in `~/.chrysopoet/workspaces/<workspace>/ledgerbook/l
 - **An error** is one line, `ledgerbook: <message>`, or with `--json` an object with a stable `code` and a `message`, and, for a name that is not there, `known`: the names that are. Callers match the `code`. The codes are listed by `ledgerbook schema`. A usage error keeps the words of the argument parser, so it names the argument that is missing or wrong.
 - **Exit codes:** 0 done; 1 failed for a reason outside the request (a disk, a program it started); 2 the request was wrong or refused; 3 the measurement said no: `compare --require-better` found that the verdict did not name that group, or `--require-not-worse` that it named the other one (beyond `--tolerance`, ADR 2etn), or `summary --require-completed`, `--require-one-value` or `--require-median-at-most` (ADR 2etn) found that what it required did not hold (ADR j3at); 130 interrupted; 141 output closed.
 - **No command asks a question,** so a command behaves the same in a terminal and in a script.
-- **Ctrl-C** during `run` or `spec run` stops the programs they started, keeps the runs already recorded, and exits 130. Killing `ledgerbook` outright cannot clean up.
+- **Ctrl-C** during `run` or `spec run` stops the programs they started, keeps the runs already recorded, and exits 130. On Linux the kernel also sends SIGKILL to direct commands and services when their launching thread dies. Grandchildren and programs that clear this setting can survive. Killing the runner outright skips normal cleanup and recording.
 
 ## Test
 

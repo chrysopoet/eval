@@ -36,15 +36,6 @@ Run the Windows memory tests in the manually triggered job with the declared sib
 # ---- later
 
 [[item]]
-id = "chrysopoet/ledgerbook/children-when-parent-dies"
-horizon = "later"
-title = "Signal the children when the parent is killed"
-adr = ["chrysopoet/ledgerbook/23x5"]
-design = '''
-Linux can ask for children to be signalled when their parent dies. Not used yet.
-'''
-
-[[item]]
 id = "chrysopoet/ledgerbook/record-reads-lines"
 horizon = "later"
 title = "`record` reads JSON Lines"

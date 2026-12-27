@@ -94,6 +94,62 @@ fn interruption_during_readiness_stops_the_service_before_the_command_starts() {
     interrupt_run(true);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn killing_ledgerbook_ends_its_direct_command_and_service() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = std::env::current_exe().unwrap();
+    // The extension makes hold_lock run without a grandchild.
+    let marker = dir.path().join("direct.lock");
+    let args = ["--ignored", "--exact", "hold_lock", "--skip"];
+    let mut run = Command::new(env!("CARGO_BIN_EXE_ledgerbook"));
+    run.args(["run", "--"]).arg(&exe).args(args).arg(&marker);
+    kill_launcher(run, &marker);
+
+    let service = dir.path().join("service.lock");
+    let spec = dir.path().join("service.toml");
+    // Hold the readiness port without answering. The service must stay up
+    // through readiness until we kill the CLI.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let command = serde_json::json!([exe, "--ignored", "--exact", "hold_lock", "--skip", service]);
+    std::fs::write(
+        &spec,
+        format!(
+            r#"spec = 1
+measurement = "parent"
+command = ["false"]
+output = "none"
+timeout = "45s"
+repeat = 1
+[service]
+command = {command}
+ready = "http://{address}/health"
+ready_timeout = "30s"
+lifetime = "cell"
+[grid]
+"#
+        ),
+    )
+    .unwrap();
+    let mut batch = Command::new(env!("CARGO_BIN_EXE_ledgerbook"));
+    batch.args(["spec", "run"]).arg(spec);
+    kill_launcher(batch, &service);
+}
+
+#[cfg(target_os = "linux")]
+fn kill_launcher(mut command: Command, marker: &Path) {
+    let mut parent = command
+        .env("LEDGERBOOK_DB", marker.with_extension("db"))
+        .spawn()
+        .unwrap();
+    let started = wait_for(|| held(marker));
+    parent.kill().unwrap();
+    assert!(!parent.wait().unwrap().success());
+    assert!(started, "direct child never took the lock");
+    assert!(wait_for(|| !held(marker)), "direct child survived SIGKILL");
+}
+
 fn interrupt_run(during_readiness: bool) {
     let dir = tempfile::tempdir().unwrap();
     let service = dir.path().join("service");

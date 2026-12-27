@@ -356,6 +356,7 @@ lifetime = "cell"                               # "cell" (default) or "run"
 - **A service whose program cannot be started** stops the spec with exit 1, `service_not_started`. Runs recorded before it stay.
 - **A service that exits before it is ready, or is not ready in time:** the runs it was for are recorded as not completed, with only `completed` (false), since no command ran. The reason goes to standard error, and the spec goes on to the next cell. A model that cannot load is a result.
 - **A spec may have no `command` when it has a `[service]`.** The run is then the service, its request and its predictions: the runner starts the service, waits until it is ready, sends the `http` request, stops the service and records the run. `passed` is true when the service was ready and the request, if any, answered 2xx. A spec without a service needs a `command`, at its top or in every `[[cell]]` ([ADR yufv](2026-12-06-150927-yufv-measurement-workflow-and-discovery.md)).
+- **Linux launcher death.** In `run` and `spec run`, opt into Sequester's parent-death signal. Linux sends SIGKILL to a direct command or service when its launching thread dies, while the setting remains armed. The worker of a detached job survives submission. A killed worker cannot record a final result or run cleanup. Forked descendants can survive. The Linux process group test kills the CLI after the direct child takes a lock and checks that the lock is released.
 - **Interruption.** Ctrl-C and SIGTERM stop the run cleanly: the command's group is stopped, the runner stops the service and returns, and the command exits 130 with the error `interrupted`. Runs already recorded stay. `ledgerbook run` and `spec run` handle it.
 - **Errors:** `service_not_started` (exit 1), `interrupted` (exit 130), `spec_invalid` (exit 2) for a malformed `[service]`.
 
@@ -411,7 +412,7 @@ body = """
 **Negative**
 - ledgerbook depends on sequester, which must be public before ledgerbook is, and the check across repositories must reach its repository, as it reaches workroom's.
 - The Windows code is built, linted and tested under Wine in a container; its behaviour on Windows is not verified.
-- A process that is killed outright (SIGKILL of ledgerbook itself) cannot clean up. Its service keeps running.
+- SIGKILL prevents the runner from cleaning up. Linux can stop the direct service through its parent-death signal. Descendants can outlive it.
 - The footprint exists on macOS only, and the group figure differs between macOS and the other systems, so a comparison across systems compares different things. A measurement that predicts a footprint cannot run on Linux or Windows.
 - `tree_peak_footprint` is a lower bound. A run without it may have a `peak_memory` that includes the processes below the command, so a comparison of the two needs that stated.
 - The peaks cover the service's whole life, loading included: the memory it needed, not the memory it held at the end. A process that peaked and ended before the stop is missed by the group figures. The footprint counts memory a server keeps for reuse after freeing it.
