@@ -110,7 +110,16 @@ pub fn compare_numbers(
     b: &NumberSummary,
 ) -> Result<Comparison, SummaryError> {
     if a.unit != b.unit || a.better != b.better {
-        return Err(SummaryError::MixedUnits(observation.to_string()));
+        return Err(SummaryError::MixedUnits {
+            observation: observation.to_string(),
+            detail: format!(
+                "'{}' ({}) vs '{}' ({})",
+                a.unit,
+                a.better.name(),
+                b.unit,
+                b.better.name()
+            ),
+        });
     }
     let comparison = compare(&a.values, &b.values).expect("a summary holds a number");
     // Two groups so far apart that the difference is not a number: refused, not printed as null.
@@ -146,7 +155,10 @@ pub fn compare_predicted(
     b: &PredictedSummary,
 ) -> Result<(Comparison, f64), SummaryError> {
     if a.unit != b.unit {
-        return Err(SummaryError::MixedUnits(observation.to_string()));
+        return Err(SummaryError::MixedUnits {
+            observation: observation.to_string(),
+            detail: format!("'{}' vs '{}'", a.unit, b.unit),
+        });
     }
     let comparison = compare(&a.errors, &b.errors).expect("a summary holds an error");
     let signed_difference = b.signed_error.median - a.signed_error.median;
@@ -517,6 +529,20 @@ pub fn compare_flags(a: &FlagSummary, b: &FlagSummary) -> FlagComparison {
     }
 }
 
+fn group_kind_name(group: &GroupSummary) -> &'static str {
+    if group.number.is_some() {
+        "number"
+    } else if group.predicted.is_some() {
+        "predicted"
+    } else if group.flags.is_some() {
+        "flag"
+    } else if group.texts.is_some() {
+        "text"
+    } else {
+        "empty"
+    }
+}
+
 /// Compares two groups of one observation: numbers with numbers, predictions with predictions, and
 /// flags with flags (ADR dz8c). A group with no figures is refused as `NoFigures`, and two groups
 /// of different kinds as `MixedKinds`.
@@ -539,7 +565,17 @@ pub fn compare_groups(
                 ..
             },
         ) => {
-            let comparison = compare_numbers(observation, number_a, number_b)?;
+            let comparison =
+                compare_numbers(observation, number_a, number_b).map_err(|err| match err {
+                    SummaryError::MixedUnits {
+                        observation,
+                        detail,
+                    } => SummaryError::MixedUnits {
+                        observation,
+                        detail: format!("groups '{}' and '{}': {detail}", a.key, b.key),
+                    },
+                    other => other,
+                })?;
             let better = better(&comparison, number_a.better);
             Ok(GroupComparison::Spread(SpreadComparison {
                 comparison,
@@ -558,7 +594,18 @@ pub fn compare_groups(
             },
         ) => {
             let (comparison, signed_difference) =
-                compare_predicted(observation, predicted_a, predicted_b)?;
+                compare_predicted(observation, predicted_a, predicted_b).map_err(
+                    |err| match err {
+                        SummaryError::MixedUnits {
+                            observation,
+                            detail,
+                        } => SummaryError::MixedUnits {
+                            observation,
+                            detail: format!("groups '{}' and '{}': {detail}", a.key, b.key),
+                        },
+                        other => other,
+                    },
+                )?;
             let better = better(&comparison, Direction::LowerIsBetter);
             Ok(GroupComparison::Spread(SpreadComparison {
                 comparison,
@@ -576,7 +623,16 @@ pub fn compare_groups(
                 ..
             },
         ) => Ok(GroupComparison::Flags(compare_flags(flags_a, flags_b))),
-        _ => Err(SummaryError::MixedKinds(observation.to_string())),
+        _ => Err(SummaryError::MixedKinds {
+            observation: observation.to_string(),
+            detail: format!(
+                "group '{}' is {} and group '{}' is {}",
+                a.key,
+                group_kind_name(a),
+                b.key,
+                group_kind_name(b)
+            ),
+        }),
     }
 }
 
@@ -885,14 +941,16 @@ mod tests {
         let ms = numbers("ms", Direction::LowerIsBetter, &[1.0]);
         let s = numbers("s", Direction::LowerIsBetter, &[1.0]);
         let ms_up = numbers("ms", Direction::HigherIsBetter, &[1.0]);
-        assert_eq!(
+        assert!(matches!(
             compare_numbers("t", &ms, &s),
-            Err(SummaryError::MixedUnits("t".into()))
-        );
-        assert_eq!(
+            Err(SummaryError::MixedUnits { ref observation, ref detail })
+                if observation == "t" && detail.contains("ms") && detail.contains('s')
+        ));
+        assert!(matches!(
             compare_numbers("t", &ms, &ms_up),
-            Err(SummaryError::MixedUnits("t".into()))
-        );
+            Err(SummaryError::MixedUnits { ref observation, ref detail })
+                if observation == "t" && detail.contains("lower") && detail.contains("higher")
+        ));
         assert!(compare_numbers("t", &ms, &ms).is_ok());
     }
 
@@ -964,10 +1022,11 @@ mod tests {
     fn groups_of_predictions_with_different_units_are_not_compared() {
         let a = predicted_group(&[predicted_run(1, "a", 100.0, 101.0, "GB")]);
         let b = predicted_group(&[predicted_run(2, "b", 100.0, 101.0, "MB")]);
-        assert_eq!(
+        assert!(matches!(
             compare_groups("memory", &a, &b),
-            Err(SummaryError::MixedUnits("memory".into()))
-        );
+            Err(SummaryError::MixedUnits { ref observation, ref detail })
+                if observation == "memory" && detail.contains("GB") && detail.contains("MB")
+        ));
     }
 
     #[test]
@@ -976,10 +1035,10 @@ mod tests {
         let numbers = summarise(&[timed(2, "b", 1.0)], "prompt_ms", Runs::Completed)
             .unwrap()
             .remove(0);
-        assert_eq!(
+        assert!(matches!(
             compare_groups("memory", &a, &numbers),
-            Err(SummaryError::MixedKinds("memory".into()))
-        );
+            Err(SummaryError::MixedKinds { ref observation, .. }) if observation == "memory"
+        ));
     }
 
     #[test]
@@ -1014,14 +1073,14 @@ mod tests {
         let flags = summarise(&[flag(2, "b", true)], "ok", Runs::All)
             .unwrap()
             .remove(0);
-        assert_eq!(
+        assert!(matches!(
             compare_groups("prompt_ms", &numbers, &flags),
-            Err(SummaryError::MixedKinds("prompt_ms".into()))
-        );
-        assert_eq!(
+            Err(SummaryError::MixedKinds { ref observation, .. }) if observation == "prompt_ms"
+        ));
+        assert!(matches!(
             compare_groups("prompt_ms", &flags, &numbers),
-            Err(SummaryError::MixedKinds("prompt_ms".into()))
-        );
+            Err(SummaryError::MixedKinds { ref observation, .. }) if observation == "prompt_ms"
+        ));
     }
 
     #[test]

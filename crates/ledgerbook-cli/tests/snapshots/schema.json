@@ -43,6 +43,10 @@
                 "no_tolerance",
                 "unit_required",
                 "unit_mismatch",
+                "no_shared_pairs",
+                "too_few_pairs",
+                "too_many_pairs",
+                "out_of_memory",
                 "spec_invalid",
                 "spec_placeholder",
                 "spec_too_large",
@@ -69,7 +73,7 @@
               ]
             },
             "known": {
-              "description": "For unknown_measurement, unknown_observation, no_such_group and no_such_cell only: the names that are there, sorted, to choose from.",
+              "description": "For unknown_measurement, unknown_observation, no_such_group, no_such_cell, and spec_placeholder only: the names that are there, sorted, to choose from.",
               "items": {
                 "type": "string"
               },
@@ -105,7 +109,8 @@
           },
           "required": [
             "code",
-            "message"
+            "message",
+            "recovery"
           ],
           "type": "object"
         }
@@ -165,7 +170,7 @@
           "type": "string"
         },
         "not_completed": {
-          "description": "How many runs were left out because they failed (the observation `completed` is false); 0 when none, and with --include-failed. The figures below count the other runs. The observation `passed` is always read over every run. A group whose every run was left out has null figures.",
+          "description": "How many runs were left out because they failed (the observation `completed` is false); 0 when none, and with --include-failed. The figures below count the other runs. The observation `completed` is always read over every run. A group whose every run was left out has null figures.",
           "type": "integer"
         },
         "number": {
@@ -395,6 +400,7 @@
         "log",
         "started_ms",
         "state",
+        "recovery",
         "exit",
         "last",
         "batch",
@@ -568,7 +574,8 @@
         "group",
         "recorded_at_ms",
         "conditions",
-        "observations"
+        "observations",
+        "tags"
       ],
       "type": "object"
     },
@@ -644,9 +651,18 @@
                 "type": "string"
               },
               "acceptance": {
-                "type": [
-                  "string",
-                  "null"
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "enum": [
+                      "requirement_failed",
+                      "no_opposing_winner",
+                      "favoured",
+                      "within_tolerance"
+                    ]
+                  }
                 ]
               },
               "b": {
@@ -654,8 +670,8 @@
               },
               "direction": {
                 "enum": [
-                  "higher",
                   "lower",
+                  "higher",
                   "none"
                 ]
               },
@@ -663,7 +679,11 @@
                 "type": "number"
               },
               "method": {
-                "type": "string"
+                "enum": [
+                  "fisher_exact",
+                  "mann_whitney",
+                  "wilcoxon_signed_rank_exact"
+                ]
               },
               "n_a": {
                 "minimum": 0,
@@ -677,7 +697,13 @@
                 "type": "number"
               },
               "reason": {
-                "type": "string"
+                "enum": [
+                  "no_preference",
+                  "tied_effect",
+                  "significant",
+                  "disjoint_ranges",
+                  "no_detected_winner"
+                ]
               },
               "threshold": {
                 "type": "number"
@@ -807,7 +833,7 @@
                     "type": "null"
                   },
                   {
-                    "description": "The untimed step after each run (ADR yufv).",
+                    "description": "The untimed step after each run (ADR yufv); arguments after index 0 are shown as <redacted>.",
                     "items": {
                       "type": "string"
                     },
@@ -821,6 +847,7 @@
                     "type": "null"
                   },
                   {
+                    "description": "Program and arguments; arguments after index 0 are shown as <redacted>.",
                     "items": {
                       "type": "string"
                     },
@@ -844,7 +871,7 @@
                 "additionalProperties": {
                   "type": "string"
                 },
-                "description": "The variables of the cell's command and steps.",
+                "description": "The variables of the cell's command and steps; values are shown as <redacted>.",
                 "type": "object"
               },
               "group": {
@@ -870,7 +897,7 @@
                   },
                   "type": "array"
                 },
-                "description": "Each prediction's predictor, by its name.",
+                "description": "Each prediction's predictor, by its name; arguments after index 0 are shown as <redacted>.",
                 "type": "object"
               },
               "prepare": {
@@ -879,7 +906,7 @@
                     "type": "null"
                   },
                   {
-                    "description": "The untimed step before each run (ADR yufv).",
+                    "description": "The untimed step before each run (ADR yufv); arguments after index 0 are shown as <redacted>.",
                     "items": {
                       "type": "string"
                     },
@@ -893,6 +920,7 @@
                     "type": "null"
                   },
                   {
+                    "description": "Service program and arguments; arguments after index 0 are shown as <redacted>.",
                     "items": {
                       "type": "string"
                     },
@@ -975,7 +1003,7 @@
           "type": "string"
         },
         "output": {
-          "description": "What the command prints: one run, or one on each line (ADR dz8c).",
+          "description": "What the command prints: one run (one), one run per line (lines), or discarded output with only runner measurements recorded (none) (ADR dz8c).",
           "enum": [
             "one",
             "lines",
@@ -1001,6 +1029,7 @@
         "warmup",
         "repeat",
         "output",
+        "execution",
         "recorded_runs",
         "cells"
       ],
@@ -1055,7 +1084,8 @@
         "runs",
         "completed",
         "not_completed",
-        "batch"
+        "batch",
+        "progress_tail"
       ],
       "type": "object"
     }
@@ -2727,6 +2757,7 @@
                   "const": "number"
                 },
                 "name": {
+                  "maxLength": 128,
                   "pattern": "^[A-Za-z0-9_.-]{1,128}$",
                   "type": "string"
                 },
@@ -2753,6 +2784,7 @@
                   "const": "flag"
                 },
                 "name": {
+                  "maxLength": 128,
                   "pattern": "^[A-Za-z0-9_.-]{1,128}$",
                   "type": "string"
                 },
@@ -2774,6 +2806,7 @@
                   "const": "text"
                 },
                 "name": {
+                  "maxLength": 128,
                   "pattern": "^[A-Za-z0-9_.-]{1,128}$",
                   "type": "string"
                 },
@@ -2798,6 +2831,7 @@
                   "type": "number"
                 },
                 "name": {
+                  "maxLength": 128,
                   "pattern": "^[A-Za-z0-9_.-]{1,128}$",
                   "type": "string"
                 },
@@ -2836,6 +2870,7 @@
               },
               "description": "Facts that can change the result, such as the cache state. Values are strings.",
               "propertyNames": {
+                "maxLength": 128,
                 "pattern": "^[A-Za-z0-9_.-]{1,128}$"
               },
               "type": "object"
@@ -2849,13 +2884,15 @@
             },
             {
               "description": "Runs that repeat one measurement under the same conditions. Omit for none.",
+              "maxLength": 128,
               "pattern": "^[A-Za-z0-9_.-]{1,128}$",
               "type": "string"
             }
           ]
         },
         "measurement": {
-          "description": "What was measured. Letters, digits, '_', '-' and '.', up to MAX_NAME_LEN characters.",
+          "description": "What was measured. Letters, digits, '_', '-' and '.', up to 128 characters.",
+          "maxLength": 128,
           "pattern": "^[A-Za-z0-9_.-]{1,128}$",
           "type": "string"
         },
@@ -2863,6 +2900,7 @@
           "items": {
             "$ref": "#/$defs/observation"
           },
+          "minItems": 1,
           "type": "array"
         },
         "recorded_at_ms": {
@@ -3345,7 +3383,7 @@
             },
             "url": {
               "description": "The URL; literal, no placeholders.",
-              "pattern": "^https?://\\S+$",
+              "pattern": "^https?://[^\\s{}]+$",
               "type": "string"
             }
           },
@@ -3615,7 +3653,7 @@
             },
             "ready": {
               "description": "A URL polled with GET until it answers 2xx.",
-              "pattern": "^https?://\\S+$",
+              "pattern": "^https?://[^\\s{}]+$",
               "type": "string"
             },
             "ready_timeout": {
@@ -4628,7 +4666,7 @@
     },
     "status": {
       "additionalProperties": false,
-      "description": "Every job, the oldest first; `status JOB` prints one job as status_job.",
+      "description": "Every job, newest first (at most ten unless --all is given); `status JOB` prints one job as status_job.",
       "properties": {
         "jobs": {
           "items": {

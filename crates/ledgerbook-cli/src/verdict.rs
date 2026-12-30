@@ -6,6 +6,27 @@ use ledgerbook_json::direction_name;
 use serde_json::{json, Value as Json};
 use std::fmt::Write;
 
+/// Closed enum values for `selection.decisions[].method`.
+pub const DECISION_METHODS: &[&str] =
+    &["fisher_exact", "mann_whitney", "wilcoxon_signed_rank_exact"];
+
+/// Closed enum values for `selection.decisions[].reason`.
+pub const DECISION_REASONS: &[&str] = &[
+    "no_preference",
+    "tied_effect",
+    "significant",
+    "disjoint_ranges",
+    "no_detected_winner",
+];
+
+/// Closed enum values for non-null `selection.decisions[].acceptance`.
+pub const DECISION_ACCEPTANCES: &[&str] = &[
+    "requirement_failed",
+    "no_opposing_winner",
+    "favoured",
+    "within_tolerance",
+];
+
 struct Evidence<'a> {
     method: &'static str,
     unit: &'a str,

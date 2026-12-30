@@ -9,6 +9,7 @@ use ledgerbook_runner::{COMBINED, RECORDED};
 use serde_json::{json, Value as Json};
 
 use crate::error::CODES;
+use crate::verdict::{DECISION_ACCEPTANCES, DECISION_METHODS, DECISION_REASONS};
 
 fn commands() -> Json {
     use clap::CommandFactory;
@@ -22,7 +23,7 @@ fn commands() -> Json {
             let args:Vec<_>=command.get_arguments().filter(|a|!a.is_hide_set() && !matches!(a.get_id().as_str(),"help"|"version")).map(|arg|{
                 let id=arg.get_id().as_str();
                 let kind=if !arg.get_action().takes_values(){"boolean"}else{match id{
-                    "dir"|"db"|"file"|"expect"|"backup"=>"path","ids"|"id"|"limit"|"max_scan_rows"=>"integer","tolerance"=>"percent",_=>"string"
+                    "db"|"file"|"expect"|"backup"=>"path","ids"|"id"|"limit"|"max_scan_rows"=>"integer","tolerance"=>"percent",_=>"string"
                 }};
                 let conflicts:Vec<_>=command.get_arg_conflicts_with(arg).iter().filter(|a|!a.is_hide_set()).map(|a|a.get_id().to_string()).collect();
                 json!({"id":id,"flag":arg.get_long().map(|s|format!("--{s}")),"type":kind,"required":arg.is_required_set(),
@@ -176,7 +177,7 @@ pub fn document() -> Json {
                 "properties": { "removed": { "type": "integer" } } },
             "spec_run_background": { "$ref": "#/$defs/job" },
             "status": { "type": "object", "required": ["jobs"], "additionalProperties": false,
-                "description": "Every job, the oldest first; `status JOB` prints one job as status_job.",
+                "description": "Every job, newest first (at most ten unless --all is given); `status JOB` prints one job as status_job.",
                 "properties": { "jobs": { "type": "array", "items": { "$ref": "#/$defs/job" } } } },
             "status_job": { "$ref": "#/$defs/job" },
             "spec_check": { "$ref": "#/$defs/spec_checked" },
@@ -227,10 +228,10 @@ pub fn document() -> Json {
             "completed":count,"failed":count,"unreported":count,"missing":count,"usable":count}});
     let decision = json!({"type":"object","additionalProperties":false,
         "required":["a","b","method","unit","direction","n_a","n_b","effect","p_value","threshold","reason","winner","acceptance"],
-        "properties":{"a":{"type":"string"},"b":{"type":"string"},"method":{"type":"string"},"unit":{"type":"string"},
-            "direction":{"enum":["higher","lower","none"]},"n_a":count,"n_b":count,"effect":{"type":"number"},
-            "p_value":{"type":"number"},"threshold":{"type":"number"},"reason":{"type":"string"},
-            "winner":{"type":["string","null"]},"acceptance":{"type":["string","null"]}}});
+        "properties":{"a":{"type":"string"},"b":{"type":"string"},"method":{"enum":DECISION_METHODS},"unit":{"type":"string"},
+            "direction":{"enum":DIRECTIONS},"n_a":count,"n_b":count,"effect":{"type":"number"},
+            "p_value":{"type":"number"},"threshold":{"type":"number"},"reason":{"enum":DECISION_REASONS},
+            "winner":{"type":["string","null"]},"acceptance":{"anyOf":[{"type":"null"},{"enum":DECISION_ACCEPTANCES}]}}});
     document["$defs"]["selection"] = json!({
         "type":"object","additionalProperties":false,
         "required":["decisions","measurement","batch","group","conditions","without_tags","include_failed","scanned","matched","truncated","selected","groups","coverage","met","expected_groups","required_observations"],
@@ -368,13 +369,13 @@ fn definitions() -> Json {
     let nullable = |schema: Json| json!({ "anyOf": [{ "type": "null" }, schema] });
     let direction = json!({ "enum": DIRECTIONS });
     json!({
-        "spec_checked": { "type": "object", "required": ["measurement", "warmup", "repeat", "output", "recorded_runs", "cells"],
+        "spec_checked": { "type": "object", "required": ["measurement", "warmup", "repeat", "output", "execution", "recorded_runs", "cells"],
             "additionalProperties": false,
             "properties": {
                 "measurement": { "type": "string" },
                 "warmup": { "type": "integer" },
                 "repeat": { "type": "integer" },
-                "output": { "enum": ["one", "lines","none"], "description": "What the command prints: one run, or one on each line (ADR dz8c)." },
+                "output": { "enum": ["one", "lines", "none"], "description": "What the command prints: one run (one), one run per line (lines), or discarded output with only runner measurements recorded (none) (ADR dz8c)." },
                 "execution":{"type":"object","additionalProperties":false,
                     "required":["working_directory","spec_sha256","order","timeout_ms","warmups","recorded_executions","setup_once","service","http","group_matches"],
                     "properties":{"working_directory":{"type":"string"},"spec_sha256":{"type":"string"},"order":{"type":"string"},
@@ -388,17 +389,17 @@ fn definitions() -> Json {
                         "cell": { "type": "integer", "minimum": 1, "description": "The cell's position in the spec's grid, as spec run records it in each run's cell. With --cell, the cells that are left keep their positions." },
                         "params": { "type": "object", "additionalProperties": { "type": "string" } },
                         "group": nullable(json!({ "type": "string" })),
-                        "command": nullable(json!({ "type": "array", "items": { "type": "string" } })),
-                        "service": nullable(json!({ "type": "array", "items": { "type": "string" } })),
+                        "command": nullable(json!({ "type": "array", "items": { "type": "string" }, "description": "Program and arguments; arguments after index 0 are shown as <redacted>." })),
+                        "service": nullable(json!({ "type": "array", "items": { "type": "string" }, "description": "Service program and arguments; arguments after index 0 are shown as <redacted>." })),
                         "copies": nullable(json!({ "type": "integer", "minimum": 1, "description": "How many copies of the command each run of the cell starts at once; null without copies." })),
-                        "predictions": { "type": "object", "description": "Each prediction's predictor, by its name.",
+                        "predictions": { "type": "object", "description": "Each prediction's predictor, by its name; arguments after index 0 are shown as <redacted>.",
                             "additionalProperties": { "type": "array", "items": { "type": "string" } } },
-                        "prepare": nullable(json!({ "type": "array", "items": { "type": "string" }, "description": "The untimed step before each run (ADR yufv)." })),
-                        "cleanup": nullable(json!({ "type": "array", "items": { "type": "string" }, "description": "The untimed step after each run (ADR yufv)." })),
-                        "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "The variables of the cell's command and steps." },
+                        "prepare": nullable(json!({ "type": "array", "items": { "type": "string" }, "description": "The untimed step before each run (ADR yufv); arguments after index 0 are shown as <redacted>." })),
+                        "cleanup": nullable(json!({ "type": "array", "items": { "type": "string" }, "description": "The untimed step after each run (ADR yufv); arguments after index 0 are shown as <redacted>." })),
+                        "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "The variables of the cell's command and steps; values are shown as <redacted>." },
                     } } },
             } },
-        "spec_run": { "type": "object", "required": ["runs", "completed", "not_completed", "batch"], "additionalProperties": false,
+        "spec_run": { "type": "object", "required": ["runs", "completed", "not_completed", "batch", "progress_tail"], "additionalProperties": false,
             "properties": {
                 "runs": { "type": "array", "items": { "type": "object", "required": ["id", "cell", "completed"],
                     "additionalProperties": false,
@@ -407,7 +408,7 @@ fn definitions() -> Json {
                 "not_completed": { "type": "integer" },
                 "batch": { "type": "string", "description": "The batch of these runs (ADR yufv), the condition batch of each; --batch selects them." },
             } },
-        "job": { "type": "object", "required": ["id", "spec", "log", "started_ms", "state", "exit", "last", "batch", "completed", "not_completed"], "additionalProperties": false,
+        "job": { "type": "object", "required": ["id", "spec", "log", "started_ms", "state", "recovery", "exit", "last", "batch", "completed", "not_completed"], "additionalProperties": false,
             "description": "A job of `spec run --background` (ADR yufv).",
             "properties": {
                 "id": { "type": "string" },
@@ -438,7 +439,7 @@ fn definitions() -> Json {
                   "properties": { "name": { "type": "string" }, "kind": { "const": "predicted" }, "predicted": { "type": "number" },
                                   "measured": { "type": "number" }, "unit": { "type": "string" } } },
             ] },
-        "run": { "type": "object", "required": ["id", "measurement", "group", "recorded_at_ms", "conditions", "observations"],
+        "run": { "type": "object", "required": ["id", "measurement", "group", "recorded_at_ms", "conditions", "observations", "tags"],
             "additionalProperties": false,
             "properties": {
                 "id": { "type": "integer" },
@@ -455,7 +456,7 @@ fn definitions() -> Json {
             "properties": {
                 "group": { "type": "string" },
                 "runs": { "type": "integer", "description": "How many runs the group has, the ones left out included." },
-                "not_completed": { "type": "integer", "description": "How many runs were left out because they failed (the observation `completed` is false); 0 when none, and with --include-failed. The figures below count the other runs. The observation `passed` is always read over every run. A group whose every run was left out has null figures." },
+                "not_completed": { "type": "integer", "description": "How many runs were left out because they failed (the observation `completed` is false); 0 when none, and with --include-failed. The figures below count the other runs. The observation `completed` is always read over every run. A group whose every run was left out has null figures." },
                 "number": nullable(json!({ "type": "object", "required": ["unit", "better", "count", "min", "median", "max"],
                     "additionalProperties": false,
                     "properties": { "unit": { "type": "string" }, "better": direction, "count": { "type": "integer" },
@@ -480,7 +481,7 @@ fn definitions() -> Json {
                     } })),
             } },
         "error": { "type": "object", "required": ["error"], "additionalProperties": false,
-            "properties": { "error": { "type": "object", "required": ["code", "message"], "additionalProperties": false,
+            "properties": { "error": { "type": "object", "required": ["code", "message", "recovery"], "additionalProperties": false,
                 "properties": {
                     "code": { "enum": CODES, "description": "Stable. Scripts match this, never the message." },
                     "message": { "type": "string", "description": "For people; its wording may change." },
@@ -489,7 +490,7 @@ fn definitions() -> Json {
                     "workspaces":{"type":"array","description":"Registered workspaces holding this batch, only on a local miss.",
                         "items":{"type":"object","additionalProperties":false,"required":["name","folder"],
                             "properties":{"name":{"type":"string"},"folder":{"type":"string"}}}},
-                    "known": { "type": "array", "items": { "type": "string" }, "description": "For unknown_measurement, unknown_observation, no_such_group and no_such_cell only: the names that are there, sorted, to choose from." },
+                    "known": { "type": "array", "items": { "type": "string" }, "description": "For unknown_measurement, unknown_observation, no_such_group, no_such_cell, and spec_placeholder only: the names that are there, sorted, to choose from." },
                 } } } },
     })
 }

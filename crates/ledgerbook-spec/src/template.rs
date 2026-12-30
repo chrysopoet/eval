@@ -107,31 +107,56 @@ pub(crate) fn template(text: &str) -> Result<Template, SpecError> {
     Ok(Template(parts))
 }
 
-pub(crate) fn templates(arguments: &[String]) -> Result<Vec<Template>, SpecError> {
-    arguments
-        .iter()
-        .map(|argument| template(argument))
-        .collect()
+pub(crate) fn template_in(field: &str, text: &str) -> Result<Template, SpecError> {
+    template(text).map_err(|error| match error {
+        SpecError::Invalid(detail) => SpecError::Invalid(format!("{field}: {detail}")),
+        other => other,
+    })
+}
+
+pub(crate) fn templates_in(
+    field: &str,
+    arguments: &[String],
+    errors: &mut Vec<SpecError>,
+) -> Option<Vec<Template>> {
+    let mut parsed = Vec::with_capacity(arguments.len());
+    let mut ok = true;
+    for (index, argument) in arguments.iter().enumerate() {
+        match template_in(&format!("{field}[{index}]"), argument) {
+            Ok(item) => parsed.push(item),
+            Err(error) => {
+                errors.push(error);
+                ok = false;
+            }
+        }
+    }
+    ok.then_some(parsed)
 }
 
 /// The variables of an `env` table: a name of letters, digits and `_` that does not start with a
 /// digit, and a value that may hold placeholders.
-pub(crate) fn env_entries(
+pub(crate) fn env_entries_in(
+    field: &str,
     env: &BTreeMap<String, String>,
-) -> Result<Vec<(String, Template)>, SpecError> {
-    env.iter()
-        .map(|(name, value)| {
-            let well_formed = !name.is_empty()
-                && !name.starts_with(|c: char| c.is_ascii_digit())
-                && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-            if !well_formed {
-                return Err(SpecError::Invalid(format!(
-                    "env: '{name}' is not a variable name (letters, digits and _, not first a digit)"
-                )));
-            }
-            Ok((name.clone(), template(value)?))
-        })
-        .collect()
+    errors: &mut Vec<SpecError>,
+) -> Vec<(String, Template)> {
+    let mut checked = Vec::with_capacity(env.len());
+    for (name, value) in env {
+        let well_formed = !name.is_empty()
+            && !name.starts_with(|c: char| c.is_ascii_digit())
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !well_formed {
+            errors.push(SpecError::Invalid(format!(
+                "{field}.{name}: '{name}' is not a variable name (letters, digits and _, not first a digit)"
+            )));
+            continue;
+        }
+        match template_in(&format!("{field}.{name}"), value) {
+            Ok(parsed) => checked.push((name.clone(), parsed)),
+            Err(error) => errors.push(error),
+        }
+    }
+    checked
 }
 
 /// A JSON Pointer (RFC 6901): empty, for the whole document, or `/` and a path, in which `~` is
@@ -149,8 +174,14 @@ pub(crate) fn is_pointer(text: &str) -> bool {
     true
 }
 
-/// A URL the runner requests: `http://` or `https://`, a host after it, and no white space.
+/// A URL the runner requests: `http://` or `https://`, a host after it, no white space, and no
+/// `{` or `}` placeholders (URLs are literal).
 pub(crate) fn check_url(field: &str, url: &str) -> Result<(), SpecError> {
+    if url.contains('{') || url.contains('}') {
+        return Err(SpecError::Invalid(format!(
+            "{field} '{url}' must be a literal URL without '{{' or '}}' placeholders"
+        )));
+    }
     let rest = url
         .strip_prefix("http://")
         .or_else(|| url.strip_prefix("https://"));

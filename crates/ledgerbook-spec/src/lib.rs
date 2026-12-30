@@ -177,7 +177,11 @@ impl Cell {
             .iter()
             .find(|(key, _)| key == name)
             .map(|(_, value)| value)
-            .ok_or_else(|| SpecError::Placeholder(name.to_string()))
+            .ok_or_else(|| SpecError::Placeholder {
+                name: name.to_string(),
+                field: None,
+                known: self.params.iter().map(|(key, _)| key.clone()).collect(),
+            })
     }
 }
 
@@ -370,10 +374,17 @@ pub enum SpecError {
     /// The spec is not valid. The detail names the field or the line.
     Invalid(String),
     /// A placeholder names no grid parameter.
-    Placeholder(String),
+    Placeholder {
+        /// The unknown placeholder name.
+        name: String,
+        /// The spec field where the placeholder appeared, if known.
+        field: Option<String>,
+        /// The grid parameter names defined by the spec, sorted.
+        known: Vec<String>,
+    },
     /// The grid has more cells than [`MAX_CELLS`].
     TooLarge(usize),
-    /// A grid parameter and a condition have the same name.
+    /// Two sections of the spec define the same condition name.
     NameClash(String),
     /// No cell has this name: the name, and the names that cells have, sorted.
     NoSuchCell(String, Vec<String>),
@@ -383,14 +394,29 @@ impl fmt::Display for SpecError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Invalid(detail) => write!(f, "the spec is not valid: {detail}"),
-            Self::Placeholder(name) => {
-                write!(f, "'{{{name}}}' names no grid parameter of the spec")
+            Self::Placeholder { name, field, known } => {
+                let location = field
+                    .as_deref()
+                    .map(|path| format!("{path}: "))
+                    .unwrap_or_default();
+                let valid = if known.is_empty() {
+                    "none".to_string()
+                } else {
+                    known.join(", ")
+                };
+                write!(
+                    f,
+                    "{location}'{{{name}}}' names no grid parameter of the spec (valid parameters: {valid})"
+                )
             }
             Self::TooLarge(cells) => {
                 write!(f, "the grid has {cells} cells; the limit is {MAX_CELLS}")
             }
             Self::NameClash(name) => {
-                write!(f, "'{name}' is both a grid parameter and a condition")
+                write!(
+                    f,
+                    "'{name}' is defined as a condition by more than one section of the spec"
+                )
             }
             Self::NoSuchCell(name, known) => {
                 let known = if known.is_empty() {

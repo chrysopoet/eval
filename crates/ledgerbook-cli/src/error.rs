@@ -1,10 +1,12 @@
 //! CLI errors. Each has a stable code, for `--json`, and an exit code: 2 when the request was wrong
 //! or refused, 1 when something outside the request failed (principle 0005).
 
+use std::borrow::Cow;
 use std::fmt;
 use std::io;
 
 use ledgerbook::error::{LookupError, RecordError, StoreError, SummaryError, ValidationError};
+use ledgerbook::pairing::{PairingError, SignedRankError};
 use ledgerbook_json::JsonError;
 use ledgerbook_run::MeasureError;
 use ledgerbook_spec::SpecError;
@@ -15,7 +17,7 @@ include!("../../../shared/error_codes.rs");
 #[derive(Debug)]
 pub enum CliError {
     Usage(String),
-    Io(io::Error),
+    Io(String, io::Error),
     DataDir(io::Error),
     /// The workspace of this directory could not give its store.
     Workspace(WorkspaceError),
@@ -24,6 +26,7 @@ pub enum CliError {
     Store(StoreError),
     Record(RecordError),
     Summary(SummaryError),
+    Pairing(PairingError),
     Measure(MeasureError),
     /// The service program of a spec could not be started.
     ServiceNotStarted(sequester::Error),
@@ -69,6 +72,10 @@ pub struct Unmet {
 }
 
 impl CliError {
+    pub fn io(context: impl Into<String>, error: io::Error) -> Self {
+        Self::Io(context.into(), error)
+    }
+
     pub fn exit_code(&self) -> u8 {
         match self {
             // A run the caller named that does not exist or a query exceeding guardrails is a refused request.
@@ -78,13 +85,14 @@ impl CliError {
             | Self::Record(RecordError::Store(StoreError::NotFound(_)))
             | Self::Record(RecordError::Store(StoreError::InvalidTag(_)))
             | Self::Record(RecordError::Store(StoreError::LimitExceeded { .. })) => 2,
-            Self::Io(_)
+            Self::Io(..)
             | Self::AfterRun(_)
             | Self::DataDir(_)
             | Self::Clock
             | Self::Workspace(WorkspaceError::NoHome | WorkspaceError::Unusable { .. })
             | Self::Record(RecordError::Store(_))
             | Self::Store(_)
+            | Self::Pairing(PairingError::SignedRank(SignedRankError::AllocationFailed))
             | Self::ServiceNotStarted(_)
             | Self::SetupFailed(_)
             | Self::Measure(
@@ -97,6 +105,7 @@ impl CliError {
             | Self::Json(_)
             | Self::Record(RecordError::Invalid(_))
             | Self::Summary(_)
+            | Self::Pairing(_)
             | Self::Spec(_)
             | Self::SpecUnreadable(..)
             | Self::Measure(MeasureError::NoCommand)
@@ -112,42 +121,246 @@ impl CliError {
             Self::VerdictNotMet(_) | Self::RequirementNotMet(_) => 3,
         }
     }
+
+    /// Actionable per-code recovery guidance for JSON `error.recovery`.
+    pub fn recovery(&self) -> Cow<'_, str> {
+        match self {
+            Self::Usage(_) | Self::Pairing(PairingError::SameGroup(_)) => {
+                Cow::Borrowed("Check command arguments and constraints with `ledgerbook schema`.")
+            }
+            Self::Io(..) => Cow::Borrowed(
+                "Verify file paths, permissions, and available disk space, then retry.",
+            ),
+            Self::AfterRun(_) => Cow::Borrowed(
+                "Inspect program effects and the destination store before retrying.",
+            ),
+            Self::DataDir(_) => Cow::Borrowed(
+                "Check directory permissions for the store path or pass --db PATH.",
+            ),
+            Self::Clock => Cow::Borrowed("Check the system clock and retry."),
+            Self::Json(JsonError::Malformed(_)) => Cow::Borrowed(
+                "Validate the run JSON against `ledgerbook schema` (input.run).",
+            ),
+            Self::Json(JsonError::UnknownKind { .. }) => Cow::Borrowed(
+                "Use one of the supported observation kinds (number, flag, text, predicted) from `ledgerbook schema`.",
+            ),
+            Self::Json(JsonError::UnknownDirection { .. }) => Cow::Borrowed(
+                "Use one of the supported directions (lower, higher, none) from `ledgerbook schema`.",
+            ),
+            Self::Store(StoreError::NotFound(_))
+            | Self::Record(RecordError::Store(StoreError::NotFound(_))) => {
+                Cow::Borrowed("Run `ledgerbook list` to inspect existing run IDs in this store.")
+            }
+            Self::Store(StoreError::Unreachable(_))
+            | Self::Record(RecordError::Store(StoreError::Unreachable(_))) => Cow::Borrowed(
+                "Check `ledgerbook store`, file permissions, or pass --db PATH.",
+            ),
+            Self::Store(StoreError::CorruptData(_))
+            | Self::Record(RecordError::Store(StoreError::CorruptData(_))) => Cow::Borrowed(
+                "The SQLite store appears corrupted; inspect a backup or run SQLite integrity checks before retrying.",
+            ),
+            Self::Store(StoreError::UnsupportedSchema { found, supported })
+            | Self::Record(RecordError::Store(StoreError::UnsupportedSchema { found, supported })) => {
+                if found < supported {
+                    Cow::Borrowed(
+                        "Run `ledgerbook migrate --dry-run` to preview, then `ledgerbook migrate` to upgrade the store.",
+                    )
+                } else {
+                    Cow::Borrowed(
+                        "Upgrade ledgerbook to a version supporting this store schema or open an older store with --db.",
+                    )
+                }
+            }
+            Self::Store(StoreError::LimitExceeded { hint, .. })
+            | Self::Record(RecordError::Store(StoreError::LimitExceeded { hint, .. })) => {
+                Cow::Borrowed(hint.as_str())
+            }
+            Self::Record(RecordError::Invalid(
+                ValidationError::InvalidName(_) | ValidationError::InvalidFieldName { .. },
+            ))
+            | Self::Store(StoreError::InvalidTag(_))
+            | Self::Record(RecordError::Store(StoreError::InvalidTag(_))) => Cow::Borrowed(
+                "Use ASCII letters, digits, '_', '-' or '.' (1 to 128 characters).",
+            ),
+            Self::Record(RecordError::Invalid(ValidationError::NoObservations)) => Cow::Borrowed(
+                "Include at least one observation in the run JSON before recording.",
+            ),
+            Self::Record(RecordError::Invalid(ValidationError::DuplicateObservation(_))) => {
+                Cow::Borrowed(
+                    "Ensure every observation name appears at most once per run.",
+                )
+            }
+            Self::Record(RecordError::Invalid(ValidationError::NonFiniteNumber(_))) => {
+                Cow::Borrowed("Replace NaN or infinite values with finite JSON numbers.")
+            }
+            Self::Record(RecordError::Invalid(ValidationError::MissingUnit(_))) => Cow::Borrowed(
+                "Provide a non-blank unit for every numeric or predicted observation.",
+            ),
+            Self::Summary(SummaryError::MixedKinds { .. }) => Cow::Borrowed(
+                "Narrow the selection with --batch or --condition so every run records the observation with one kind.",
+            ),
+            Self::Summary(SummaryError::MixedUnits { .. })
+            | Self::Pairing(PairingError::InconsistentUnits { .. }) => Cow::Borrowed(
+                "Narrow the selection with --batch or --condition so runs share one unit (or convertible memory units).",
+            ),
+            Self::Summary(SummaryError::OutOfRange(_))
+            | Self::Pairing(PairingError::SignedRank(SignedRankError::NonFiniteDifference)) => {
+                Cow::Borrowed(
+                    "Inspect the recorded runs with `ledgerbook list` for extreme or overflowed numbers.",
+                )
+            }
+            Self::Summary(SummaryError::ZeroPrediction(_)) => Cow::Borrowed(
+                "Inspect predicted observations with `ledgerbook list`; relative error requires non-zero predicted values.",
+            ),
+            Self::NoFigures(..) | Self::Summary(SummaryError::NoFigures(_)) => Cow::Borrowed(
+                "Check failed runs with `ledgerbook list` or pass --include-failed to include failed runs.",
+            ),
+            Self::NoSuchGroup(..) | Self::Pairing(PairingError::UnknownGroup { .. }) => {
+                Cow::Borrowed(
+                    "Choose one of the groups listed in `error.known` or inspect `ledgerbook measurement list`.",
+                )
+            }
+            Self::UnknownMeasurement(..) => Cow::Borrowed(
+                "Choose a measurement listed in `error.known` or run `ledgerbook measurement list`.",
+            ),
+            Self::UnknownObservation(..) => Cow::Borrowed(
+                "Choose an observation listed in `error.known` or run `ledgerbook measurement list`.",
+            ),
+            Self::Summary(SummaryError::NotNumeric { .. })
+            | Self::Pairing(PairingError::NotNumeric { .. }) => Cow::Borrowed(
+                "Choose a numeric observation from `ledgerbook measurement list`.",
+            ),
+            Self::Summary(SummaryError::NoTolerance(_)) => Cow::Borrowed(
+                "Remove --tolerance when comparing flag observations.",
+            ),
+            Self::Summary(SummaryError::UnitRequired { .. }) => Cow::Borrowed(
+                "Append an explicit memory unit (bytes, KiB, MiB, or GiB) to the bound.",
+            ),
+            Self::Summary(SummaryError::UnitMismatch { .. }) => Cow::Borrowed(
+                "Use the observation's unit (or a convertible memory unit) in the bound.",
+            ),
+            Self::Pairing(PairingError::NoSharedPairs { .. }) => Cow::Borrowed(
+                "Verify both groups share values of the --pair-by condition with `ledgerbook list`, or pass --include-failed.",
+            ),
+            Self::Pairing(PairingError::TooFewDiffering { .. }) => Cow::Borrowed(
+                "Record more paired runs with distinct values across groups, or compare unpaired without --pair-by.",
+            ),
+            Self::Pairing(PairingError::SignedRank(
+                SignedRankError::TooManyDiffering { .. } | SignedRankError::Overflow,
+            )) => Cow::Borrowed(
+                "Narrow the paired selection with --batch or --condition, or compare unpaired without --pair-by.",
+            ),
+            Self::Pairing(PairingError::SignedRank(SignedRankError::AllocationFailed)) => {
+                Cow::Borrowed(
+                    "Free memory or narrow the paired selection with --batch or --condition before retrying.",
+                )
+            }
+            Self::Spec(SpecError::Invalid(_)) => Cow::Borrowed(
+                "Fix the reported spec fields and validate with `ledgerbook spec check FILE`.",
+            ),
+            Self::Spec(SpecError::Placeholder { .. }) => Cow::Borrowed(
+                "Use one of the grid parameters in `error.known` or add the missing parameter to [grid].",
+            ),
+            Self::Spec(SpecError::TooLarge(_)) => Cow::Borrowed(
+                "Reduce the grid dimensions or split the spec so the total cells stay within the limit.",
+            ),
+            Self::Spec(SpecError::NameClash(_)) => Cow::Borrowed(
+                "Rename the clashing key so only one spec section defines that condition.",
+            ),
+            Self::Spec(SpecError::NoSuchCell(..)) => Cow::Borrowed(
+                "Choose a cell name listed in `error.known` or inspect `ledgerbook spec check FILE`.",
+            ),
+            Self::SpecUnreadable(..) => {
+                Cow::Borrowed("Check that the spec file path exists and is readable.")
+            }
+            Self::ServiceNotStarted(_) => Cow::Borrowed(
+                "Check the [service] command path, permissions, and environment with `ledgerbook spec check FILE`.",
+            ),
+            Self::SetupFailed(_) => Cow::Borrowed(
+                "Fix the failing setup, conditions_from, or digests step and re-run `ledgerbook spec run FILE`.",
+            ),
+            Self::NotConfirmed => {
+                Cow::Borrowed("Review `ledgerbook rm --dry-run` before passing --yes.")
+            }
+            Self::NoBatch | Self::BatchMissing(..) => {
+                Cow::Borrowed("Inspect `ledgerbook measurement list` for available batch IDs.")
+            }
+            Self::NoSuchJob(_) => Cow::Borrowed("Check `ledgerbook status --all` in the same store."),
+            Self::VerdictNotMet(_) | Self::RequirementNotMet(_) => {
+                Cow::Borrowed("Inspect the result on stdout and the selected evidence.")
+            }
+            Self::Measure(MeasureError::Interrupted) => Cow::Borrowed(
+                "Inspect already recorded runs with `ledgerbook list` and retry any remaining cells.",
+            ),
+            Self::Measure(MeasureError::NoCommand) => {
+                Cow::Borrowed("Provide a command to execute after `--`.")
+            }
+            Self::Measure(MeasureError::NotStarted(_)) => {
+                Cow::Borrowed("Check that the command binary exists on PATH and is executable.")
+            }
+            Self::Measure(MeasureError::Failed { .. }) => {
+                Cow::Borrowed("Inspect the command's stderr output and fix the failing command.")
+            }
+            Self::Measure(MeasureError::Output(_)) => Cow::Borrowed(
+                "Ensure the command prints a single valid JSON run on stdout (`ledgerbook schema` input.run).",
+            ),
+            Self::Workspace(WorkspaceError::NoHome) => {
+                Cow::Borrowed("Set HOME or pass --db PATH explicitly.")
+            }
+            Self::Workspace(WorkspaceError::NoWorkspace) => {
+                Cow::Borrowed("Run `workroom init` to register a workspace, or pass --db PATH.")
+            }
+            Self::Workspace(WorkspaceError::NoSuchDirectory(_)) => {
+                Cow::Borrowed("Run from an existing directory or pass --db PATH.")
+            }
+            Self::Workspace(WorkspaceError::Unusable { .. }) => Cow::Borrowed(
+                "Repair workspace configuration permissions/files or pass --db PATH.",
+            ),
+            Self::Workspace(_) => {
+                Cow::Borrowed("Check workspace registration with `workroom` or pass --db PATH.")
+            }
+        }
+    }
 }
 
 error_codes! {
     CliError;
-    CliError::Usage(_) => "usage", CliError::Usage("x".into());
-    CliError::Io(_) => "io", CliError::Io(io::Error::other("x"));
+    CliError::Usage(_) | CliError::Pairing(PairingError::SameGroup(_)) => "usage", CliError::Usage("x".into());
+    CliError::Io(..) => "io", CliError::Io("io".into(), io::Error::other("x"));
     CliError::AfterRun(_) => "record_after_run", CliError::AfterRun(StoreError::Unreachable("x".into()));
     CliError::DataDir(_) => "data_dir", CliError::DataDir(io::Error::other("x"));
     CliError::Clock => "clock", CliError::Clock;
     CliError::Json(JsonError::Malformed(_)) => "malformed_run", CliError::Json(JsonError::Malformed("x".into()));
-    CliError::Json(JsonError::UnknownKind(_)) => "unknown_kind", CliError::Json(JsonError::UnknownKind("x".into()));
-    CliError::Json(JsonError::UnknownDirection(_)) => "unknown_direction", CliError::Json(JsonError::UnknownDirection("x".into()));
+    CliError::Json(JsonError::UnknownKind { .. }) => "unknown_kind", CliError::Json(JsonError::UnknownKind { observation: "x".into(), kind: "y".into() });
+    CliError::Json(JsonError::UnknownDirection { .. }) => "unknown_direction", CliError::Json(JsonError::UnknownDirection { observation: "x".into(), direction: "y".into() });
     CliError::Store(StoreError::NotFound(_)) | CliError::Record(RecordError::Store(StoreError::NotFound(_))) => "run_not_found", CliError::Store(StoreError::NotFound(ledgerbook::domain::RunId(1)));
     CliError::Store(StoreError::Unreachable(_)) | CliError::Record(RecordError::Store(StoreError::Unreachable(_))) => "store_unreachable", CliError::Store(StoreError::Unreachable("x".into()));
     CliError::Store(StoreError::CorruptData(_)) | CliError::Record(RecordError::Store(StoreError::CorruptData(_))) => "store_corrupt", CliError::Store(StoreError::CorruptData("x".into()));
     CliError::Store(StoreError::UnsupportedSchema { .. }) | CliError::Record(RecordError::Store(StoreError::UnsupportedSchema { .. })) => "store_schema_unsupported", CliError::Store(StoreError::UnsupportedSchema { found: 2, supported: 1 });
     CliError::Store(StoreError::LimitExceeded { .. }) | CliError::Record(RecordError::Store(StoreError::LimitExceeded { .. })) => "query_limit_exceeded", CliError::Store(StoreError::LimitExceeded { kind: "scanned_rows", limit: 10, observed: 11, hint: "narrow query".into() });
-    CliError::Record(RecordError::Invalid(ValidationError::InvalidName(_))) | CliError::Store(StoreError::InvalidTag(_)) | CliError::Record(RecordError::Store(StoreError::InvalidTag(_))) => "invalid_name", CliError::Record(RecordError::Invalid(ValidationError::InvalidName("x".into())));
+    CliError::Record(RecordError::Invalid(ValidationError::InvalidName(_) | ValidationError::InvalidFieldName { .. })) | CliError::Store(StoreError::InvalidTag(_)) | CliError::Record(RecordError::Store(StoreError::InvalidTag(_))) => "invalid_name", CliError::Record(RecordError::Invalid(ValidationError::InvalidName("x".into())));
     CliError::Record(RecordError::Invalid(ValidationError::NoObservations)) => "no_observations", CliError::Record(RecordError::Invalid(ValidationError::NoObservations));
     CliError::Record(RecordError::Invalid(ValidationError::DuplicateObservation(_))) => "duplicate_observation", CliError::Record(RecordError::Invalid(ValidationError::DuplicateObservation("x".into())));
     CliError::Record(RecordError::Invalid(ValidationError::NonFiniteNumber(_))) => "non_finite_number", CliError::Record(RecordError::Invalid(ValidationError::NonFiniteNumber("x".into())));
     CliError::Record(RecordError::Invalid(ValidationError::MissingUnit(_))) => "missing_unit", CliError::Record(RecordError::Invalid(ValidationError::MissingUnit("x".into())));
-    CliError::Summary(SummaryError::MixedKinds(_)) => "mixed_kinds", CliError::Summary(SummaryError::MixedKinds("x".into()));
-    CliError::Summary(SummaryError::MixedUnits(_)) => "mixed_units", CliError::Summary(SummaryError::MixedUnits("x".into()));
-    CliError::Summary(SummaryError::OutOfRange(_)) => "out_of_range", CliError::Summary(SummaryError::OutOfRange("x".into()));
+    CliError::Summary(SummaryError::MixedKinds { .. }) => "mixed_kinds", CliError::Summary(SummaryError::MixedKinds { observation: "x".into(), detail: "d".into() });
+    CliError::Summary(SummaryError::MixedUnits { .. }) | CliError::Pairing(PairingError::InconsistentUnits { .. }) => "mixed_units", CliError::Summary(SummaryError::MixedUnits { observation: "x".into(), detail: "d".into() });
+    CliError::Summary(SummaryError::OutOfRange(_)) | CliError::Pairing(PairingError::SignedRank(SignedRankError::NonFiniteDifference)) => "out_of_range", CliError::Summary(SummaryError::OutOfRange("x".into()));
     CliError::Summary(SummaryError::ZeroPrediction(_)) => "zero_prediction", CliError::Summary(SummaryError::ZeroPrediction("x".into()));
     CliError::NoFigures(..) | CliError::Summary(SummaryError::NoFigures(_)) => "no_figures", CliError::NoFigures("x".into(), 1);
-    CliError::NoSuchGroup(..) => "no_such_group", CliError::NoSuchGroup("x".into(), vec![]);
+    CliError::NoSuchGroup(..) | CliError::Pairing(PairingError::UnknownGroup { .. }) => "no_such_group", CliError::NoSuchGroup("x".into(), vec![]);
     CliError::UnknownMeasurement(..) => "unknown_measurement", CliError::UnknownMeasurement("x".into(), vec![]);
     CliError::UnknownObservation(..) => "unknown_observation", CliError::UnknownObservation("m".into(), "x".into(), vec![]);
-    CliError::Summary(SummaryError::NotNumeric(_)) => "not_numeric", CliError::Summary(SummaryError::NotNumeric("x".into()));
+    CliError::Summary(SummaryError::NotNumeric { .. }) | CliError::Pairing(PairingError::NotNumeric { .. }) => "not_numeric", CliError::Summary(SummaryError::NotNumeric { observation: "x".into(), found: "flags".into(), group: None });
     CliError::Summary(SummaryError::NoTolerance(_)) => "no_tolerance", CliError::Summary(SummaryError::NoTolerance("x".into()));
-    CliError::Summary(SummaryError::UnitRequired(_)) => "unit_required", CliError::Summary(SummaryError::UnitRequired("x".into()));
-    CliError::Summary(SummaryError::UnitMismatch(_)) => "unit_mismatch", CliError::Summary(SummaryError::UnitMismatch("x".into()));
+    CliError::Summary(SummaryError::UnitRequired { .. }) => "unit_required", CliError::Summary(SummaryError::UnitRequired { observation: "x".into(), unit: "MiB".into() });
+    CliError::Summary(SummaryError::UnitMismatch { .. }) => "unit_mismatch", CliError::Summary(SummaryError::UnitMismatch { observation: "x".into(), bound_unit: "s".into(), observation_unit: "ms".into() });
+    CliError::Pairing(PairingError::NoSharedPairs { .. }) => "no_shared_pairs", CliError::Pairing(PairingError::NoSharedPairs { key: "k".into(), observation: "x".into(), a: "a".into(), b: "b".into() });
+    CliError::Pairing(PairingError::TooFewDiffering { .. }) => "too_few_pairs", CliError::Pairing(PairingError::TooFewDiffering { observation: "x".into(), a: "a".into(), b: "b".into(), key: "k".into(), differing: 0, required: 1 });
+    CliError::Pairing(PairingError::SignedRank(SignedRankError::TooManyDiffering { .. } | SignedRankError::Overflow)) => "too_many_pairs", CliError::Pairing(PairingError::SignedRank(SignedRankError::TooManyDiffering { differing: 5000, limit: 4096 }));
+    CliError::Pairing(PairingError::SignedRank(SignedRankError::AllocationFailed)) => "out_of_memory", CliError::Pairing(PairingError::SignedRank(SignedRankError::AllocationFailed));
     CliError::Spec(SpecError::Invalid(_)) => "spec_invalid", CliError::Spec(SpecError::Invalid("x".into()));
-    CliError::Spec(SpecError::Placeholder(_)) => "spec_placeholder", CliError::Spec(SpecError::Placeholder("x".into()));
+    CliError::Spec(SpecError::Placeholder { .. }) => "spec_placeholder", CliError::Spec(SpecError::Placeholder { name: "x".into(), field: None, known: vec![] });
     CliError::Spec(SpecError::TooLarge(_)) => "spec_too_large", CliError::Spec(SpecError::TooLarge(1001));
     CliError::Spec(SpecError::NameClash(_)) => "spec_name_clash", CliError::Spec(SpecError::NameClash("x".into()));
     CliError::Spec(SpecError::NoSuchCell(..)) => "no_such_cell", CliError::Spec(SpecError::NoSuchCell("x".into(), vec![]));
@@ -177,7 +390,7 @@ impl fmt::Display for CliError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Usage(detail) => write!(f, "{detail}"),
-            Self::Io(error) => write!(f, "could not read input: {error}"),
+            Self::Io(context, error) => write!(f, "{context}: {error}"),
             Self::DataDir(error) => write!(f, "could not create the data directory: {error}"),
             Self::Workspace(error) => write!(f, "{}", workspace_message(error)),
             Self::Clock => write!(f, "the system clock is set before 1970"),
@@ -185,6 +398,7 @@ impl fmt::Display for CliError {
             Self::Store(error) => write!(f, "{error}"),
             Self::Record(error) => write!(f, "{error}"),
             Self::Summary(error) => write!(f, "{error}"),
+            Self::Pairing(error) => write!(f, "{error}"),
             Self::Spec(error) => write!(f, "{error}"),
             Self::SpecUnreadable(path, error) => {
                 write!(f, "could not read the spec {path}: {error}")
@@ -217,12 +431,17 @@ impl fmt::Display for CliError {
                 f,
                 "nothing was removed: confirm by typing the number of runs on a terminal, or pass --yes"
             ),
-            Self::BatchMissing(id,places)=>{
-                write!(f,"no batch {id:?} in this store")?;
-                for (name,folder) in places{write!(f,", found in workspace {name} at {folder:?}")?;}
+            Self::BatchMissing(id, places) => {
+                write!(f, "no batch {id:?} in this store")?;
+                for (name, folder) in places {
+                    write!(f, ", found in workspace {name} at {folder:?}")?;
+                }
                 Ok(())
             }
-            Self::AfterRun(e)=>write!(f,"the program ran but recording failed: {e}. Check the store and program effects before retrying"),
+            Self::AfterRun(e) => write!(
+                f,
+                "the program ran but recording failed: {e}. Check the store and program effects before retrying"
+            ),
             Self::NoBatch => write!(
                 f,
                 "no run of that measurement has a batch; a batch is recorded by `spec run`"
@@ -266,7 +485,9 @@ impl CliError {
             Self::NoSuchGroup(_, known)
             | Self::UnknownMeasurement(_, known)
             | Self::UnknownObservation(_, _, known)
-            | Self::Spec(SpecError::NoSuchCell(_, known)) => Some(known),
+            | Self::Spec(SpecError::NoSuchCell(_, known))
+            | Self::Spec(SpecError::Placeholder { known, .. })
+            | Self::Pairing(PairingError::UnknownGroup { known, .. }) => Some(known),
             _ => None,
         }
     }
@@ -280,12 +501,6 @@ fn workspace_message(error: &WorkspaceError) -> String {
         _ => "",
     };
     format!("{error}{next}")
-}
-
-impl From<io::Error> for CliError {
-    fn from(error: io::Error) -> Self {
-        Self::Io(error)
-    }
 }
 
 impl From<WorkspaceError> for CliError {
@@ -346,6 +561,12 @@ impl From<SummaryError> for CliError {
     }
 }
 
+impl From<PairingError> for CliError {
+    fn from(error: PairingError) -> Self {
+        Self::Pairing(error)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -354,6 +575,18 @@ mod tests {
     fn every_example_returns_its_row_code() {
         for (error, code) in examples() {
             assert_eq!(error.code(), code);
+        }
+    }
+
+    #[test]
+    fn every_example_has_a_non_empty_specific_recovery_hint() {
+        for (error, code) in examples() {
+            let hint = error.recovery();
+            assert!(!hint.trim().is_empty(), "empty recovery for {code}");
+            assert!(
+                !hint.contains("Check the error code and ledgerbook store before retrying."),
+                "generic catch-all recovery for {code}: {hint}"
+            );
         }
     }
 

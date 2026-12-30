@@ -12,7 +12,7 @@ use crate::{
 /// Regex patterns shared across schema fields.
 const NAME_CHARS: &str = "[A-Za-z0-9_.-]";
 const TIMEOUT_PATTERN: &str = "^[0-9]*[1-9][0-9]*(ms|s|m|h)$";
-const URL_PATTERN: &str = "^https?://\\S+$";
+const URL_PATTERN: &str = "^https?://[^\\s{}]+$";
 const POINTER_PATTERN: &str = "^(/([^~]|~[01])*)*$";
 const ENV_NAME_PATTERN: &str = "^[A-Za-z_][A-Za-z0-9_]*$";
 const HEADER_VALUE_PATTERN: &str = "^[!-~]([ -~]*[!-~])?$";

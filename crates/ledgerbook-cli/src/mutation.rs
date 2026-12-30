@@ -86,7 +86,12 @@ impl Scope {
 
     pub fn execute(self, db: Option<&Path>, action: Action) -> Result<Answer, CliError> {
         let (file, _hold) = inspection_file(db)?;
-        let path = std::fs::canonicalize(file)?;
+        let path = std::fs::canonicalize(&file).map_err(|e| {
+            CliError::io(
+                format!("could not resolve store path {}", file.display()),
+                e,
+            )
+        })?;
         let (ids, preview) = self.selection(&SqliteStore::inspect(&path)?, &path, &action)?;
         if self.dry_run {
             return Ok(Answer {
@@ -106,7 +111,13 @@ impl Scope {
         let stale =
             || CliError::Usage("selection changed. Review a new --dry-run before retrying".into());
         if let Some(expected) = &self.expect {
-            let saved: Value = serde_json::from_slice(&std::fs::read(expected)?)
+            let bytes = std::fs::read(expected).map_err(|e| {
+                CliError::io(
+                    format!("could not read --expect file {}", expected.display()),
+                    e,
+                )
+            })?;
+            let saved: Value = serde_json::from_slice(&bytes)
                 .map_err(|_| CliError::Usage("expected a JSON dry run".into()))?;
             if saved != preview {
                 return Err(stale());

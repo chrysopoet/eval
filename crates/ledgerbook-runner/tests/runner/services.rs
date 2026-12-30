@@ -529,7 +529,9 @@ fn a_predictor_that_fails_fails_the_run_which_is_recorded_without_that_predictio
             "what was measured is kept: {names:?}"
         );
         assert!(
-            messages[1].contains("predictor of 'estimate'"),
+            messages
+                .iter()
+                .any(|m| m.contains("predictor of 'estimate'")),
             "{messages:?}"
         );
     }
@@ -1083,6 +1085,124 @@ fn cell_service_mid_cell_crash_marks_remaining_repeats_not_completed_without_run
         recorded.iter().map(|r| r.completed).collect::<Vec<_>>(),
         [true, false, false]
     );
-    assert!(progress[2].contains("exited with code 9 while running"));
-    assert!(progress[3].contains("exited with code 9 while running"));
+    assert_eq!(
+        progress
+            .iter()
+            .filter(|m| m.contains("exited with code 9 while running"))
+            .count(),
+        2,
+        "{progress:?}"
+    );
+}
+
+#[test]
+fn service_readiness_failure_reports_last_probe_and_stderr_tail() {
+    let parsed = Spec::parse(
+        r#"
+        spec = 1
+        measurement = "m"
+        command = ["bench"]
+        timeout = "5s"
+        repeat = 1
+        [service]
+        command = ["srv"]
+        ready = "http://127.0.0.1/ready"
+        ready_timeout = "10ms"
+        "#,
+    )
+    .unwrap();
+
+    let exited_program = Scripted::default().with_services(vec![Svc::ExitsWithTail {
+        code: Some(1),
+        tail: b"fatal: address already in use\n",
+    }]);
+    let mut store = InMemoryStore::default();
+    let mut progress = Vec::new();
+    let recorded = runner_with(&exited_program, &FixedHttp(503))
+        .run(&parsed, &mut store, &mut |line| {
+            progress.push(line.to_string())
+        })
+        .unwrap();
+    assert_eq!(recorded.len(), 1);
+    assert!(!recorded[0].completed);
+    let joined = progress.join("\n");
+    assert!(joined.contains("starting service"), "{joined}");
+    assert!(joined.contains("exited with code 1"), "{joined}");
+    assert!(joined.contains("address already in use"), "{joined}");
+
+    let not_ready_program =
+        Scripted::default().with_services(vec![Svc::UpWithTail(b"loading weights...\n")]);
+    let mut store = InMemoryStore::default();
+    let mut progress = Vec::new();
+    let recorded = runner_with(&not_ready_program, &FixedHttp(503))
+        .run(&parsed, &mut store, &mut |line| {
+            progress.push(line.to_string())
+        })
+        .unwrap();
+    assert_eq!(recorded.len(), 1);
+    assert!(!recorded[0].completed);
+    let joined = progress.join("\n");
+    assert!(joined.contains("HTTP 503"), "{joined}");
+    assert!(joined.contains("loading weights..."), "{joined}");
+}
+
+#[test]
+fn progress_reports_setup_service_group_name_and_warmup_failure() {
+    let parsed = Spec::parse(
+        r#"
+        spec = 1
+        measurement = "m"
+        setup = ["prep"]
+        command = ["bench", "{model}"]
+        timeout = "5s"
+        warmup = 1
+        repeat = 1
+        [service]
+        command = ["srv"]
+        ready = "http://127.0.0.1/ready"
+        ready_timeout = "5s"
+        [grid]
+        model = ["alpha"]
+        "#,
+    )
+    .unwrap();
+    let program = Scripted::with(vec![
+        ok(""), // setup
+        Reply::Finished {
+            stdout: "",
+            code: Some(2),
+            timed_out: false,
+        }, // warmup fails
+        ok(OUTPUT), // repeat 1 succeeds
+    ]);
+    let mut store = InMemoryStore::default();
+    let mut progress = Vec::new();
+    let recorded = runner_with(&program, &FixedHttp(200))
+        .run(&parsed, &mut store, &mut |line| {
+            progress.push(line.to_string())
+        })
+        .unwrap();
+    assert_eq!(recorded.len(), 1);
+    assert!(
+        progress.iter().any(|l| l.contains("running setup")),
+        "{progress:?}"
+    );
+    assert!(
+        progress
+            .iter()
+            .any(|l| l.contains("cell 1/1 (alpha): starting service")),
+        "{progress:?}"
+    );
+    assert!(
+        progress
+            .iter()
+            .any(|l| l.contains("cell 1/1 (alpha): service ready in")),
+        "{progress:?}"
+    );
+    assert!(
+        progress
+            .iter()
+            .any(|l| l.contains("warm-up 1/1: not completed")),
+        "{progress:?}"
+    );
 }

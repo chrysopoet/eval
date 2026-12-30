@@ -281,18 +281,43 @@ pub const COMBINED: &[Combined] = &[
     },
 ];
 
+fn valid_numeric_observations(spec: &Spec) -> Vec<&str> {
+    let mut names: Vec<&str> = RECORDED
+        .iter()
+        .filter(|r| r.unit.is_some() && r.recorded_by(spec))
+        .map(|r| r.name)
+        .chain(spec.observe.iter().filter_map(|o| {
+            matches!(o.kind, ObserveKind::Number { .. }).then_some(o.name.as_str())
+        }))
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
+fn format_valid_observations(spec: &Spec) -> String {
+    let valid = valid_numeric_observations(spec);
+    if valid.is_empty() {
+        "none".to_string()
+    } else {
+        valid.join(", ")
+    }
+}
+
 /// Checks what a spec says about the runner's own observations, which the spec's parser cannot know:
 /// a prediction's name is not one the runner records, and its `of` is a number that runs of this
 /// spec record, in a unit its prediction converts to. [`crate::Runner::run`] checks it before
 /// anything runs; a caller that only reads a spec checks it too, so a spec is refused when it is
 /// read.
 pub fn check(spec: &Spec) -> Result<(), SpecError> {
-    for entry in &spec.observe {
+    let mut errors: Vec<String> = Vec::new();
+    for (index, entry) in spec.observe.iter().enumerate() {
         let name = &entry.name;
+        let path = format!("observe[{index}] ('{name}')");
         if is_runner_name(name) {
-            return Err(SpecError::Invalid(format!(
-                "observe name '{name}' is an observation the runner records"
-            )));
+            errors.push(format!(
+                "{path}.name: '{name}' is an observation the runner records"
+            ));
         }
         if !spec.has_copies() || !matches!(entry.kind, ObserveKind::Number { .. }) {
             continue;
@@ -300,71 +325,87 @@ pub fn check(spec: &Spec) -> Result<(), SpecError> {
         for combined in COMBINED {
             let recorded = format!("{name}{}", combined.suffix);
             if check_name(&recorded).is_err() {
-                return Err(SpecError::Invalid(format!(
-                    "observe name '{name}' is too long: with copies, {recorded} must be an observation name"
-                )));
+                errors.push(format!(
+                    "{path}.name: '{name}' is too long: with copies, {recorded} must be an observation name"
+                ));
             }
             if is_runner_name(&recorded) {
-                return Err(SpecError::Invalid(format!(
-                    "observe name '{name}': with copies, {recorded} is an observation the runner records"
-                )));
+                errors.push(format!(
+                    "{path}.name: with copies, {recorded} is an observation the runner records"
+                ));
             }
         }
     }
-    for prediction in &spec.predictions {
+    for (index, prediction) in spec.predictions.iter().enumerate() {
         let name = &prediction.name;
+        let path = format!("prediction[{index}] ('{name}')");
         if is_runner_name(name) {
-            return Err(SpecError::Invalid(format!(
-                "prediction name '{name}' is an observation the runner records"
-            )));
+            errors.push(format!(
+                "{path}.name: '{name}' is an observation the runner records"
+            ));
         }
         match RECORDED.iter().find(|r| r.name == prediction.of) {
             Some(recorded) => {
                 let Some(unit) = recorded.unit else {
-                    return Err(SpecError::Invalid(format!(
-                        "prediction '{name}': of '{}' is a {}, not a number",
-                        recorded.name, recorded.kind
-                    )));
+                    errors.push(format!(
+                        "{path}.of: '{}' is a {}, not a number (valid numeric observations: {})",
+                        recorded.name,
+                        recorded.kind,
+                        format_valid_observations(spec)
+                    ));
+                    continue;
                 };
                 if !recorded.recorded_by(spec) {
-                    return Err(SpecError::Invalid(format!(
-                        "prediction '{name}': runs of this spec do not record '{}' ({})",
-                        recorded.name, recorded.when
-                    )));
+                    errors.push(format!(
+                        "{path}.of: runs of this spec do not record '{}' ({}) (valid numeric observations: {})",
+                        recorded.name,
+                        recorded.when,
+                        format_valid_observations(spec)
+                    ));
+                    continue;
                 }
-                check_units(prediction, unit)?;
+                if let Err(SpecError::Invalid(detail)) = check_units(prediction, unit) {
+                    errors.push(format!("{path}.unit: {detail}"));
+                }
             }
             None if !spec.has_command() => {
-                return Err(SpecError::Invalid(format!(
-                    "prediction '{name}': of '{}' is not an observation the runner records, and the spec has no command to print it",
-                    prediction.of
-                )));
+                errors.push(format!(
+                    "{path}.of: '{}' is not an observation the runner records, and the spec has no command to print it (valid numeric observations: {})",
+                    prediction.of,
+                    format_valid_observations(spec)
+                ));
             }
             None if !spec.observe.is_empty() => {
                 match spec.observe.iter().find(|o| o.name == prediction.of) {
                     Some(entry) => match &entry.kind {
-                        ObserveKind::Number { unit, .. } => check_units(prediction, unit)?,
-                        other => {
-                            return Err(SpecError::Invalid(format!(
-                                "prediction '{name}': of '{}' is a {}, not a number",
-                                prediction.of,
-                                other.name()
-                            )))
+                        ObserveKind::Number { unit, .. } => {
+                            if let Err(SpecError::Invalid(detail)) = check_units(prediction, unit) {
+                                errors.push(format!("{path}.unit: {detail}"));
+                            }
                         }
+                        other => errors.push(format!(
+                            "{path}.of: '{}' is a {}, not a number (valid numeric observations: {})",
+                            prediction.of,
+                            other.name(),
+                            format_valid_observations(spec)
+                        )),
                     },
-                    None => {
-                        return Err(SpecError::Invalid(format!(
-                            "prediction '{name}': of '{}' is neither an observation the runner records nor an [[observe]] entry of the spec",
-                            prediction.of
-                        )))
-                    }
+                    None => errors.push(format!(
+                        "{path}.of: '{}' is neither an observation the runner records nor an [[observe]] entry of the spec (valid numeric observations: {})",
+                        prediction.of,
+                        format_valid_observations(spec)
+                    )),
                 }
             }
             // The command prints it; its unit is checked when it does.
             None => {}
         }
     }
-    Ok(())
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(SpecError::Invalid(errors.join("; ")))
+    }
 }
 
 pub(crate) fn check_units(prediction: &PredictionSpec, of_unit: &str) -> Result<(), SpecError> {

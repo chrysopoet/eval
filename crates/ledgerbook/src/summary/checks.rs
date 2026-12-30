@@ -17,7 +17,11 @@ pub fn check_comparable(runs: &[Run], observation: &str) -> Result<(), SummaryEr
         .filter(|o| o.name == observation)
         .peekable();
     if kinds.peek().is_some() && kinds.all(|o| matches!(o.value, Value::Text(_))) {
-        return Err(SummaryError::NotNumeric(observation.to_string()));
+        return Err(SummaryError::NotNumeric {
+            observation: observation.to_string(),
+            found: "text".to_string(),
+            group: None,
+        });
     }
     Ok(())
 }
@@ -262,24 +266,50 @@ pub fn check_median_at_most(
     }
     let mut counted = 0;
     let mut over = Vec::new();
-    let mut expected_unit: Option<&str> = None;
+    let mut expected_unit: Option<(&str, &str)> = None;
     let mut in_unit = bound.value;
     for group in groups {
-        if group.flags.is_some() || group.texts.is_some() || group.predicted.is_some() {
-            return Err(SummaryError::NotNumeric(observation.to_string()));
+        let non_numeric = if group.flags.is_some() {
+            Some("flags")
+        } else if group.texts.is_some() {
+            Some("text")
+        } else if group.predicted.is_some() {
+            Some("predictions")
+        } else {
+            None
+        };
+        if let Some(found) = non_numeric {
+            return Err(SummaryError::NotNumeric {
+                observation: observation.to_string(),
+                found: found.to_string(),
+                group: Some(group.key.clone()),
+            });
         }
         if let Some(numbers) = &group.number {
-            if let Some(unit) = expected_unit {
+            if let Some((unit, first_group)) = expected_unit {
                 if unit != numbers.unit.as_str() {
-                    return Err(SummaryError::MixedUnits(observation.to_string()));
+                    return Err(SummaryError::MixedUnits {
+                        observation: observation.to_string(),
+                        detail: format!(
+                            "group '{}' has '{}' and group '{}' has '{}'",
+                            first_group, unit, group.key, numbers.unit
+                        ),
+                    });
                 }
             } else {
-                expected_unit = Some(numbers.unit.as_str());
+                expected_unit = Some((numbers.unit.as_str(), group.key.as_str()));
                 in_unit = match &bound.unit {
                     Some(unit) => crate::unit::convert(bound.value, unit, &numbers.unit)
-                        .ok_or_else(|| SummaryError::UnitMismatch(observation.to_string()))?,
+                        .ok_or_else(|| SummaryError::UnitMismatch {
+                            observation: observation.to_string(),
+                            bound_unit: unit.clone(),
+                            observation_unit: numbers.unit.clone(),
+                        })?,
                     None if crate::unit::is_memory(&numbers.unit) => {
-                        return Err(SummaryError::UnitRequired(observation.to_string()));
+                        return Err(SummaryError::UnitRequired {
+                            observation: observation.to_string(),
+                            unit: numbers.unit.clone(),
+                        });
                     }
                     None => bound.value,
                 };
@@ -507,7 +537,11 @@ mod tests {
         }];
         assert_eq!(
             check_comparable(std::slice::from_ref(&texted), "note"),
-            Err(SummaryError::NotNumeric("note".into()))
+            Err(SummaryError::NotNumeric {
+                observation: "note".into(),
+                found: "text".into(),
+                group: None,
+            })
         );
         assert_eq!(check_comparable(&[flag(2, "a", true)], "ok"), Ok(()));
         assert_eq!(check_comparable(&[texted], "missing"), Ok(()));
@@ -539,13 +573,21 @@ mod tests {
         let flags = summarise(&runs, COMPLETED, Runs::Completed).unwrap();
         assert_eq!(
             check_median_at_most(&flags, COMPLETED, &Bound::number(1.0)),
-            Err(SummaryError::NotNumeric(COMPLETED.into()))
+            Err(SummaryError::NotNumeric {
+                observation: COMPLETED.into(),
+                found: "flags".into(),
+                group: Some("fast".into()),
+            })
         );
         let predicted = [run_with(8, "p", None, vec![memory(10.0, 11.0)])];
         let predicted = summarise(&predicted, "memory", Runs::Completed).unwrap();
         assert_eq!(
             check_median_at_most(&predicted, "memory", &Bound::number(1.0)),
-            Err(SummaryError::NotNumeric("memory".into()))
+            Err(SummaryError::NotNumeric {
+                observation: "memory".into(),
+                found: "predictions".into(),
+                group: Some("p".into()),
+            })
         );
     }
 
@@ -565,7 +607,10 @@ mod tests {
 
         assert_eq!(
             bound(Bound::number(19_069_665_280.0)),
-            Err(SummaryError::UnitRequired("peak".into()))
+            Err(SummaryError::UnitRequired {
+                observation: "peak".into(),
+                unit: "MiB".into(),
+            })
         );
         let in_bytes = bound(Bound::in_unit(19_069_665_280.0, "bytes")).unwrap();
         assert_eq!((in_bytes.met, in_bytes.bound), (true, 18_186.25));
@@ -577,7 +622,11 @@ mod tests {
         assert!(bound(Bound::in_unit(13_699.0, "MiB")).unwrap().met);
         assert_eq!(
             bound(Bound::in_unit(1.0, "ms")),
-            Err(SummaryError::UnitMismatch("peak".into()))
+            Err(SummaryError::UnitMismatch {
+                observation: "peak".into(),
+                bound_unit: "ms".into(),
+                observation_unit: "MiB".into(),
+            })
         );
 
         let times = [run_with(2, "t", Some(true), vec![ms(5.0)])];
@@ -589,7 +638,11 @@ mod tests {
         );
         assert_eq!(
             check_median_at_most(&times, "prompt_ms", &Bound::in_unit(5.0, "MiB")),
-            Err(SummaryError::UnitMismatch("prompt_ms".into()))
+            Err(SummaryError::UnitMismatch {
+                observation: "prompt_ms".into(),
+                bound_unit: "MiB".into(),
+                observation_unit: "ms".into(),
+            })
         );
     }
 
@@ -675,10 +728,10 @@ mod tests {
             run_with(2, "b", Some(true), vec![sec]),
         ];
         let groups = summarise(&runs, "prompt_ms", Runs::Completed).unwrap();
-        assert_eq!(
+        assert!(matches!(
             check_median_at_most(&groups, "prompt_ms", &Bound::number(20.0)),
-            Err(SummaryError::MixedUnits("prompt_ms".into()))
-        );
+            Err(SummaryError::MixedUnits { ref observation, .. }) if observation == "prompt_ms"
+        ));
 
         let single = summarise(&runs[..1], "prompt_ms", Runs::Completed).unwrap();
         for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {

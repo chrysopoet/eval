@@ -1,6 +1,7 @@
 //! Pair frozen development predictions with observed phases without fitting them.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 use crate::domain::{Conditions, Run, RunId, Value};
 
@@ -35,7 +36,7 @@ pub struct Pair<'a> {
 }
 
 /// A refusal identifies the offending run without copying private data.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
     /// Missing key, wrong split or wrong measurement.
     Scope(RunId),
@@ -48,6 +49,40 @@ pub enum Refusal {
     /// The prediction does not strictly precede the observation.
     Order(RunId),
 }
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Scope(id) => write!(
+                f,
+                "run {} is out of scope (missing key, wrong split, or wrong measurement)",
+                id.0
+            ),
+            Self::Duplicate(id) => write!(
+                f,
+                "run {} duplicates an identifier or a side of the same key",
+                id.0
+            ),
+            Self::Mismatch(id) => write!(
+                f,
+                "run {} disagrees on group or conditions with its paired side",
+                id.0
+            ),
+            Self::Format(id) => write!(
+                f,
+                "run {} has a non-numeric phase, wrong unit, or non-flag completed observation",
+                id.0
+            ),
+            Self::Order(id) => write!(
+                f,
+                "run {} breaks prediction-before-observation timestamp ordering",
+                id.0
+            ),
+        }
+    }
+}
+
+impl std::error::Error for Refusal {}
 
 fn key<'a>(run: &'a Run, measurement: &str) -> Result<Key<'a>, Refusal> {
     let get = |name: &str| {

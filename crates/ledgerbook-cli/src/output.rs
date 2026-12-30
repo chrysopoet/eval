@@ -760,7 +760,7 @@ pub fn spec_run(recorded: &[RecordedRun], batch: &str) -> Answer {
             "recorded {} runs: {completed} completed, {not_completed} not completed, batch {batch}\n",
             recorded.len()
         ),
-        json: json!({ "runs": runs, "completed": completed, "not_completed": not_completed, "batch": batch }),
+        json: json!({ "runs": runs, "completed": completed, "not_completed": not_completed, "batch": batch, "progress_tail": [] }),
     }
 }
 

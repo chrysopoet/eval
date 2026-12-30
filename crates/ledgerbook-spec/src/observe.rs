@@ -177,6 +177,11 @@ impl Spec {
     /// JSON document, as one observation each, in the spec's order (ADR dz8c). Every pointer must
     /// find a value of its entry's kind; the error names each one that does not.
     pub fn read_observations(&self, stdout: &[u8]) -> Result<Vec<Observation>, ObserveError> {
+        if stdout.iter().all(|b| b.is_ascii_whitespace()) {
+            return Err(ObserveError::NotJson(
+                "standard output was empty (expected JSON)".to_string(),
+            ));
+        }
         let output: Json = serde_json::from_slice(stdout)
             .map_err(|error| ObserveError::NotJson(error.to_string()))?;
         let mut observations = Vec::new();
@@ -235,54 +240,72 @@ impl Spec {
 pub(crate) fn observe_entries(
     raw: Vec<RawObserve>,
     predictions: &[PredictionSpec],
-) -> Result<Vec<ObserveSpec>, SpecError> {
+    errors: &mut Vec<SpecError>,
+) -> Vec<ObserveSpec> {
     let mut checked: Vec<ObserveSpec> = Vec::new();
-    for entry in raw {
+    for (index, entry) in raw.into_iter().enumerate() {
         let name = &entry.name;
-        check_name(name).map_err(|e| SpecError::Invalid(format!("observe name: {e}")))?;
+        let path = format!("observe[{index}] ('{name}')");
+        let mut entry_ok = true;
+        if let Err(e) = check_name(name) {
+            errors.push(SpecError::Invalid(format!("observe[{index}].name: {e}")));
+            entry_ok = false;
+        }
         if checked.iter().any(|other| other.name == *name) {
-            return Err(SpecError::Invalid(format!(
-                "observe name '{name}' is used twice"
+            errors.push(SpecError::Invalid(format!(
+                "observe[{index}].name: observe name '{name}' is used twice"
             )));
+            entry_ok = false;
         }
         if predictions.iter().any(|p| p.name == *name) {
-            return Err(SpecError::Invalid(format!(
-                "observe name '{name}' is also the name of a prediction"
+            errors.push(SpecError::Invalid(format!(
+                "observe[{index}].name: observe name '{name}' is also the name of a prediction"
             )));
+            entry_ok = false;
         }
         if !is_pointer(&entry.pointer) {
-            return Err(SpecError::Invalid(format!(
-                "observe '{name}': pointer '{}' must be a JSON Pointer, such as \"/memory/peak\"",
+            errors.push(SpecError::Invalid(format!(
+                "{path}.pointer: '{}' must be a JSON Pointer, such as \"/memory/peak\"",
                 entry.pointer
             )));
+            entry_ok = false;
         }
         let kind = match (entry.kind, entry.unit, entry.better) {
             (RawKind::Number, None, _) => {
-                return Err(SpecError::Invalid(format!(
-                    "observe '{name}': a number needs a unit, such as unit = \"ms\""
-                )))
+                errors.push(SpecError::Invalid(format!(
+                    "{path}.unit: a number needs a unit, such as unit = \"ms\""
+                )));
+                entry_ok = false;
+                None
             }
             (RawKind::Number, Some(unit), _) if unit.trim().is_empty() => {
-                return Err(SpecError::Invalid(format!(
-                    "observe '{name}': unit must not be blank"
-                )))
+                errors.push(SpecError::Invalid(format!(
+                    "{path}.unit: unit must not be blank"
+                )));
+                entry_ok = false;
+                None
             }
-            (RawKind::Number, Some(unit), better) => ObserveKind::Number {
+            (RawKind::Number, Some(unit), better) => Some(ObserveKind::Number {
                 unit,
                 better: match better {
                     Some(RawBetter::Lower) => Direction::LowerIsBetter,
                     Some(RawBetter::Higher) => Direction::HigherIsBetter,
                     Some(RawBetter::None) | None => Direction::NoPreference,
                 },
-            },
+            }),
             (RawKind::Flag | RawKind::Text, Some(_), _)
             | (RawKind::Flag | RawKind::Text, _, Some(_)) => {
-                return Err(SpecError::Invalid(format!(
-                    "observe '{name}': unit and better are for a number; a flag or text has neither"
-                )))
+                errors.push(SpecError::Invalid(format!(
+                    "{path}: unit and better are for a number; a flag or text has neither"
+                )));
+                entry_ok = false;
+                None
             }
-            (RawKind::Flag, None, None) => ObserveKind::Flag,
-            (RawKind::Text, None, None) => ObserveKind::Text,
+            (RawKind::Flag, None, None) => Some(ObserveKind::Flag),
+            (RawKind::Text, None, None) => Some(ObserveKind::Text),
+        };
+        let Some(kind) = kind else {
+            continue;
         };
         let equals = match (&entry.equals, &kind) {
             (None, _) => None,
@@ -290,24 +313,28 @@ pub(crate) fn observe_entries(
             | (Some(Json::Bool(_)), ObserveKind::Flag)
             | (Some(Json::String(_)), ObserveKind::Text) => entry.equals.clone(),
             (Some(_), _) => {
-                return Err(SpecError::Invalid(format!(
-                    "observe '{name}': equals must be a {}, as the kind says",
+                errors.push(SpecError::Invalid(format!(
+                    "{path}.equals: equals must be a {}, as the kind says",
                     match kind {
                         ObserveKind::Number { .. } => "number",
                         ObserveKind::Flag => "true or false",
                         ObserveKind::Text => "string",
                     }
-                )))
+                )));
+                entry_ok = false;
+                None
             }
         };
-        checked.push(ObserveSpec {
-            name: entry.name,
-            pointer: entry.pointer,
-            kind,
-            equals,
-        });
+        if entry_ok {
+            checked.push(ObserveSpec {
+                name: entry.name,
+                pointer: entry.pointer,
+                kind,
+                equals,
+            });
+        }
     }
-    Ok(checked)
+    checked
 }
 
 /// Whether a JSON value is of an observe entry's kind. A number is compared as a number, so `0`

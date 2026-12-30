@@ -274,7 +274,7 @@ impl Runner<'_> {
                 seed: seed.unwrap_or(self.seed),
             },
         };
-        let shared = self.start(spec, order)?;
+        let shared = self.start(spec, order, progress)?;
         let mut ctx = RunContext {
             spec,
             shared: &shared,
@@ -287,8 +287,11 @@ impl Runner<'_> {
             for plan in &mut plans {
                 // With a cell lifetime the service is up for the whole cell. Its runs are recorded
                 // after it has stopped, so that each carries the service's peak memory (ADR 23x5).
+                let label = cell_label(plan, ctx.total);
                 let mut service = match spec.service.as_ref().map(|service| service.lifetime) {
-                    Some(Lifetime::Cell) => Some(self.bring_up(spec, plan)?),
+                    Some(Lifetime::Cell) => {
+                        Some(self.bring_up(spec, plan, &label, ctx.progress)?)
+                    }
                     _ => None,
                 };
                 for warmup in 1..=spec.warmup {
@@ -371,15 +374,27 @@ impl Runner<'_> {
         warmup: u32,
     ) -> Result<(), RunnerError> {
         let spec = ctx.spec;
-        if spec.has_lines() {
-            self.run_lines(spec, plan, service, 0, &mut |_| Ok(()))?;
+        let label = cell_label(plan, ctx.total);
+        let failure = if spec.has_lines() {
+            let mut first_failure = None;
+            self.run_lines(spec, plan, service, 0, &mut |pending| {
+                if first_failure.is_none() {
+                    first_failure = pending.attempt.reason();
+                }
+                Ok(())
+            })?;
+            first_failure
         } else {
-            self.go_steps(spec, plan, service)?;
+            let attempt = self.go_steps(spec, plan, service, &label, ctx.progress)?;
+            attempt.reason()
+        };
+        match failure {
+            None => (ctx.progress)(&format!("{label} warm-up {warmup}/{}", spec.warmup)),
+            Some(reason) => (ctx.progress)(&format!(
+                "{label} warm-up {warmup}/{}: not completed ({reason})",
+                spec.warmup
+            )),
         }
-        (ctx.progress)(&format!(
-            "cell {}/{} warm-up {warmup}/{}",
-            plan.position, ctx.total, spec.warmup
-        ));
         Ok(())
     }
 
@@ -408,7 +423,8 @@ impl Runner<'_> {
                 }
             };
         }
-        let attempt = self.go_steps(spec, plan, service)?;
+        let label = cell_label(plan, ctx.total);
+        let attempt = self.go_steps(spec, plan, service, &label, ctx.progress)?;
         match sink {
             RepeatSink::Immediate(recorded) => {
                 recorded.push(self.keep_as(ctx, plan, attempt, repetition, None)?);
@@ -439,10 +455,9 @@ impl Runner<'_> {
         }
         let id = record(ctx.store, data).map_err(RunnerError::Record)?;
         let line = line.map(|line| format!(" line {line}")).unwrap_or_default();
+        let label = cell_label(plan, ctx.total);
         (ctx.progress)(&format!(
-            "cell {}/{} run {repetition}/{}{line}: {} recorded as {}",
-            plan.position,
-            ctx.total,
+            "{label} run {repetition}/{}{line}: {} recorded as {}",
             ctx.spec.repeat,
             match &reason {
                 None => "completed".to_string(),
@@ -464,6 +479,8 @@ impl Runner<'_> {
         spec: &Spec,
         plan: &mut CellPlan,
         shared: Option<&Bring>,
+        label: &str,
+        progress: &mut dyn FnMut(&str),
     ) -> Result<Attempt, RunnerError> {
         if (self.interrupted)() {
             return Err(RunnerError::Interrupted);
@@ -474,7 +491,7 @@ impl Runner<'_> {
         };
         let mut run_result = match prepared {
             Some(reason) => Ok(Attempt::not_run(reason, vec![])),
-            None => self.go(spec, plan, shared),
+            None => self.go(spec, plan, shared, label, progress),
         };
         if let Some(cleanup) = plan.cleanup.as_deref() {
             match self.step("cleanup", cleanup, &plan.env, spec.timeout) {
@@ -504,6 +521,8 @@ impl Runner<'_> {
         spec: &Spec,
         plan: &mut CellPlan,
         shared: Option<&Bring>,
+        label: &str,
+        progress: &mut dyn FnMut(&str),
     ) -> Result<Attempt, RunnerError> {
         if (self.interrupted)() {
             return Err(RunnerError::Interrupted);
@@ -516,7 +535,7 @@ impl Runner<'_> {
             Some(_) => return self.attempt(spec, plan, None, predictions),
             None => {}
         }
-        match self.bring_up(spec, plan)? {
+        match self.bring_up(spec, plan, label, progress)? {
             Bring::NoService => self.attempt(spec, plan, None, predictions),
             Bring::Down {
                 reason,
@@ -602,5 +621,12 @@ impl Runner<'_> {
             }
         }
         Ok(attempt)
+    }
+}
+
+fn cell_label(plan: &CellPlan, total: usize) -> String {
+    match plan.group.as_deref() {
+        Some(group) => format!("cell {}/{total} ({group})", plan.position),
+        None => format!("cell {}/{total}", plan.position),
     }
 }

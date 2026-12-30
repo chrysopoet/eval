@@ -5166,8 +5166,20 @@ fn compare_paired_refuses_flags_and_groups_with_no_shared_pair() {
         "",
     );
     assert_eq!(code(&unpaired), Some(2), "{}", stdout(&unpaired));
-    assert_eq!(json_of(&stderr(&unpaired))["error"]["code"], "usage");
-    // An observation that is not a number cannot be paired.
+    let unpaired_err = json_of(&stderr(&unpaired));
+    assert_eq!(unpaired_err["error"]["code"], "no_such_group");
+    assert_eq!(
+        unpaired_err["error"]["known"],
+        serde_json::json!(["fast", "slow"])
+    );
+    assert!(
+        unpaired_err["error"]["recovery"]
+            .as_str()
+            .unwrap()
+            .contains("list"),
+        "{unpaired_err}"
+    );
+    // An observation that does not exist on the measurement is refused with its known list.
     let flag = store.run(
         &[
             "--json",
@@ -5186,7 +5198,9 @@ fn compare_paired_refuses_flags_and_groups_with_no_shared_pair() {
         "",
     );
     assert_eq!(code(&flag), Some(2), "{}", stdout(&flag));
-    assert_eq!(json_of(&stderr(&flag))["error"]["code"], "usage");
+    let flag_err = json_of(&stderr(&flag));
+    assert_eq!(flag_err["error"]["code"], "unknown_observation");
+    assert_eq!(flag_err["error"]["known"], serde_json::json!(["prompt_ms"]));
 }
 
 #[test]
@@ -5228,7 +5242,15 @@ fn compare_paired_refuses_fewer_than_six_differing_pairs() {
         "",
     );
     assert_eq!(code(&refused), Some(2), "{}", stdout(&refused));
-    assert_eq!(json_of(&stderr(&refused))["error"]["code"], "usage");
+    let refused_err = json_of(&stderr(&refused));
+    assert_eq!(refused_err["error"]["code"], "too_few_pairs");
+    assert!(
+        refused_err["error"]["recovery"]
+            .as_str()
+            .unwrap()
+            .contains("--pair-by"),
+        "{refused_err}"
+    );
 }
 
 #[test]
@@ -5479,4 +5501,193 @@ fn migrate_previews_and_upgrades_v2_store_with_0o600_backup_and_recovery_hint() 
         .query_row("SELECT raw FROM run_raw WHERE run_id = 7", [], |r| r.get(0))
         .expect("migrated run_raw row");
     assert_eq!(raw, "raw-payload-7");
+}
+
+#[test]
+fn schema_documents_required_fields_constraints_and_closed_enums() {
+    let schema = schema_document();
+    let input_run = &schema["input"]["run"];
+    assert_eq!(input_run["properties"]["measurement"]["maxLength"], 128);
+    assert_eq!(
+        input_run["properties"]["group"]["anyOf"][1]["maxLength"],
+        128
+    );
+    assert_eq!(input_run["properties"]["observations"]["minItems"], 1);
+    assert_eq!(
+        input_run["$defs"]["observation"]["oneOf"][0]["properties"]["name"]["maxLength"],
+        128
+    );
+
+    let defs = &schema["$defs"];
+    assert!(defs["error"]["properties"]["error"]["required"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!("recovery")));
+    assert!(defs["job"]["required"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!("recovery")));
+    assert!(defs["run"]["required"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!("tags")));
+    assert!(defs["spec_checked"]["required"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!("execution")));
+    assert!(defs["spec_run"]["required"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!("progress_tail")));
+
+    let decisions = &defs["selection"]["properties"]["decisions"]["items"]["properties"];
+    assert!(decisions["method"]["enum"].is_array());
+    assert!(decisions["reason"]["enum"].is_array());
+    assert!(decisions["acceptance"]["anyOf"][1]["enum"].is_array());
+
+    // Dead "dir" argument is not documented on any command.
+    let commands = schema["commands"].as_object().unwrap();
+    for (name, cmd) in commands {
+        if let Some(args) = cmd.get("args").and_then(|v| v.as_array()) {
+            assert!(
+                !args.iter().any(|a| a.as_str() == Some("dir")),
+                "command '{name}' still advertises dead arg 'dir'"
+            );
+        }
+    }
+}
+
+#[test]
+fn spec_check_and_run_and_paired_compare_surface_structured_diagnostics_and_recovery() {
+    let store = Store::new("diagnostics-and-recovery");
+    let dir = store.path.parent().unwrap();
+
+    // Spec placeholder error includes field path, known grid parameters, and recovery hint.
+    let spec_path = dir.join("bad_placeholder.toml");
+    std::fs::write(
+        &spec_path,
+        "spec = 1\nmeasurement = \"m\"\ncommand = [\"echo\", \"{typo}\"]\ntimeout = \"5s\"\nrepeat = 1\n[grid]\nmodel = [\"a\"]\n",
+    )
+    .unwrap();
+    let checked = store.run(
+        &["--json", "spec", "check", spec_path.to_str().unwrap()],
+        "",
+    );
+    assert_eq!(code(&checked), Some(2), "{}", stdout(&checked));
+    let err_doc = json_of(&stderr(&checked));
+    assert_matches(&schema_document(), "error", &stderr(&checked));
+    assert_eq!(err_doc["error"]["code"], "spec_placeholder");
+    assert_eq!(err_doc["error"]["known"], serde_json::json!(["model"]));
+    assert!(
+        err_doc["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("command[1]"),
+        "{err_doc}"
+    );
+    assert!(
+        err_doc["error"]["recovery"]
+            .as_str()
+            .unwrap()
+            .contains("grid"),
+        "{err_doc}"
+    );
+
+    // `ledgerbook run` distinguishes empty stdout from non-JSON stdout.
+    let empty_run = store.run(&["--json", "run", "--", "true"], "");
+    assert_eq!(code(&empty_run), Some(1), "{}", stdout(&empty_run));
+    let empty_err = json_of(&stderr(&empty_run));
+    assert!(
+        empty_err["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("standard output was empty"),
+        "{empty_err}"
+    );
+    assert!(empty_err["error"]["recovery"].is_string());
+
+    let non_json_run = store.run(&["--json", "run", "--", "echo", "not json"], "");
+    assert_eq!(code(&non_json_run), Some(1), "{}", stdout(&non_json_run));
+    let non_json_err = json_of(&stderr(&non_json_run));
+    assert!(
+        non_json_err["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("malformed run"),
+        "{non_json_err}"
+    );
+    assert!(
+        !non_json_err["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("standard output was empty"),
+        "{non_json_err}"
+    );
+
+    // Paired compare on a flag observation returns `not_numeric`.
+    for (group, session, val) in [("a", "s1", true), ("b", "s1", false)] {
+        let run = format!(
+            r#"{{"measurement":"pair-flag","group":"{group}","observations":[{{"name":"ok","kind":"flag","value":{val}}}]}}"#
+        );
+        let rec = store.run(
+            &["record", "--condition", &format!("session={session}")],
+            &run,
+        );
+        assert_eq!(code(&rec), Some(0), "{}", stderr(&rec));
+    }
+    let non_numeric = store.run(
+        &[
+            "--json",
+            "compare",
+            "--measurement",
+            "pair-flag",
+            "--observation",
+            "ok",
+            "--a",
+            "a",
+            "--b",
+            "b",
+            "--pair-by",
+            "session",
+        ],
+        "",
+    );
+    assert_eq!(code(&non_numeric), Some(2), "{}", stdout(&non_numeric));
+    assert_eq!(
+        json_of(&stderr(&non_numeric))["error"]["code"],
+        "not_numeric"
+    );
+
+    // Paired compare with disjoint sessions returns no_shared_pairs.
+    for (group, session, val) in [("a", "s1", 10.0), ("b", "s2", 20.0)] {
+        let run = format!(
+            r#"{{"measurement":"pair-disjoint","group":"{group}","observations":[{{"name":"latency","kind":"number","value":{val},"unit":"ms","better":"lower"}}]}}"#
+        );
+        let rec = store.run(
+            &["record", "--condition", &format!("session={session}")],
+            &run,
+        );
+        assert_eq!(code(&rec), Some(0), "{}", stderr(&rec));
+    }
+    let no_shared = store.run(
+        &[
+            "--json",
+            "compare",
+            "--measurement",
+            "pair-disjoint",
+            "--observation",
+            "latency",
+            "--a",
+            "a",
+            "--b",
+            "b",
+            "--pair-by",
+            "session",
+        ],
+        "",
+    );
+    assert_eq!(code(&no_shared), Some(2), "{}", stdout(&no_shared));
+    let no_shared_err = json_of(&stderr(&no_shared));
+    assert_eq!(no_shared_err["error"]["code"], "no_shared_pairs");
+    assert!(no_shared_err["error"]["recovery"].is_string());
 }

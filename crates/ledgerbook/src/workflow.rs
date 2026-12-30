@@ -480,7 +480,7 @@ mod tests {
         runs.push(run(23, "numeric", 0, 0.0, None));
         assert!(matches!(
             report(&runs, "t", Runs::All, None),
-            Err(SummaryError::MixedKinds(_))
+            Err(SummaryError::MixedKinds { .. })
         ));
     }
 
@@ -621,15 +621,15 @@ mod tests {
             unit: "s".into(),
             better: Direction::LowerIsBetter,
         };
-        assert_eq!(
+        assert!(matches!(
             report(
                 &[run(1, "a", 1, 1.0, None), other_unit],
                 "t",
                 Runs::All,
                 Some("a")
             ),
-            Err(SummaryError::MixedUnits("t".into()))
-        );
+            Err(SummaryError::MixedUnits { ref observation, .. }) if observation == "t"
+        ));
 
         let mut other_dir = run(2, "b", 2, 5.0, None);
         other_dir.data.observations[0].value = Value::Number {
@@ -637,15 +637,15 @@ mod tests {
             unit: "ms".into(),
             better: Direction::HigherIsBetter,
         };
-        assert_eq!(
+        assert!(matches!(
             report(
                 &[run(1, "a", 1, 1.0, None), other_dir],
                 "t",
                 Runs::All,
                 Some("a")
             ),
-            Err(SummaryError::MixedUnits("t".into()))
-        );
+            Err(SummaryError::MixedUnits { ref observation, .. }) if observation == "t"
+        ));
 
         assert_eq!(
             report(

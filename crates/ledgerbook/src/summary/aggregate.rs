@@ -161,7 +161,7 @@ impl<'a> SummaryScan<'a> {
         let group = if let Some(group) = self.groups.get_mut(key.as_ref()) {
             group
         } else {
-            self.groups.entry(key.into_owned()).or_default()
+            self.groups.entry(key.as_ref().to_owned()).or_default()
         };
         group.runs += 1;
         let skip =
@@ -173,7 +173,7 @@ impl<'a> SummaryScan<'a> {
             if o.name == self.observation {
                 group.present = true;
                 if !skip && group.error.is_none() {
-                    group.error = group.record(self.observation, &o.value).err();
+                    group.error = group.record(key.as_ref(), self.observation, &o.value).err();
                 }
             }
         }
@@ -207,7 +207,10 @@ impl<'a> SummaryScan<'a> {
                 .values()
                 .any(|g| !g.values.is_empty() || g.total > 0 || !g.errors.is_empty())
         {
-            return Err(SummaryError::MixedKinds(self.observation.to_owned()));
+            return Err(SummaryError::MixedKinds {
+                observation: self.observation.to_owned(),
+                detail: "report mixes text with non-text figures across groups".to_string(),
+            });
         }
         self.finish_groups(text)
     }
@@ -254,12 +257,21 @@ impl Figures {
             + texts_bytes
     }
 
-    fn record(&mut self, name: &str, value: &Value) -> Result<(), SummaryError> {
+    fn record(&mut self, group_key: &str, name: &str, value: &Value) -> Result<(), SummaryError> {
         let kind = value.kind();
         match self.kind {
             None => self.kind = Some(kind),
             Some(existing) if existing == kind => {}
-            Some(_) => return Err(SummaryError::MixedKinds(name.to_string())),
+            Some(existing) => {
+                return Err(SummaryError::MixedKinds {
+                    observation: name.to_string(),
+                    detail: format!(
+                        "group '{group_key}' mixes {} and {}",
+                        existing.name(),
+                        kind.name()
+                    ),
+                });
+            }
         }
         match value {
             Value::Number {
@@ -270,7 +282,16 @@ impl Figures {
                 match &self.number {
                     None => self.number = Some((unit.clone(), *better)),
                     Some((u, b)) if u == unit && b == better => {}
-                    Some(_) => return Err(SummaryError::MixedUnits(name.to_string())),
+                    Some((u, b)) => {
+                        return Err(SummaryError::MixedUnits {
+                            observation: name.to_string(),
+                            detail: format!(
+                                "group '{group_key}': '{u}' ({}) vs '{unit}' ({})",
+                                b.name(),
+                                better.name()
+                            ),
+                        });
+                    }
                 }
                 self.values.push(*value);
             }
@@ -286,7 +307,12 @@ impl Figures {
                 match &self.predicted_unit {
                     None => self.predicted_unit = Some(unit.clone()),
                     Some(u) if u == unit => {}
-                    Some(_) => return Err(SummaryError::MixedUnits(name.to_string())),
+                    Some(u) => {
+                        return Err(SummaryError::MixedUnits {
+                            observation: name.to_string(),
+                            detail: format!("group '{group_key}': '{u}' vs '{unit}'"),
+                        });
+                    }
                 }
                 let (error, signed) = prediction_errors(name, *predicted, *measured)?;
                 self.errors.push(error);
@@ -314,7 +340,10 @@ impl Figures {
             !self.texts.is_empty(),
         ];
         if kinds.iter().filter(|present| **present).count() > 1 {
-            return Err(SummaryError::MixedKinds(name.to_string()));
+            return Err(SummaryError::MixedKinds {
+                observation: name.to_string(),
+                detail: format!("group '{key}' mixes multiple kinds"),
+            });
         }
         let number = self.number.and_then(|(unit, better)| {
             spread(&self.values).map(|spread| NumberSummary {
@@ -431,7 +460,7 @@ impl AllSummaryScan {
             group.present = true;
             let skip = self.which == Runs::Completed && o.name != COMPLETED && failed;
             if !skip && group.error.is_none() {
-                group.error = group.record(&o.name, &o.value).err();
+                group.error = group.record(key_cow.as_ref(), &o.name, &o.value).err();
             }
         }
     }
@@ -635,10 +664,11 @@ mod tests {
             better: Direction::LowerIsBetter,
         };
         let runs = vec![timed(1, "g1", 1.0), mixed];
-        assert_eq!(
+        assert!(matches!(
             summarise_all(&runs, Runs::All),
-            Err(SummaryError::MixedUnits("prompt_ms".into()))
-        );
+            Err(SummaryError::MixedUnits { ref observation, ref detail })
+                if observation == "prompt_ms" && detail.contains("g1") && detail.contains("ms") && detail.contains('s')
+        ));
     }
 
     #[test]
@@ -665,10 +695,10 @@ mod tests {
             *unit = "s".into();
         }
         let runs = vec![timed(1, "g1", 1.0), other];
-        assert_eq!(
+        assert!(matches!(
             summarise(&runs, "prompt_ms", Runs::Completed),
-            Err(SummaryError::MixedUnits("prompt_ms".into()))
-        );
+            Err(SummaryError::MixedUnits { ref observation, .. }) if observation == "prompt_ms"
+        ));
     }
 
     #[test]
@@ -676,10 +706,11 @@ mod tests {
         let mut flag = timed(2, "g1", 0.0);
         flag.data.observations[0].value = Value::Flag(true);
         let runs = vec![timed(1, "g1", 1.0), flag];
-        assert_eq!(
+        assert!(matches!(
             summarise(&runs, "prompt_ms", Runs::Completed),
-            Err(SummaryError::MixedKinds("prompt_ms".into()))
-        );
+            Err(SummaryError::MixedKinds { ref observation, ref detail })
+                if observation == "prompt_ms" && detail.contains("g1") && detail.contains("number") && detail.contains("flag")
+        ));
     }
 
     #[test]
@@ -719,10 +750,10 @@ mod tests {
             predicted_run(1, "g", 100.0, 101.0, "GB"),
             predicted_run(2, "g", 100.0, 101.0, "MB"),
         ];
-        assert_eq!(
+        assert!(matches!(
             summarise(&runs, "memory", Runs::Completed),
-            Err(SummaryError::MixedUnits("memory".into()))
-        );
+            Err(SummaryError::MixedUnits { ref observation, .. }) if observation == "memory"
+        ));
         let runs = vec![predicted_run(1, "g", 0.0, 1.0, "GB")];
         assert_eq!(
             summarise(&runs, "memory", Runs::Completed),
@@ -741,19 +772,19 @@ mod tests {
                 better: Direction::LowerIsBetter,
             },
         });
-        assert_eq!(
+        assert!(matches!(
             summarise(&[with_number], "memory", Runs::Completed),
-            Err(SummaryError::MixedKinds("memory".into()))
-        );
+            Err(SummaryError::MixedKinds { ref observation, .. }) if observation == "memory"
+        ));
         let mut with_flag = predicted_run(1, "g", 100.0, 101.0, "GB");
         with_flag.data.observations.push(Observation {
             name: "memory".into(),
             value: Value::Flag(true),
         });
-        assert_eq!(
+        assert!(matches!(
             summarise(&[with_flag], "memory", Runs::Completed),
-            Err(SummaryError::MixedKinds("memory".into()))
-        );
+            Err(SummaryError::MixedKinds { ref observation, .. }) if observation == "memory"
+        ));
     }
 
     #[test]
@@ -800,10 +831,10 @@ mod tests {
             name: "prompt_ms".into(),
             value: Value::Text("slow".into()),
         }];
-        assert_eq!(
+        assert!(matches!(
             summarise(&[timed(1, "g", 1.0), texted], "prompt_ms", Runs::All),
-            Err(SummaryError::MixedKinds("prompt_ms".into()))
-        );
+            Err(SummaryError::MixedKinds { ref observation, .. }) if observation == "prompt_ms"
+        ));
     }
 
     #[test]
@@ -929,9 +960,9 @@ mod tests {
             better: Direction::LowerIsBetter,
         };
         let runs = vec![timed(1, "g", 1.0), flag_run, other_unit];
-        assert_eq!(
+        assert!(matches!(
             summarise(&runs, "prompt_ms", Runs::All),
-            Err(SummaryError::MixedKinds("prompt_ms".into()))
-        );
+            Err(SummaryError::MixedKinds { ref observation, .. }) if observation == "prompt_ms"
+        ));
     }
 }

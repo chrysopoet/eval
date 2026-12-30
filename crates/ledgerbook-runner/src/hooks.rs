@@ -99,7 +99,12 @@ impl Runner<'_> {
     /// What runs once before the first run (ADR yufv): the source's conditions, the spec's
     /// `conditions_from` and `digests`, then its `setup`. Any failure but the source's stops the
     /// spec before anything is recorded.
-    pub(crate) fn start(&self, spec: &Spec, order: Order) -> Result<Shared, RunnerError> {
+    pub(crate) fn start(
+        &self,
+        spec: &Spec,
+        order: Order,
+        progress: &mut dyn FnMut(&str),
+    ) -> Result<Shared, RunnerError> {
         if (self.interrupted)() {
             return Err(RunnerError::Interrupted);
         }
@@ -138,6 +143,12 @@ impl Runner<'_> {
                 }
             }
         }
+        if !spec.conditions_from.is_empty() {
+            progress(&format!(
+                "reading {} conditions_from command(s)",
+                spec.conditions_from.len()
+            ));
+        }
         for (name, argv) in &spec.conditions_from {
             if (self.interrupted)() {
                 return Err(RunnerError::Interrupted);
@@ -165,6 +176,9 @@ impl Runner<'_> {
                 }
             }
         }
+        if !spec.digests.is_empty() {
+            progress(&format!("computing {} file digest(s)", spec.digests.len()));
+        }
         for (name, path) in &spec.digests {
             if (self.interrupted)() {
                 return Err(RunnerError::Interrupted);
@@ -188,6 +202,7 @@ impl Runner<'_> {
             conditions.insert(format!("{name}_sha256"), digest);
         }
         if let Some(argv) = spec.setup() {
+            progress("running setup");
             if (self.interrupted)() {
                 return Err(RunnerError::Interrupted);
             }

@@ -249,8 +249,13 @@ pub(crate) fn read_output(spec: &Spec, stdout: &[u8], now_ms: i64) -> Result<Pri
 /// Reads a predictor's number from its output: JSON, with a number at the prediction's pointer.
 fn read_prediction(prediction: &PredictionSpec, stdout: &[u8]) -> Result<f64, String> {
     let name = &prediction.name;
+    if stdout.iter().all(|b| b.is_ascii_whitespace()) {
+        return Err(format!(
+            "the predictor of '{name}' printed no output (expected JSON)"
+        ));
+    }
     let output: serde_json::Value = serde_json::from_slice(stdout)
-        .map_err(|error| format!("the predictor of '{name}' printed no JSON: {error}"))?;
+        .map_err(|error| format!("the predictor of '{name}' printed non-JSON output: {error}"))?;
     output
         .pointer(&prediction.value)
         .and_then(serde_json::Value::as_f64)

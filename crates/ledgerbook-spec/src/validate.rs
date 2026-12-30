@@ -8,8 +8,8 @@ use crate::grid::copies_value;
 use crate::observe::observe_entries;
 use crate::raw::{Raw, RawHttpField, RawOrder, RawPrediction};
 use crate::template::{
-    check_url, env_entries, is_header_value, is_pointer, parse_timeout, template, templates,
-    Template,
+    check_url, env_entries_in, is_header_value, is_pointer, parse_timeout, template_in,
+    templates_in, Template,
 };
 use crate::{
     BodyTemplate, Cell, CellSpec, Copies, HttpSpec, Lifetime, Method, Output, PredictionSpec,
@@ -158,7 +158,7 @@ pub(crate) fn parse_spec(text: &str) -> Result<Spec, SpecError> {
             errors.invalid("command must name a program");
             None
         }
-        Some(command) => errors.collect(templates(command)),
+        Some(command) => templates_in("command", command, &mut errors.0),
     };
 
     let mut owners = ConditionOwners::new();
@@ -243,13 +243,9 @@ pub(crate) fn parse_spec(text: &str) -> Result<Spec, SpecError> {
         }
     }
 
-    let http = raw.http.and_then(|field| errors.collect(http_spec(field)));
-    let predictions = errors
-        .collect(validate_predictions(raw.prediction))
-        .unwrap_or_default();
-    let observe = errors
-        .collect(observe_entries(raw.observe, &predictions))
-        .unwrap_or_default();
+    let http = raw.http.and_then(|field| http_spec(field, &mut errors));
+    let predictions = validate_predictions(raw.prediction, &mut errors);
+    let observe = observe_entries(raw.observe, &predictions, &mut errors.0);
 
     if raw.output == Output::None && !observe.is_empty() {
         errors.invalid(
@@ -262,10 +258,10 @@ pub(crate) fn parse_spec(text: &str) -> Result<Spec, SpecError> {
 
     let service = raw.service.and_then(|service| {
         if service.command.is_empty() {
-            errors.invalid("service command must name a program");
+            errors.invalid("service.command must name a program");
         }
-        errors.collect(check_url("service ready", &service.ready));
-        let cmd = errors.collect(templates(&service.command));
+        errors.collect(check_url("service.ready", &service.ready));
+        let cmd = templates_in("service.command", &service.command, &mut errors.0);
         let ready_timeout = errors.collect(parse_timeout(&service.ready_timeout));
         Some(ServiceSpec {
             command: cmd?,
@@ -278,7 +274,7 @@ pub(crate) fn parse_spec(text: &str) -> Result<Spec, SpecError> {
     let group = raw
         .group
         .as_deref()
-        .and_then(|g| errors.collect(template(g)));
+        .and_then(|g| errors.collect(template_in("group", g)));
 
     let setup = parse_step("setup", &raw.setup, &mut errors);
     if setup.iter().flatten().any(|t| t.params().next().is_some()) {
@@ -286,7 +282,7 @@ pub(crate) fn parse_spec(text: &str) -> Result<Spec, SpecError> {
     }
     let prepare = parse_step("prepare", &raw.prepare, &mut errors);
     let cleanup = parse_step("cleanup", &raw.cleanup, &mut errors);
-    let env = errors.collect(env_entries(&raw.env)).unwrap_or_default();
+    let env = env_entries_in("env", &raw.env, &mut errors.0);
 
     if !raw.cell.is_empty() {
         owners.claim(CELL, Owner::CellParam, &mut errors);
@@ -303,7 +299,8 @@ pub(crate) fn parse_spec(text: &str) -> Result<Spec, SpecError> {
             errors.invalid(format!("conditions_from.{name} must name a program"));
         }
         owners.claim(name, Owner::ConditionsFrom, &mut errors);
-        if let Some(parsed) = errors.collect(templates(argv)) {
+        if let Some(parsed) = templates_in(&format!("conditions_from.{name}"), argv, &mut errors.0)
+        {
             if parsed.iter().any(|t| t.params().next().is_some()) {
                 errors.invalid(format!(
                     "conditions_from.{name} runs once for the spec, so it has no placeholders"
@@ -334,30 +331,26 @@ pub(crate) fn parse_spec(text: &str) -> Result<Spec, SpecError> {
     }
 
     let mut cell_specs: Vec<CellSpec> = Vec::new();
-    for cell in &raw.cell {
+    for (index, cell) in raw.cell.iter().enumerate() {
+        let cell_path = format!("cell[{index}] ('{}')", cell.name);
         if let Err(e) = check_name(&cell.name) {
-            errors.invalid(format!("cell name: {e}"));
+            errors.invalid(format!("cell[{index}].name: {e}"));
         } else if cell_specs.iter().any(|c| c.name == cell.name) {
-            errors.invalid(format!("two cells are named '{}'", cell.name));
+            errors.invalid(format!(
+                "cell[{index}].name: two cells are named '{}'",
+                cell.name
+            ));
         }
         for key in cell.conditions.keys() {
             if let Err(e) = check_name(key) {
-                errors.invalid(format!("condition of a cell: {e}"));
+                errors.invalid(format!("{cell_path}.conditions.{key}: {e}"));
             } else {
                 owners.check_cell_condition(key, &mut errors);
             }
         }
-        let cell_command = parse_step(
-            &format!("the command of cell '{}'", cell.name),
-            &cell.command,
-            &mut errors,
-        );
-        let cell_env = errors.collect(env_entries(&cell.env)).unwrap_or_default();
-        let cell_prepare = parse_step(
-            &format!("the prepare of cell '{}'", cell.name),
-            &cell.prepare,
-            &mut errors,
-        );
+        let cell_command = parse_step(&format!("{cell_path}.command"), &cell.command, &mut errors);
+        let cell_env = env_entries_in(&format!("{cell_path}.env"), &cell.env, &mut errors.0);
+        let cell_prepare = parse_step(&format!("{cell_path}.prepare"), &cell.prepare, &mut errors);
         cell_specs.push(CellSpec {
             name: cell.name.clone(),
             command: cell_command,
@@ -443,100 +436,150 @@ fn parse_step(
             errors.invalid(format!("{field} must name a program"));
             None
         }
-        Some(argv) => errors.collect(templates(argv)),
+        Some(argv) => templates_in(field, argv, &mut errors.0),
     }
 }
 
 fn check_placeholders(spec: &Spec, errors: &mut Errors) {
-    let names: Vec<&str> = spec.grid.iter().map(|(name, _)| name.as_str()).collect();
-    let service_command = spec
-        .service
-        .iter()
-        .flat_map(|service| service.command.iter());
-    let predictors = spec
-        .predictions
-        .iter()
-        .flat_map(|prediction| prediction.command.iter());
-    let body = spec
-        .http
-        .iter()
-        .filter_map(|http| http.body.as_ref())
-        .map(|body| match body {
-            BodyTemplate::Text(template) | BodyTemplate::File(template) => template,
-        });
-    let in_cells = spec.cell_specs.iter().flat_map(|cell| {
-        cell.command
-            .iter()
-            .flatten()
-            .chain(cell.prepare.iter().flatten())
-            .chain(cell.env.iter().map(|(_, value)| value))
-    });
-    let used = spec
-        .command
-        .iter()
-        .flatten()
-        .chain(spec.prepare.iter().flatten())
-        .chain(spec.cleanup.iter().flatten())
-        .chain(spec.env.iter().map(|(_, value)| value))
-        .chain(in_cells)
-        .chain(service_command)
-        .chain(predictors)
-        .chain(body)
-        .chain(spec.group.iter())
-        .flat_map(|template| template.params());
-    for name in used {
-        if !names.contains(&name) {
-            errors.push(SpecError::Placeholder(name.to_string()));
+    let mut known: Vec<String> = spec.grid.iter().map(|(name, _)| name.clone()).collect();
+    known.sort();
+    let mut check = |field: String, template: &Template| {
+        for name in template.params() {
+            if !known.iter().any(|k| k == name) {
+                errors.push(SpecError::Placeholder {
+                    name: name.to_string(),
+                    field: Some(field.clone()),
+                    known: known.clone(),
+                });
+            }
         }
+    };
+    if let Some(cmd) = &spec.command {
+        for (i, t) in cmd.iter().enumerate() {
+            check(format!("command[{i}]"), t);
+        }
+    }
+    if let Some(prepare) = &spec.prepare {
+        for (i, t) in prepare.iter().enumerate() {
+            check(format!("prepare[{i}]"), t);
+        }
+    }
+    if let Some(cleanup) = &spec.cleanup {
+        for (i, t) in cleanup.iter().enumerate() {
+            check(format!("cleanup[{i}]"), t);
+        }
+    }
+    for (k, t) in &spec.env {
+        check(format!("env.{k}"), t);
+    }
+    for (ci, cell) in spec.cell_specs.iter().enumerate() {
+        let prefix = format!("cell[{ci}] ('{}')", cell.name);
+        if let Some(cmd) = &cell.command {
+            for (i, t) in cmd.iter().enumerate() {
+                check(format!("{prefix}.command[{i}]"), t);
+            }
+        }
+        if let Some(prepare) = &cell.prepare {
+            for (i, t) in prepare.iter().enumerate() {
+                check(format!("{prefix}.prepare[{i}]"), t);
+            }
+        }
+        for (k, t) in &cell.env {
+            check(format!("{prefix}.env.{k}"), t);
+        }
+    }
+    if let Some(service) = &spec.service {
+        for (i, t) in service.command.iter().enumerate() {
+            check(format!("service.command[{i}]"), t);
+        }
+    }
+    for (pi, prediction) in spec.predictions.iter().enumerate() {
+        for (i, t) in prediction.command.iter().enumerate() {
+            check(
+                format!("prediction[{pi}] ('{}').command[{i}]", prediction.name),
+                t,
+            );
+        }
+    }
+    if let Some(http) = &spec.http {
+        if let Some(body) = &http.body {
+            match body {
+                BodyTemplate::Text(t) => check("http.body".to_string(), t),
+                BodyTemplate::File(t) => check("http.body_file".to_string(), t),
+            }
+        }
+    }
+    if let Some(group) = &spec.group {
+        check("group".to_string(), group);
     }
 }
 
 /// The `http` table. The string form is refused, and the table form named (ADR 23x5).
-fn http_spec(field: RawHttpField) -> Result<HttpSpec, SpecError> {
+fn http_spec(field: RawHttpField, errors: &mut Errors) -> Option<HttpSpec> {
     let raw = match field {
         RawHttpField::LegacyString(url) => {
-            return Err(SpecError::Invalid(format!(
+            errors.invalid(format!(
                 "http = \"{url}\" is no longer read; write http = {{ url = \"{url}\" }}, with method, body and content_type if needed"
-            )))
+            ));
+            return None;
         }
         RawHttpField::Table(raw) => raw,
     };
-    check_url("http url", &raw.url)?;
+    let mut ok = true;
+    if let Err(error) = check_url("http.url", &raw.url) {
+        errors.push(error);
+        ok = false;
+    }
+    let has_body_input = raw.body.is_some() || raw.body_file.is_some();
     let body = match (raw.body.as_deref(), raw.body_file.as_deref()) {
         (Some(_), Some(_)) => {
-            return Err(SpecError::Invalid(
-                "http body and body_file are two ways to give the body; set one".to_string(),
-            ))
+            errors.invalid("http.body and http.body_file are two ways to give the body; set one");
+            ok = false;
+            None
         }
-        (Some(text), None) => Some(BodyTemplate::Text(template(text)?)),
+        (Some(text), None) => match template_in("http.body", text) {
+            Ok(parsed) => Some(BodyTemplate::Text(parsed)),
+            Err(error) => {
+                errors.push(error);
+                ok = false;
+                None
+            }
+        },
         (None, Some("")) => {
-            return Err(SpecError::Invalid(
-                "http body_file must name a file".to_string(),
-            ));
+            errors.invalid("http.body_file must name a file");
+            ok = false;
+            None
         }
-        (None, Some(path)) => Some(BodyTemplate::File(template(path)?)),
+        (None, Some(path)) => match template_in("http.body_file", path) {
+            Ok(parsed) => Some(BodyTemplate::File(parsed)),
+            Err(error) => {
+                errors.push(error);
+                ok = false;
+                None
+            }
+        },
         (None, None) => None,
     };
-    if body.is_some() && raw.method != Method::Post {
-        return Err(SpecError::Invalid(
-            "http body and body_file are only sent with method = \"POST\"".to_string(),
-        ));
+    if has_body_input && raw.method != Method::Post {
+        errors.invalid("http.body and http.body_file are only sent with method = \"POST\"");
+        ok = false;
     }
-    if raw.content_type.is_some() && body.is_none() {
-        return Err(SpecError::Invalid(
-            "http content_type is the type of a body; set body or body_file, or leave it out"
-                .to_string(),
-        ));
+    if raw.content_type.is_some() && !has_body_input {
+        errors.invalid(
+            "http.content_type is the type of a body; set body or body_file, or leave it out",
+        );
+        ok = false;
     }
     let content_type = raw
         .content_type
         .unwrap_or_else(|| DEFAULT_CONTENT_TYPE.to_string());
     if !is_header_value(&content_type) {
-        return Err(SpecError::Invalid(format!(
-            "http content_type '{content_type}' must be printable ASCII, not blank, with no space at either end"
-        )));
+        errors.invalid(format!(
+            "http.content_type '{content_type}' must be printable ASCII, not blank, with no space at either end"
+        ));
+        ok = false;
     }
-    Ok(HttpSpec {
+    ok.then_some(HttpSpec {
         url: raw.url,
         method: raw.method,
         body,
@@ -545,56 +588,72 @@ fn http_spec(field: RawHttpField) -> Result<HttpSpec, SpecError> {
 }
 
 /// The `[[prediction]]` tables, each checked, and checked against each other.
-fn validate_predictions(raw: Vec<RawPrediction>) -> Result<Vec<PredictionSpec>, SpecError> {
+fn validate_predictions(raw: Vec<RawPrediction>, errors: &mut Errors) -> Vec<PredictionSpec> {
     let mut checked: Vec<PredictionSpec> = Vec::new();
-    for prediction in raw {
+    for (index, prediction) in raw.into_iter().enumerate() {
         let name = &prediction.name;
-        check_name(name).map_err(|e| SpecError::Invalid(format!("prediction name: {e}")))?;
-        check_name(&format!("{PREDICTION_CONDITION}{name}")).map_err(|_| {
-            SpecError::Invalid(format!(
-                "prediction name '{name}' is too long: {PREDICTION_CONDITION}{name} must be a condition name"
-            ))
-        })?;
-        check_name(&prediction.of)
-            .map_err(|e| SpecError::Invalid(format!("prediction '{name}' of: {e}")))?;
+        let path = format!("prediction[{index}] ('{name}')");
+        let mut ok = true;
+        if let Err(e) = check_name(name) {
+            errors.invalid(format!("prediction[{index}].name: {e}"));
+            ok = false;
+        } else if check_name(&format!("{PREDICTION_CONDITION}{name}")).is_err() {
+            errors.invalid(format!(
+                "prediction[{index}].name: prediction name '{name}' is too long: {PREDICTION_CONDITION}{name} must be a condition name"
+            ));
+            ok = false;
+        }
+        if let Err(e) = check_name(&prediction.of) {
+            errors.invalid(format!("{path}.of: {e}"));
+            ok = false;
+        }
         if prediction.command.is_empty() {
-            return Err(SpecError::Invalid(format!(
-                "prediction '{name}': command must name a program"
-            )));
+            errors.invalid(format!("{path}.command must name a program"));
+            ok = false;
         }
         if !is_pointer(&prediction.value) {
-            return Err(SpecError::Invalid(format!(
-                "prediction '{name}': value '{}' must be a JSON Pointer, such as \"/memory/total\"",
+            errors.invalid(format!(
+                "{path}.value: '{}' must be a JSON Pointer, such as \"/memory/total\"",
                 prediction.value
-            )));
+            ));
+            ok = false;
         }
         if prediction.unit.trim().is_empty() {
-            return Err(SpecError::Invalid(format!(
-                "prediction '{name}': unit must not be blank"
-            )));
+            errors.invalid(format!("{path}.unit must not be blank"));
+            ok = false;
         }
         if checked.iter().any(|other| other.name == *name) {
-            return Err(SpecError::Invalid(format!(
-                "prediction name '{name}' is used twice"
-            )));
+            errors.invalid(format!(
+                "prediction[{index}].name: prediction name '{name}' is used twice"
+            ));
+            ok = false;
         }
-        checked.push(PredictionSpec {
-            name: prediction.name,
-            of: prediction.of,
-            command: templates(&prediction.command)?,
-            value: prediction.value,
-            unit: prediction.unit,
-        });
+        let command = templates_in(
+            &format!("{path}.command"),
+            &prediction.command,
+            &mut errors.0,
+        );
+        if ok {
+            if let Some(command) = command {
+                checked.push(PredictionSpec {
+                    name: prediction.name,
+                    of: prediction.of,
+                    command,
+                    value: prediction.value,
+                    unit: prediction.unit,
+                });
+            }
+        }
     }
-    for prediction in &checked {
+    for (index, prediction) in checked.iter().enumerate() {
         if checked.iter().any(|other| other.name == prediction.of) {
-            return Err(SpecError::Invalid(format!(
-                "prediction '{}': of names '{}', which is a prediction and not a measured number",
+            errors.invalid(format!(
+                "prediction[{index}] ('{}').of: names '{}', which is a prediction and not a measured number",
                 prediction.name, prediction.of
-            )));
+            ));
         }
     }
-    Ok(checked)
+    checked
 }
 
 fn grid_value(name: &str, value: &toml::Value) -> Result<Value, SpecError> {

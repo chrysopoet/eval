@@ -745,6 +745,7 @@ fn cell_service_failure_and_mid_cell_crash_work_with_output_lines() {
                 unreadable: false,
                 footprint: Some(FOOTPRINT_BYTES),
                 peak_memory: Some(SERVICE_BYTES),
+                stderr_tail: Vec::new(),
             }))
         }
     }

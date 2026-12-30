@@ -144,10 +144,10 @@ fn publish(path: &Path, text: &str) -> io::Result<()> {
 
 fn pause(start: Instant, handoff: Duration) -> Result<(), CliError> {
     if start.elapsed() >= handoff {
-        return Err(CliError::Io(io::Error::new(
-            io::ErrorKind::TimedOut,
-            "background job handoff expired",
-        )));
+        return Err(CliError::io(
+            "background job handoff failed",
+            io::Error::new(io::ErrorKind::TimedOut, "background job handoff expired"),
+        ));
     }
     std::thread::sleep(Duration::from_millis(10));
     Ok(())
@@ -187,7 +187,8 @@ pub fn start(
     hash: &str,
     workspace: bool,
 ) -> Result<Job, CliError> {
-    let exe = std::env::current_exe()?;
+    let exe = std::env::current_exe()
+        .map_err(|e| CliError::io("could not determine ledgerbook executable path", e))?;
     start_with(store, spec, cells, hash, workspace, &exe, HANDOFF)
 }
 
@@ -200,19 +201,43 @@ fn start_with(
     exe: &Path,
     handoff: Duration,
 ) -> Result<Job, CliError> {
-    let store = fs::canonicalize(store)?;
+    let store = fs::canonicalize(store).map_err(|e| {
+        CliError::io(
+            format!("could not resolve store path {}", store.display()),
+            e,
+        )
+    })?;
     let dir = dir(&store);
     create_private_dir(&dir).map_err(CliError::DataDir)?;
     let started_ms = crate::now_ms()?;
     let id = format!("{}-{}", new_batch(started_ms).id, std::process::id());
     let record = dir.join(format!("{id}.json"));
-    let launch = create_private_new(&record.with_extension("launch"))?;
-    launch.lock()?;
+    let launch_path = record.with_extension("launch");
+    let launch = create_private_new(&launch_path).map_err(|e| {
+        CliError::io(
+            format!("could not create job lock {}", launch_path.display()),
+            e,
+        )
+    })?;
+    launch.lock().map_err(|e| {
+        CliError::io(
+            format!("could not lock job file {}", launch_path.display()),
+            e,
+        )
+    })?;
     let log = record.with_extension("log");
     let (out, err, spec) = match (|| -> Result<(fs::File, fs::File, PathBuf), CliError> {
-        let out = create_private_new(&log)?;
-        let err = out.try_clone()?;
-        let spec = fs::canonicalize(spec)?;
+        let out = create_private_new(&log)
+            .map_err(|e| CliError::io(format!("could not create job log {}", log.display()), e))?;
+        let err = out.try_clone().map_err(|e| {
+            CliError::io(
+                format!("could not duplicate job log handle {}", log.display()),
+                e,
+            )
+        })?;
+        let spec = fs::canonicalize(spec).map_err(|e| {
+            CliError::io(format!("could not resolve spec path {}", spec.display()), e)
+        })?;
         Ok((out, err, spec))
     })() {
         Ok(parts) => parts,
@@ -239,7 +264,10 @@ fn start_with(
         drop(out);
         drop(err);
         cleanup_unpublished(&record, launch, true);
-        return Err(error.into());
+        return Err(CliError::io(
+            format!("could not write job record {}", record.display()),
+            error,
+        ));
     }
     let mut command = Command::new(exe);
     if !workspace {
@@ -262,27 +290,32 @@ fn start_with(
         Ok(child) => child,
         Err(error) => {
             cleanup_unpublished(&record, launch, true);
-            return Err(CliError::Io(io::Error::new(
-                error.kind(),
-                format!("job {id} failed to start: {error}"),
-            )));
+            return Err(CliError::io(format!("job {id} failed to start"), error));
         }
     };
     let started = Instant::now();
     let handoff_result = (|| -> Result<(), CliError> {
         loop {
-            if let Some(status) = child.try_wait()? {
-                return Err(CliError::Io(io::Error::other(format!(
-                    "job {id} failed before handoff ({status}). See {}",
-                    job.log.display()
-                ))));
+            if let Some(status) = child
+                .try_wait()
+                .map_err(|e| CliError::io(format!("could not check background job {id}"), e))?
+            {
+                return Err(CliError::io(
+                    format!("job {id} failed before handoff"),
+                    io::Error::other(format!("exited with {status}. See {}", job.log.display())),
+                ));
             }
-            if record.with_extension("ready").try_exists()? {
+            if record
+                .with_extension("ready")
+                .try_exists()
+                .map_err(|e| CliError::io(format!("could not check job readiness for {id}"), e))?
+            {
                 break;
             }
             pause(started, handoff)?;
         }
-        publish(&record.with_extension("go"), "confirmed")?;
+        publish(&record.with_extension("go"), "confirmed")
+            .map_err(|e| CliError::io(format!("could not confirm job handoff for {id}"), e))?;
         Ok(())
     })();
     if let Err(error) = handoff_result {
@@ -315,28 +348,61 @@ impl Worker {
         if !valid_id(id) {
             return Err(CliError::NoSuchJob(id.into()));
         }
-        let store = fs::canonicalize(store)?;
+        let store = fs::canonicalize(store).map_err(|e| {
+            CliError::io(
+                format!("could not resolve store path {}", store.display()),
+                e,
+            )
+        })?;
         let record = dir(&store).join(format!("{id}.json"));
-        let doc: Json = serde_json::from_slice(&fs::read(&record)?)
-            .map_err(|_| CliError::NoSuchJob(id.into()))?;
-        if doc["identity"] != identity(&store, &fs::canonicalize(spec)?, cells, hash, workspace)
-            || !locked(&record.with_extension("launch"))?
+        let raw_record = fs::read(&record).map_err(|e| {
+            CliError::io(format!("could not read job record {}", record.display()), e)
+        })?;
+        let doc: Json =
+            serde_json::from_slice(&raw_record).map_err(|_| CliError::NoSuchJob(id.into()))?;
+        let canonical_spec = fs::canonicalize(spec).map_err(|e| {
+            CliError::io(format!("could not resolve spec path {}", spec.display()), e)
+        })?;
+        let launch_locked = locked(&record.with_extension("launch"))
+            .map_err(|e| CliError::io(format!("could not inspect job lock for {id}"), e))?;
+        if doc["identity"] != identity(&store, &canonical_spec, cells, hash, workspace)
+            || !launch_locked
         {
             return Err(CliError::Usage(
                 "background spec, store or selection changed before handoff".into(),
             ));
         }
-        let live = create_private_new(&record.with_extension("live"))?;
-        live.lock()?;
+        let live_path = record.with_extension("live");
+        let live = create_private_new(&live_path).map_err(|e| {
+            CliError::io(
+                format!("could not create worker lock {}", live_path.display()),
+                e,
+            )
+        })?;
+        live.lock().map_err(|e| {
+            CliError::io(
+                format!("could not lock worker file {}", live_path.display()),
+                e,
+            )
+        })?;
         publish(
             &record.with_extension("ready"),
             &std::process::id().to_string(),
-        )?;
+        )
+        .map_err(|e| CliError::io(format!("could not publish worker readiness for {id}"), e))?;
         let started = Instant::now();
-        while !record.with_extension("go").try_exists()? {
-            if !locked(&record.with_extension("launch"))?
-                && !record.with_extension("go").try_exists()?
-            {
+        while !record
+            .with_extension("go")
+            .try_exists()
+            .map_err(|e| CliError::io(format!("could not check job handoff for {id}"), e))?
+        {
+            let still_launching = locked(&record.with_extension("launch"))
+                .map_err(|e| CliError::io(format!("could not inspect job lock for {id}"), e))?;
+            let go_exists = record
+                .with_extension("go")
+                .try_exists()
+                .map_err(|e| CliError::io(format!("could not check job handoff for {id}"), e))?;
+            if !still_launching && !go_exists {
                 return Err(CliError::Usage(
                     "launcher left before confirming handoff".into(),
                 ));
@@ -423,11 +489,18 @@ pub fn list(dir: &Path, limit: Option<usize>) -> Result<Vec<Job>, CliError> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(e.into()),
+        Err(e) => {
+            return Err(CliError::io(
+                format!("could not list jobs directory {}", dir.display()),
+                e,
+            ))
+        }
     };
     let mut headers: Vec<(i64, String, Json)> = Vec::new();
     for entry in entries {
-        let path = entry?.path();
+        let path = entry
+            .map_err(|e| CliError::io(format!("could not read entry in {}", dir.display()), e))?
+            .path();
         if path.extension().is_some_and(|ext| ext == "json") {
             if let Some(id) = path
                 .file_stem()

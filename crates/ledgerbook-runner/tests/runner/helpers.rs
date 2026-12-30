@@ -33,8 +33,15 @@ pub(crate) enum Reply {
 #[derive(Clone, Copy)]
 pub(crate) enum Svc {
     Up,
+    /// It runs and produces the given stderr tail.
+    UpWithTail(&'static [u8]),
     /// It has already exited with this code when it is first asked.
     Exits(Option<i32>),
+    /// It has already exited with this code and the given stderr tail.
+    ExitsWithTail {
+        code: Option<i32>,
+        tail: &'static [u8],
+    },
     /// It stays running for `after` state checks, then reports exited with `code`.
     ExitsAfter {
         after: usize,
@@ -68,6 +75,8 @@ pub(crate) struct FakeService {
     pub(crate) footprint: Option<u64>,
     /// Its peak memory, as the port gives it.
     pub(crate) peak_memory: Option<u64>,
+    /// Bounded stderr output captured for diagnostics.
+    pub(crate) stderr_tail: Vec<u8>,
 }
 
 impl Service for FakeService {
@@ -89,7 +98,7 @@ impl Service for FakeService {
     }
 
     fn tail(&mut self) -> Result<Vec<u8>, sequester::Error> {
-        Ok(Vec::new())
+        Ok(self.stderr_tail.clone())
     }
 
     fn stop(&mut self) -> Result<Stopped, sequester::Error> {
@@ -260,7 +269,7 @@ impl Program for Scripted {
             .push(format!("start {}", words.join(" ")));
         Ok(Box::new(FakeService {
             exit: match behaviour {
-                Svc::Exits(code) => Some(code),
+                Svc::Exits(code) | Svc::ExitsWithTail { code, .. } => Some(code),
                 _ => None,
             },
             exit_after: match behaviour {
@@ -278,6 +287,10 @@ impl Program for Scripted {
             peak_memory: match behaviour {
                 Svc::NoPeakMemory => None,
                 _ => Some(SERVICE_BYTES),
+            },
+            stderr_tail: match behaviour {
+                Svc::UpWithTail(tail) | Svc::ExitsWithTail { tail, .. } => tail.to_vec(),
+                _ => Vec::new(),
             },
         }))
     }

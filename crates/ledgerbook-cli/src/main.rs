@@ -21,7 +21,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use clap::{Args, Parser, Subcommand};
 use ledgerbook::domain::{layer_conditions, Conditions, Run, RunId};
-use ledgerbook::error::{StoreError, SummaryError};
+use ledgerbook::error::SummaryError;
 use ledgerbook::store::{record, Filter, ReadStore, RunStore, ScanLimits, ScanStats};
 use ledgerbook::summary::{self, GroupSummary, Runs, Side};
 use ledgerbook_json as json;
@@ -498,27 +498,10 @@ fn write_out(text: &str) -> ExitCode {
 /// One line on standard error: `ledgerbook: <message>`, or a JSON object with the error's code.
 fn report(error: &CliError, as_json: bool) {
     let line = if as_json {
-        let mut body = serde_json::json!({ "code": error.code(), "message": error.to_string() });
-        body["recovery"] = serde_json::json!(match error {
-            CliError::NotConfirmed => "Review rm --dry-run before passing --yes.",
-            CliError::VerdictNotMet(_) | CliError::RequirementNotMet(_) =>
-                "Inspect the result on stdout and the selected evidence.",
-            CliError::NoBatch | CliError::BatchMissing(..) =>
-                "Inspect measurement list for batch IDs.",
-            CliError::AfterRun(_) =>
-                "Inspect program effects and the destination store before retrying.",
-            CliError::NoSuchJob(_) => "Check status --all in the same store.",
-            CliError::Usage(_) => "Check command arguments with ledgerbook schema.",
-            CliError::Store(StoreError::LimitExceeded { hint, .. })
-            | CliError::Record(ledgerbook::error::RecordError::Store(
-                StoreError::LimitExceeded { hint, .. },
-            )) => hint.as_str(),
-            CliError::Store(StoreError::UnsupportedSchema { found, supported })
-                if found < supported =>
-            {
-                "Run `ledgerbook migrate --dry-run` to preview, then `ledgerbook migrate` to upgrade the store."
-            }
-            _ => "Check the error code and ledgerbook store before retrying.",
+        let mut body = serde_json::json!({
+            "code": error.code(),
+            "message": error.to_string(),
+            "recovery": error.recovery(),
         });
         if let CliError::BatchMissing(id, places) = error {
             body["batch"] = serde_json::json!(id);
@@ -654,7 +637,13 @@ fn run(cli: Cli, active_worker: &mut Option<ActiveWorker>) -> Result<Answer, Cli
         }
         Command::Store => {
             let (source, workspace, path) = if let Some(path) = db {
-                ("standalone", None, std::path::absolute(path)?)
+                let resolved = std::path::absolute(&path).map_err(|e| {
+                    CliError::io(
+                        format!("could not resolve store path {}", path.display()),
+                        e,
+                    )
+                })?;
+                ("standalone", None, resolved)
             } else {
                 let place = workroom_fs::here()?;
                 let room = workroom_fs::workroom(&place);
@@ -774,7 +763,12 @@ fn run(cli: Cli, active_worker: &mut Option<ActiveWorker>) -> Result<Answer, Cli
         ),
         Command::Status { job, all } => {
             let (store, file) = read()?;
-            let file = fs::canonicalize(file)?;
+            let file = fs::canonicalize(&file).map_err(|e| {
+                CliError::io(
+                    format!("could not resolve store path {}", file.display()),
+                    e,
+                )
+            })?;
             let dir = jobs::dir(&file);
             let legacy = file.with_file_name("jobs");
             if !machine_output
@@ -1078,6 +1072,8 @@ fn run(cli: Cli, active_worker: &mut Option<ActiveWorker>) -> Result<Answer, Cli
                 show_selection.then(|| selection::SelectionScan::from_runs(&runs, include_failed));
             if let Some(key) = pair_by {
                 return compare_paired(
+                    &store,
+                    &filter,
                     &runs,
                     &observation,
                     &a,
@@ -1208,6 +1204,8 @@ fn store_file(asked_for: Option<PathBuf>) -> Result<(PathBuf, Option<FsHold>), C
 /// the differences of the pairs tested.
 #[allow(clippy::too_many_arguments)]
 fn compare_paired(
+    store: &impl ReadStore,
+    filter: &FilterArgs,
     runs: &[Run],
     observation: &str,
     a: &str,
@@ -1219,8 +1217,9 @@ fn compare_paired(
     rule: output::Rule,
     wanted: Option<String>,
 ) -> Result<Answer, CliError> {
-    let analysis = ledgerbook::pairing::analyse(runs, observation, a, b, key, include_failed)
-        .map_err(CliError::Usage)?;
+    let measurement = filter.measurement.as_deref().unwrap_or_default();
+    ledgerbook::overview::check_names(store, measurement, Some(observation))?;
+    let analysis = ledgerbook::pairing::analyse(runs, observation, a, b, key, include_failed)?;
     let paired = &analysis.test;
     let mut answer = output::paired(observation, key, a, b, &analysis, coverage);
     if let Some((selected, filter, stats)) = selection {
@@ -1361,7 +1360,10 @@ fn confirmed(count: usize) -> Result<bool, CliError> {
     }
     eprint!("ledgerbook: type {count} to remove {count} runs: ");
     let mut answer = String::new();
-    io::stdin().lock().read_line(&mut answer)?;
+    io::stdin()
+        .lock()
+        .read_line(&mut answer)
+        .map_err(|e| CliError::io("could not read confirmation from standard input", e))?;
     Ok(answer.trim() == count.to_string())
 }
 
@@ -1439,10 +1441,12 @@ fn spec_command(
                 .iter()
                 .map(|(position, cell)| Ok((*position, spec.describe(cell)?)))
                 .collect::<Result<Vec<_>, SpecError>>()?;
+            let cwd = std::env::current_dir()
+                .map_err(|e| CliError::io("could not determine working directory", e))?;
             Ok(output::spec_checked(
                 &spec,
                 &sha256_hex(text.as_bytes()),
-                &std::env::current_dir()?,
+                &cwd,
                 described,
             ))
         }
@@ -1520,7 +1524,10 @@ fn spec_command(
                 eprintln!("batch {batch}");
             }
             if let Some(active) = active_worker.as_ref() {
-                active.worker.batch(&batch)?;
+                active
+                    .worker
+                    .batch(&batch)
+                    .map_err(|e| CliError::io("could not publish job batch", e))?;
             }
             let mut progress = std::collections::VecDeque::new();
             let recorded = runner
@@ -1664,10 +1671,13 @@ fn parse_conditions(items: &[String]) -> Result<Conditions, CliError> {
 
 fn read_input(file: Option<PathBuf>) -> Result<String, CliError> {
     match file {
-        Some(path) => Ok(fs::read_to_string(path)?),
+        Some(path) => fs::read_to_string(&path)
+            .map_err(|e| CliError::io(format!("could not read input file {}", path.display()), e)),
         None => {
             let mut text = String::new();
-            io::stdin().read_to_string(&mut text)?;
+            io::stdin()
+                .read_to_string(&mut text)
+                .map_err(|e| CliError::io("could not read standard input", e))?;
             Ok(text)
         }
     }

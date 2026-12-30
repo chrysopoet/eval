@@ -113,6 +113,11 @@ fn field(text: &str, key: &str, separator: char) -> Option<String> {
 pub fn read_run(stdout: &[u8], recorded_at_ms: i64) -> Result<RunData, JsonError> {
     let text = std::str::from_utf8(stdout)
         .map_err(|error| JsonError::Malformed(format!("the output is not UTF-8 text ({error})")))?;
+    if text.trim().is_empty() {
+        return Err(JsonError::Malformed(
+            "standard output was empty (expected a JSON run)".to_string(),
+        ));
+    }
     run_data_from_json(text, recorded_at_ms)
 }
 

@@ -22,6 +22,17 @@ pub enum Direction {
     NoPreference,
 }
 
+impl Direction {
+    /// Short name for diagnostics and formatting.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::LowerIsBetter => "lower",
+            Self::HigherIsBetter => "higher",
+            Self::NoPreference => "none",
+        }
+    }
+}
+
 /// The kind of an observation. It follows from the value, so it is never stored separately.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -33,6 +44,18 @@ pub enum Kind {
     Text,
     /// A predicted and a measured number, with a unit.
     Predicted,
+}
+
+impl Kind {
+    /// Short name for diagnostics and formatting.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Number => "number",
+            Self::Flag => "flag",
+            Self::Text => "text",
+            Self::Predicted => "predicted",
+        }
+    }
 }
 
 /// One value a run produced.
@@ -197,19 +220,19 @@ impl RunData {
 
     /// Checks names, values and conditions. A run that fails is never stored.
     pub fn validate(&self) -> Result<(), ValidationError> {
-        check_name(&self.measurement)?;
+        check_field_name("measurement", &self.measurement)?;
         if let Some(group) = &self.group {
-            check_name(group)?;
+            check_field_name("group", group)?;
         }
         for key in self.conditions.keys() {
-            check_name(key)?;
+            check_field_name("condition", key)?;
         }
         if self.observations.is_empty() {
             return Err(ValidationError::NoObservations);
         }
         let mut seen = BTreeSet::new();
         for observation in &self.observations {
-            check_name(&observation.name)?;
+            check_field_name("observation", &observation.name)?;
             if !seen.insert(observation.name.as_str()) {
                 return Err(ValidationError::DuplicateObservation(
                     observation.name.clone(),
@@ -223,16 +246,30 @@ impl RunData {
 
 /// A name is 1 to [`MAX_NAME_LEN`] characters: ASCII letters, digits, `_`, `-` and `.`.
 pub fn check_name(name: &str) -> Result<(), ValidationError> {
-    let well_formed = !name.is_empty()
-        && name.len() <= MAX_NAME_LEN
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
-    if well_formed {
+    if is_valid_name(name) {
         Ok(())
     } else {
         Err(ValidationError::InvalidName(name.to_string()))
     }
+}
+
+fn check_field_name(field: &'static str, name: &str) -> Result<(), ValidationError> {
+    if is_valid_name(name) {
+        Ok(())
+    } else {
+        Err(ValidationError::InvalidFieldName {
+            field,
+            name: name.to_string(),
+        })
+    }
+}
+
+fn is_valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_NAME_LEN
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
 }
 
 fn check_value(name: &str, value: &Value) -> Result<(), ValidationError> {

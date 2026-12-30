@@ -131,7 +131,13 @@ fn braces_escape_and_unknown_placeholders_are_refused() {
         "{literal}"
     );
     let text = SPEC.replace("{context}", "{contxt}");
-    assert!(matches!(Spec::parse(&text), Err(SpecError::Placeholder(name)) if name == "contxt"));
+    assert!(matches!(
+        Spec::parse(&text),
+        Err(SpecError::Placeholder { name, field, known })
+            if name == "contxt"
+                && field.as_deref() == Some("command[4]")
+                && known == vec!["context".to_string(), "model".to_string()]
+    ));
 }
 
 #[test]
@@ -258,7 +264,11 @@ fn a_run_lifetime_is_read() {
 #[test]
 fn a_placeholder_in_the_service_command_must_name_a_grid_parameter() {
     let text = with_service("").replace("{model}\"]\nready", "{modl}\"]\nready");
-    assert!(matches!(Spec::parse(&text), Err(SpecError::Placeholder(name)) if name == "modl"));
+    assert!(matches!(
+        Spec::parse(&text),
+        Err(SpecError::Placeholder { name, field, .. })
+            if name == "modl" && field.as_deref() == Some("service.command[2]")
+    ));
 }
 
 #[test]
@@ -544,7 +554,11 @@ fn a_body_file_names_its_path_with_the_cell_filled_in_and_json_as_its_default_ty
     let unknown = text.replace("{context}", "{size}");
     assert_eq!(
         Spec::parse(&unknown).unwrap_err(),
-        SpecError::Placeholder("size".into())
+        SpecError::Placeholder {
+            name: "size".into(),
+            field: Some("http.body_file".into()),
+            known: vec!["context".into()],
+        }
     );
 }
 
@@ -824,7 +838,7 @@ fn an_observe_entry_that_is_not_well_formed_is_refused() {
     let entry = "[[observe]]\nname = \"peak\"\npointer = \"/memory/peak\"\nunit = \"MiB\"\n";
     assert!(observed(entry).is_ok());
     for (from, to, says) in [
-        ("name = \"peak\"", "name = \"a peak\"", "observe name"),
+        ("name = \"peak\"", "name = \"a peak\"", "observe[0].name"),
         ("\"/memory/peak\"", "\"memory/peak\"", "JSON Pointer"),
         ("\"/memory/peak\"", "\"/a~2\"", "JSON Pointer"),
         ("unit = \"MiB\"\n", "", "needs a unit"),
@@ -1587,4 +1601,83 @@ fn http_table_deserialization_preserves_toml_location() {
     let msg = error.to_string();
     assert!(msg.contains("unknown_field"), "{msg}");
     assert!(msg.contains("line "), "expected TOML line span in: {msg}");
+}
+
+#[test]
+fn name_clash_and_url_braces_and_empty_stdout_messages_are_specific() {
+    let clash = format!("{BASE}[conditions]\nbin_sha256 = \"x\"\n[digests]\nbin = \"file.bin\"\n");
+    let err = Spec::parse(&clash).unwrap_err();
+    let msg = err.to_string();
+    assert!(
+        msg.contains("defined as a condition by more than one section of the spec"),
+        "{msg}"
+    );
+
+    let ready_brace = format!(
+        "{BASE}[service]\ncommand = [\"srv\"]\nready = \"http://127.0.0.1/{{port}}\"\nready_timeout = \"5s\"\n"
+    );
+    let err = Spec::parse(&ready_brace).unwrap_err();
+    assert!(
+        matches!(&err, SpecError::Invalid(d) if d.contains("service.ready") && d.contains("placeholders")),
+        "{err}"
+    );
+
+    let http_brace = "spec = 1\nmeasurement = \"m\"\ntimeout = \"5s\"\nrepeat = 1\n[http]\nurl = \"http://127.0.0.1/{host}/v1\"\n";
+    let err = Spec::parse(http_brace).unwrap_err();
+    assert!(
+        matches!(&err, SpecError::Invalid(d) if d.contains("http.url") && d.contains("placeholders")),
+        "{err}"
+    );
+
+    let spec = Spec::parse(&format!(
+        "{BASE}[[observe]]\nname = \"peak\"\npointer = \"/peak\"\nunit = \"MiB\"\n"
+    ))
+    .unwrap();
+    let empty_err = spec.read_observations(b"   \n").unwrap_err();
+    assert!(
+        empty_err.to_string().contains("standard output was empty"),
+        "{empty_err}"
+    );
+    let non_json_err = spec.read_observations(b"plain text").unwrap_err();
+    assert!(
+        non_json_err.to_string().contains("its output is not JSON")
+            && !non_json_err
+                .to_string()
+                .contains("standard output was empty"),
+        "{non_json_err}"
+    );
+}
+
+#[test]
+fn multi_error_collection_covers_observe_prediction_and_env_with_field_paths() {
+    let bad = r#"
+spec = 1
+measurement = "m"
+command = ["./bench"]
+timeout = "5s"
+repeat = 1
+
+[env]
+"bad=key" = "v"
+
+[[observe]]
+name = "a peak"
+pointer = "no_slash"
+unit = "MiB"
+
+[[prediction]]
+name = "bad pred"
+of = "peak"
+command = []
+value = "missing_slash"
+unit = "MiB"
+"#;
+    let err = Spec::parse(bad).unwrap_err();
+    let msg = err.to_string();
+    assert!(msg.contains("env.bad=key"), "{msg}");
+    assert!(msg.contains("observe[0].name"), "{msg}");
+    assert!(msg.contains("observe[0] ('a peak').pointer"), "{msg}");
+    assert!(msg.contains("prediction[0].name"), "{msg}");
+    assert!(msg.contains("prediction[0] ('bad pred').command"), "{msg}");
+    assert!(msg.contains("prediction[0] ('bad pred').value"), "{msg}");
 }
