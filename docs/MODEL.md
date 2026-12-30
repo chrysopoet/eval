@@ -11,19 +11,40 @@ Inspect a solution with `cr8ctl model show adr:ID`. Revise its Decision section 
 
 ## Goals
 
-No goal recorded.
+- **Current** · `chrysopoet/ledgerbook/harden-ledgerbook` Harden Ledgerbook reliability, efficiency, structure, and ergonomics
+  - [ ] `chrysopoet/ledgerbook/fd5h/c1` SQLite open() and inspect() succeed under concurrent read/write contention without SQLITE_BUSY, skip write transactions on up-to-date stores, create Unix store files atomically with mode 0o600, and reject corrupt user_version and invalid tags.
+  - [ ] `chrysopoet/ledgerbook/fd5h/c2` EXPLAIN QUERY PLAN confirms index-backed measurement, group, batch, and without-tag queries, list avoids N+1 tag queries, and memory/latency benchmarks improve on --batch last, gated summary, and list --all.
+  - [ ] `chrysopoet/ledgerbook/fd5h/c3` Multi-query inspect() commands execute inside one consistent read-snapshot transaction, oversized scans enforce explicit row/memory bounds with actionable hints, and text/JSON diagnostics surface scanned, matched, and truncation counts.
+  - [ ] `chrysopoet/ledgerbook/fd5h/c4` After post-v2 benchmarks justify migration, SQLite schema v3 separates condition_sets, narrow runs with promoted batch_id and failed, sparse run_raw, WITHOUT ROWID tags/reserved_batches, and rebuildable derived condition_entries and batches tables via one tested transactional v2->v3 upgrade and explicit ledgerbook migrate workflow.
+  - [ ] `chrysopoet/ledgerbook/fd5h/c5` Runner handles setup with parameterized [env], cell-lifetime service failure and mid-cell crash across standard and output="lines" runs, invalid command JSON as completed=false without aborting the batch, streaming digests, two-phase copy rendezvous, interrupt cleanup, and bounded LineReader parsing.
+  - [ ] `chrysopoet/ledgerbook/fd5h/c6` ledgerbook-http reuses ureq::Agent outside timed windows, stream-drains >10 MiB response bodies in constant memory, preserves io::ErrorKind, configures redirects explicitly, and honors interrupt cancellation.
+  - [ ] `chrysopoet/ledgerbook/fd5h/c7` Background jobs enforce launch->live->done lock ordering, flush logs before .done, clean up failed or timed-out launches, create private 0o600 files, avoid sub-ms batch collisions, handle multibyte UTF-8 in tail, and bound jobs::list I/O to O(limit).
+  - [ ] `chrysopoet/ledgerbook/fd5h/c8` Statistical comparisons refuse mixed units and NaN/zero/overflow edge cases, reconcile expected==0 steps strictly, and match exact numerical results while eliminating multi-pass and quadratic hot paths in report, summary, rank, and pairing.
+  - [ ] `chrysopoet/ledgerbook/fd5h/c9` ledgerbook schema and input_schema match CLI behavior, spec validation reports all errors with field paths and valid choices, bring_up surfaces probe errors and service stderr, and typed error codes carry actionable recovery hints.
+  - [ ] `chrysopoet/ledgerbook/fd5h/c10` CLI parse_bound supports real unit strings and rejects malformed prefixes, compare omits --group, summary accepts repeatable --require-median-at-most and --group, record validates before creating a store, and human/Markdown/JSON outputs avoid raw Debug/JSON leakage and duplicate rendering.
+  - [ ] `chrysopoet/ledgerbook/fd5h/c11` Offline schema dev-dependencies exclude network stacks (reqwest/tokio/hyper/ring), CI matches Cargo.toml resolution with build caching, workflow permutation tests avoid 8! enumeration, and tests leave no temp files behind.
+  - [ ] `chrysopoet/ledgerbook/fd5h/c12` Core analytics modules are split cleanly with centralized Run::is_failed() and Run::group_key(), read-only vs writable SQLite store types are enforced at compile time, and workroom lookup uses one side-effect-free helper.
+  - [ ] `chrysopoet/ledgerbook/fd5h/c13` ledgerbook-spec and ledgerbook-runner are decomposed into stage-oriented modules with a single shared order execution core and single source of truth for schema/validation constants while preserving public APIs and crate boundaries.
+  - [ ] `chrysopoet/ledgerbook/fd5h/c14` ledgerbook-cli splits command dispatch, lazy text/JSON/Markdown renderers, derived schema tables, and per-command integration tests while preserving all CLI, schema, and architecture contracts.
 
 ## Plan
 
 ### Next
 
-- `chrysopoet/ledgerbook/windows-ci-memory` Verify memory collection on native Windows in the manual workflow · ready
-  > Progress · At 2272719, Windows crosscheck (Chrysopoet b8e1683) passed Clippy and the full suite under Wine on retry. Both CLI memory tests passed before a Rosetta crash on the first run. Native Windows remains unverified.
-
-### Later
-
-- `chrysopoet/ledgerbook/record-reads-lines` `record` reads JSON Lines
-- `chrysopoet/ledgerbook/graceful-stop-windows` A graceful stop on Windows
+- `chrysopoet/ledgerbook/sqlite-concurrency-and-permissions` Harden SQLite concurrency, skip no-op open writes, and create store files atomically private · ready
+- `chrysopoet/ledgerbook/sqlite-indexes-and-query-pushdown` Add SQLite batch/measurement indexes and eliminate full-table, double-load, and N+1 CLI queries · after `chrysopoet/ledgerbook/sqlite-concurrency-and-permissions`
+- `chrysopoet/ledgerbook/query-bounds-snapshots-and-scan-diagnostics` Enforce explicit query/memory bounds, read-snapshot isolation, and scan diagnostics · after `chrysopoet/ledgerbook/sqlite-concurrency-and-permissions` · after `chrysopoet/ledgerbook/sqlite-indexes-and-query-pushdown`
+- `chrysopoet/ledgerbook/sqlite-schema-v3-restructure-and-migration` Restructure SQLite tables into schema v3 with built-in transactional v2->v3 migration · after `chrysopoet/ledgerbook/sqlite-indexes-and-query-pushdown`
+- `chrysopoet/ledgerbook/runner-service-and-spec-correctness` Fix runner service, setup, lines, digest, and copy-gate reliability bugs · ready
+- `chrysopoet/ledgerbook/http-client-timing-and-streaming` Reuse ureq::Agent outside timed windows and stream-drain HTTP response bodies · ready
+- `chrysopoet/ledgerbook/background-jobs-reliability` Close background job handoff, log-flush, entropy, tail, and listing bugs · ready
+- `chrysopoet/ledgerbook/stats-correctness-and-hot-paths` Fix statistical edge cases and optimize report, summary, rank, and pairing hot paths · ready
+- `chrysopoet/ledgerbook/agent-schema-and-diagnostics` Align ledgerbook schema with behavior and make spec, runner, and CLI errors actionable · ready
+- `chrysopoet/ledgerbook/cli-ergonomics-and-output-hygiene` Fix CLI flag bugs, repeatable summary filters, and text/JSON output parity · ready
+- `chrysopoet/ledgerbook/dev-deps-ci-and-test-hygiene` Cut jsonschema dev-dependency bloat, align CI with workspace deps, and harden tests · ready
+- `chrysopoet/ledgerbook/restructure-core-and-sqlite-types` Restructure core analytics modules and separate read-only vs writable SqliteStore types · ready
+- `chrysopoet/ledgerbook/restructure-spec-and-runner-modules` Decompose monolithic ledgerbook-spec and ledgerbook-runner crates into stage-oriented modules · ready
+- `chrysopoet/ledgerbook/restructure-cli-dispatch-render-and-tests` Split ledgerbook-cli command dispatch, lazy format renderers, and monolithic integration tests · ready
 
 ## Open questions
 
@@ -56,6 +77,8 @@ No goal recorded.
   > Accept numeric stream events in the core. Give each generation a dense ordinal within its attempt. Count the first nonempty fragment including reasoning and tool arguments. A zero delay is observed immediately. No output leaves the delay…
 - [`chrysopoet/ledgerbook/zptg` Quantify uncertainty in the difference between two pass rates](adr/2026-12-24-201728-zptg-quantify-uncertainty-in-the-difference-between-two-pass-rate.md#decision)
   > Report the 95% independent Newcombe interval for B minus A in percentage points. Combine opposing Wilson score distances by quadrature without continuity correction. The library refuses empty or impossible counts. Text shows the limits…
+- [`chrysopoet/ledgerbook/fd5h` Harden Ledgerbook reliability, efficiency, structure, and ergonomics](adr/2026-12-30-124037-fd5h-harden-ledgerbook-reliability-efficiency-structure-and-ergon.md#decision)
+  > Keep the single-file, serverless SQLite architecture (ADR `bdbx`) and `0o600` workspace privacy model (ADR `tgwx`), and execute hardening in ordered, verified stages:
 
 ## Reference
 
