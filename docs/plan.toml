@@ -10,19 +10,6 @@ adr = "chrysopoet/ledgerbook/fd5h"
 # ---- next
 
 [[item]]
-id = "chrysopoet/ledgerbook/sqlite-schema-v3-restructure-and-migration"
-horizon = "next"
-title = "Restructure SQLite tables into schema v3 with built-in transactional v2->v3 migration"
-delivers = ["chrysopoet/ledgerbook/fd5h/c4"]
-after = ["chrysopoet/ledgerbook/sqlite-indexes-and-query-pushdown"]
-category = "efficiency"
-impact = "high"
-effort = "large"
-design = "Gate implementation on post-v2 Ledgerbook benchmarks (20k-200k runs, with and without bulky raw payloads) under crates/ledgerbook-sqlite/measurements/memory and record one unified schema v3 ADR if benchmarks justify migration. Restructure single-file SQLite into narrow authoritative source tables plus atomically maintained, 100%-rebuildable derived tables: (1) condition_sets(id INTEGER PRIMARY KEY, json TEXT UNIQUE NOT NULL) to intern repeated canonical condition objects once (VictoriaMetrics TSID concept); (2) narrow runs(id INTEGER PRIMARY KEY AUTOINCREMENT, measurement TEXT NOT NULL, grp TEXT, batch_id TEXT, recorded_at_ms INTEGER NOT NULL, failed INTEGER NOT NULL, condition_set_id INTEGER NOT NULL REFERENCES condition_sets(id), observations TEXT NOT NULL) promoting batch_id and failed (0/1) to eliminate json_extract/json_each from hot queries; (3) sparse run_raw(run_id INTEGER PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, raw TEXT NOT NULL) with narrow SqliteStore projections so metadata/summary/non-raw scans never read raw or unused observations; (4) WITHOUT ROWID for tags(run_id, tag) and reserved_batches(id); (5) derived condition_entries(key, value, condition_set_id) WITHOUT ROWID inverted index (IndexDB concept) for O(matching condition sets) multi-condition filters; and (6) derived batches(batch_id, measurement, first_ms, last_ms, run_count, failed_count) WITHOUT ROWID summary table (metaindex concept) for O(batches) status, --batch last, contains_batch, batch_counts, and measurement list --compact. Implement one built-in transactional v2->v3 upgrade (no external script) inside BEGIN IMMEDIATE ... COMMIT that preserves exact runs.id values and sqlite_sequence, verifies row/tag/batch parity before swapping tables and bumping PRAGMA user_version = 3, cleans up orphaned condition_sets on delete/rm, and exposes an explicit ledgerbook migrate command (--dry-run plus 0o600 pre-migration backup snapshot) referenced by inspect() when opening an unmigrated v2 store (keeping no permanent parallel v2 query path).\n"
-acceptance = "Post-v2 benchmarks justify schema v3 and a single schema v3 ADR is recorded; disposable v2 recovery tests verify atomic v2->v3 upgrade, rollback on simulated mid-migration failure, preserved runs.id and sqlite_sequence, and bit-for-bit run/tag/batch parity; ledgerbook-testkit and property tests verify derived condition_entries and batches match full recomputation across insert/delete/rm; EXPLAIN QUERY PLAN confirms index-backed condition filters, O(batches) metadata lookups, and no raw reads on non-raw scans; benchmarks show reduced DB size, page reads, RSS, and latency."
-evidence = ["Schema v2 stores all run data in one wide runs table, so large specs repeat identical JSON conditions per row, optional raw payloads create B-tree overflow pages on metadata/summary scans, and batch_counts/contains_batch/reserve_batch rely on json_extract and json_each scans across runs; inspect() also refuses older schemas with no explicit upgrade command."]
-
-[[item]]
 id = "chrysopoet/ledgerbook/runner-service-and-spec-correctness"
 horizon = "next"
 title = "Fix runner service, setup, lines, digest, and copy-gate reliability bugs"
