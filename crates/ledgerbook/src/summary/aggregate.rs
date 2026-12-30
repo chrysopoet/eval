@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use crate::domain::{Direction, Run, Value, COMPLETED};
-use crate::error::SummaryError;
+use crate::error::{StoreError, SummaryError};
+use crate::store::ScanLimits;
 
 use super::stats::{prediction_errors, spread, Spread};
 
@@ -178,6 +179,20 @@ impl<'a> SummaryScan<'a> {
         }
     }
 
+    /// Approximate retained heap bytes for the accumulated groups, numbers, and text counts.
+    pub fn retained_bytes(&self) -> usize {
+        self.groups
+            .iter()
+            .map(|(k, g)| k.len() + std::mem::size_of::<String>() + g.retained_bytes())
+            .sum()
+    }
+
+    /// Visit one row and enforce `limits.max_memory_bytes` against retained state.
+    pub fn add_bounded(&mut self, run: &Run, limits: ScanLimits) -> Result<(), StoreError> {
+        self.add(run);
+        limits.check_memory(self.retained_bytes())
+    }
+
     /// Finish after a successful scan. A missing observation yields no groups.
     pub fn finish(self) -> Result<Vec<GroupSummary>, SummaryError> {
         self.finish_groups(false)
@@ -223,6 +238,21 @@ struct Figures {
 }
 
 impl Figures {
+    fn retained_bytes(&self) -> usize {
+        let texts_bytes: usize = self
+            .texts
+            .keys()
+            .map(|k| k.len() + std::mem::size_of::<String>() + std::mem::size_of::<usize>())
+            .sum();
+        std::mem::size_of::<Self>()
+            + self.values.len() * std::mem::size_of::<f64>()
+            + self.errors.len() * std::mem::size_of::<f64>()
+            + self.signed_errors.len() * std::mem::size_of::<f64>()
+            + self.number.as_ref().map_or(0, |(u, _)| u.len())
+            + self.predicted_unit.as_ref().map_or(0, String::len)
+            + texts_bytes
+    }
+
     fn record(&mut self, name: &str, value: &Value) -> Result<(), SummaryError> {
         match value {
             Value::Number {
@@ -391,6 +421,39 @@ impl AllSummaryScan {
                 group.error = group.record(&o.name, &o.value).err();
             }
         }
+    }
+
+    /// Approximate retained heap bytes across all observations and groups.
+    pub fn retained_bytes(&self) -> usize {
+        let order_bytes: usize = self
+            .order
+            .iter()
+            .map(|s| s.len() + std::mem::size_of::<String>())
+            .sum();
+        let totals_bytes: usize = self
+            .group_totals
+            .keys()
+            .map(|k| k.len() + std::mem::size_of::<String>() + 2 * std::mem::size_of::<usize>())
+            .sum();
+        let obs_bytes: usize = self
+            .per_observation
+            .iter()
+            .map(|(obs, groups)| {
+                obs.len()
+                    + std::mem::size_of::<String>()
+                    + groups
+                        .iter()
+                        .map(|(k, g)| k.len() + std::mem::size_of::<String>() + g.retained_bytes())
+                        .sum::<usize>()
+            })
+            .sum();
+        order_bytes + totals_bytes + obs_bytes
+    }
+
+    /// Visit one row and enforce `limits.max_memory_bytes` against retained state.
+    pub fn add_bounded(&mut self, run: &Run, limits: ScanLimits) -> Result<(), StoreError> {
+        self.add(run);
+        limits.check_memory(self.retained_bytes())
     }
 
     /// Finish and produce one `(observation, groups)` entry per observation in first-seen order.

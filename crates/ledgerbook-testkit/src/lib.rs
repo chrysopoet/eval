@@ -29,7 +29,7 @@ pub fn property<S: Strategy>(strategy: S, test: impl Fn(S::Value) -> Result<(), 
 
 use ledgerbook::domain::{Conditions, Direction, Observation, Run, RunData, RunId, Value};
 use ledgerbook::error::StoreError;
-use ledgerbook::store::{Filter, ReadStore, RunStore};
+use ledgerbook::store::{Filter, ReadStore, RunStore, ScanLimits, ScanStats};
 
 #[derive(Default)]
 /// A store that keeps its runs in memory. It passes the same contract as the SQLite store.
@@ -53,6 +53,25 @@ impl InMemoryStore {
     /// Stream matching runs through `visit`. Equivalent to [`ReadStore::scan`].
     pub fn scan(&self, filter: &Filter, visit: &mut dyn FnMut(&Run)) -> Result<(), StoreError> {
         <Self as ReadStore>::scan(self, filter, visit)
+    }
+
+    /// Stream matching runs while enforcing `limits` and returning [`ScanStats`].
+    pub fn scan_with_stats(
+        &self,
+        filter: &Filter,
+        limits: ScanLimits,
+        visit: &mut dyn FnMut(&Run) -> Result<(), StoreError>,
+    ) -> Result<ScanStats, StoreError> {
+        <Self as ReadStore>::scan_with_stats(self, filter, limits, visit)
+    }
+
+    /// List matching runs while enforcing `limits` and returning [`ScanStats`].
+    pub fn list_with_stats(
+        &self,
+        filter: &Filter,
+        limits: ScanLimits,
+    ) -> Result<(Vec<Run>, ScanStats), StoreError> {
+        <Self as ReadStore>::list_with_stats(self, filter, limits)
     }
 
     /// Return the tags on one run. Equivalent to [`ReadStore::tags_of`].

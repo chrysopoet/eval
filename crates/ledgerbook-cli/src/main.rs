@@ -21,8 +21,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use clap::{Args, Parser, Subcommand};
 use ledgerbook::domain::{layer_conditions, Conditions, Run, RunId};
-use ledgerbook::error::SummaryError;
-use ledgerbook::store::{record, Filter, ReadStore, RunStore};
+use ledgerbook::error::{StoreError, SummaryError};
+use ledgerbook::store::{record, Filter, ReadStore, RunStore, ScanLimits, ScanStats};
 use ledgerbook::summary::{self, GroupSummary, Runs, Side};
 use ledgerbook_json as json;
 use ledgerbook_run::{machine_conditions, machine_details};
@@ -39,6 +39,10 @@ use workroom_fs::FsHold;
 const EXIT_OUTPUT_CLOSED: u8 = 141;
 /// How many jobs `status` lists without `--all`: the newest.
 const STATUS_JOBS: usize = 10;
+/// Default maximum candidate rows a read command may scan before refusing (0 disables).
+const DEFAULT_MAX_SCAN_ROWS: usize = 5_000_000;
+/// Default maximum approximate heap memory a read command may retain (256 MiB; 0 disables).
+const DEFAULT_MAX_MEMORY_BYTES: usize = 256 * 1024 * 1024;
 
 /// The root help ends with this: what the product is for, and how to start. A test checks that each
 /// command in it is a real command, so it cannot go stale unseen.
@@ -75,6 +79,17 @@ struct Cli {
     /// Refuse any operation requiring terminal confirmation unless --yes was supplied.
     #[arg(long, global = true)]
     non_interactive: bool,
+    /// Maximum candidate rows a read command may scan before refusing (0 for unlimited).
+    #[arg(
+        long,
+        global = true,
+        env = "LEDGERBOOK_MAX_SCAN_ROWS",
+        value_name = "ROWS"
+    )]
+    max_scan_rows: Option<usize>,
+    /// Maximum approximate memory a read command may retain, such as 256MiB or 64KiB (0 for unlimited).
+    #[arg(long, global = true, env = "LEDGERBOOK_MAX_MEMORY", value_name = "SIZE", value_parser = parse_memory_limit)]
+    max_memory: Option<usize>,
     #[command(subcommand)]
     command: Command,
 }
@@ -442,6 +457,10 @@ fn report(error: &CliError, as_json: bool) {
                 "Inspect program effects and the destination store before retrying.",
             CliError::NoSuchJob(_) => "Check status --all in the same store.",
             CliError::Usage(_) => "Check command arguments with ledgerbook schema.",
+            CliError::Store(StoreError::LimitExceeded { hint, .. })
+            | CliError::Record(ledgerbook::error::RecordError::Store(
+                StoreError::LimitExceeded { hint, .. },
+            )) => hint.as_str(),
             _ => "Check the error code and ledgerbook store before retrying.",
         });
         if let CliError::BatchMissing(id, places) = error {
@@ -519,7 +538,22 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
         command,
         json: machine_output,
         non_interactive,
+        max_scan_rows,
+        max_memory,
     } = cli;
+    let scan_limits = ScanLimits {
+        max_scanned_rows: match max_scan_rows {
+            Some(0) => None,
+            Some(limit) => Some(limit),
+            None => Some(DEFAULT_MAX_SCAN_ROWS),
+        },
+        max_matched_rows: None,
+        max_memory_bytes: match max_memory {
+            Some(0) => None,
+            Some(limit) => Some(limit),
+            None => Some(DEFAULT_MAX_MEMORY_BYTES),
+        },
+    };
     // The hold on the store's workspace lasts until the command ends.
     let hold: std::cell::RefCell<Option<FsHold>> = std::cell::RefCell::new(None);
     let read = || -> Result<(InspectStore, PathBuf), CliError> {
@@ -581,21 +615,22 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             let (store, file) = read()?;
             let show_selection = filter.selection;
             let filter = resolve_batch(&store, filter.into())?;
-            let runs = store.list(&filter_from(&filter)?)?;
-            if runs.is_empty() {
+            let query = filter_from(&filter)?;
+            let which = which_runs(include_failed);
+            let mut report_scan = ledgerbook::workflow::ReportScan::new(&observation, which);
+            let mut selection_scan =
+                show_selection.then(|| selection::SelectionScan::new(include_failed));
+            let stats = store.scan_with_stats(&query, scan_limits, &mut |run| {
+                report_scan.add_bounded(run, scan_limits)?;
+                if let Some(sel) = &mut selection_scan {
+                    sel.add(run);
+                }
+                Ok(())
+            })?;
+            if stats.matched == 0 {
                 check_missing_batch(&store, &file, &filter)?;
             }
-            let selection = selection::Selection {
-                filter: &filter,
-                runs: &runs,
-                include_failed,
-            };
-            let rows = ledgerbook::workflow::report(
-                &runs,
-                &observation,
-                which_runs(include_failed),
-                baseline.as_deref(),
-            )?;
+            let rows = report_scan.finish(baseline.as_deref())?;
             if rows.is_empty() {
                 explain_empty(&store, &filter, Some(&observation), machine_output)?;
             }
@@ -617,8 +652,15 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
                 );
             }
             let mut answer = output::report(&observation, baseline.as_deref(), &rows, markdown);
-            if show_selection {
-                selection.attach(&mut answer, std::slice::from_ref(&observation), &[], &[])?;
+            if let Some(sel) = &selection_scan {
+                sel.attach(
+                    &filter,
+                    stats,
+                    &mut answer,
+                    std::slice::from_ref(&observation),
+                    &[],
+                    &[],
+                )?;
                 if let Some(base) = rows
                     .iter()
                     .find(|r| Some(&r.summary.key) == baseline.as_ref())
@@ -727,7 +769,11 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
         } => {
             let (store, file) = read()?;
             let filter = resolve_batch(&store, filter.into())?;
-            let all = ledgerbook::overview::describe(&store, &filter_from(&filter)?)?;
+            let (all, _) = ledgerbook::overview::describe_with_stats(
+                &store,
+                &filter_from(&filter)?,
+                scan_limits,
+            )?;
             if all.is_empty() {
                 check_missing_batch(&store, &file, &filter)?;
             }
@@ -744,21 +790,21 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
                 }))
             };
             let mut filter = filter_from(&filter_args)?;
-            // One more than will be shown, to know whether any run is left out.
-            filter.limit = shown.map(|n| n.saturating_add(1));
-            let mut runs = store.list(&filter)?;
-            if runs.is_empty() {
+            filter.limit = shown;
+            let (runs, stats) = store.list_with_stats(&filter, scan_limits)?;
+            if runs.is_empty() && !stats.truncated {
                 check_missing_batch(&store, &file, &filter_args)?;
             }
-            let truncated = shown.is_some_and(|n| runs.len() > n);
-            if truncated {
-                runs.remove(0);
+            if stats.truncated {
                 let shown = match runs.len() {
                     1 => "the newest run".to_string(),
                     n => format!("the newest {n} runs"),
                 };
                 if !machine_output {
-                    eprintln!("ledgerbook: showing {shown}; more match. Use --limit N or --all");
+                    eprintln!(
+                        "ledgerbook: showing {shown}; more match (scanned {}). Use --limit N or --all",
+                        stats.scanned
+                    );
                 }
             }
             let tags = if machine_output {
@@ -772,7 +818,7 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             } else {
                 None
             };
-            Ok(output::runs(&runs, tags.as_deref(), truncated))
+            Ok(output::runs(&runs, tags.as_deref(), stats))
         }
         Command::Show { id } => {
             let (store, _) = read()?;
@@ -794,122 +840,88 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             let show_selection = filter.selection;
             let filter = resolve_batch(&store, filter.into())?;
             let query = filter_from(&filter)?;
-            let needs_runs = show_selection || !require_coverage.is_empty();
+            let needs_selection = show_selection || !require_coverage.is_empty();
             let which = which_runs(include_failed);
-            let mut runs = Vec::new();
-            let mut seen_any = false;
-            let (summaries, passed, one_value, median_at_most) = if needs_runs {
-                runs = store.list(&query)?;
-                seen_any = !runs.is_empty();
-                if !seen_any {
-                    check_missing_batch(&store, &file, &filter)?;
-                }
-                let summaries = match &observation {
-                    Some(name) => vec![(name.clone(), summary::summarise(&runs, name, which)?)],
-                    None => summary::summarise_all(&runs, which)?,
-                };
-                let measurement = filter.measurement.as_deref().unwrap_or_default();
-                for name in [
-                    require_one_value.as_deref(),
-                    require_median_at_most
-                        .as_ref()
-                        .map(|(name, _)| name.as_str()),
-                ]
-                .into_iter()
-                .flatten()
-                {
-                    ledgerbook::overview::check_names(&store, measurement, Some(name))?;
-                }
-                let median_at_most = match &require_median_at_most {
-                    Some((name, bound)) => {
-                        let groups = summary::summarise(&runs, name, which)?;
-                        Some(summary::check_median_at_most(&groups, name, bound)?)
-                    }
-                    None => None,
-                };
-                let passed = require_completed.then(|| summary::check_completed(&runs));
-                let one_value = require_one_value
-                    .as_deref()
-                    .map(|name| summary::check_one_value(&runs, name, which));
-                (summaries, passed, one_value, median_at_most)
-            } else {
-                let mut single_scan = observation
-                    .as_deref()
-                    .map(|name| summary::SummaryScan::new(name, which));
-                let mut all_scan = observation
-                    .is_none()
-                    .then(|| summary::AllSummaryScan::new(which));
-                let mut completed_scan = require_completed.then(summary::CompletedScan::default);
-                let mut one_value_scan = require_one_value
-                    .as_deref()
-                    .map(|name| summary::OneValueScan::new(name, which));
-                let reuse_primary_for_bound = match (&observation, &require_median_at_most) {
-                    (Some(obs), Some((bound_obs, _))) => obs == bound_obs,
-                    _ => false,
-                };
-                let mut bound_scan = if reuse_primary_for_bound {
-                    None
-                } else {
-                    require_median_at_most
-                        .as_ref()
-                        .map(|(name, _)| summary::SummaryScan::new(name, which))
-                };
-                store.scan(&query, &mut |run| {
-                    seen_any = true;
-                    if let Some(scan) = &mut single_scan {
-                        scan.add(run);
-                    }
-                    if let Some(scan) = &mut all_scan {
-                        scan.add(run);
-                    }
-                    if let Some(scan) = &mut completed_scan {
-                        scan.add(run);
-                    }
-                    if let Some(scan) = &mut one_value_scan {
-                        scan.add(run);
-                    }
-                    if let Some(scan) = &mut bound_scan {
-                        scan.add(run);
-                    }
-                })?;
-                if !seen_any {
-                    check_missing_batch(&store, &file, &filter)?;
-                }
-                let summaries = match (observation.as_ref(), single_scan, all_scan) {
-                    (Some(name), Some(scan), _) => vec![(name.clone(), scan.finish()?)],
-                    (None, _, Some(scan)) => scan.finish()?,
-                    _ => Vec::new(),
-                };
-                let measurement = filter.measurement.as_deref().unwrap_or_default();
-                for name in [
-                    require_one_value.as_deref(),
-                    require_median_at_most
-                        .as_ref()
-                        .map(|(name, _)| name.as_str()),
-                ]
-                .into_iter()
-                .flatten()
-                {
-                    ledgerbook::overview::check_names(&store, measurement, Some(name))?;
-                }
-                let median_at_most = match &require_median_at_most {
-                    Some((name, bound)) if reuse_primary_for_bound => {
-                        let groups = summaries
-                            .first()
-                            .map(|(_, groups)| groups.as_slice())
-                            .unwrap_or(&[]);
-                        Some(summary::check_median_at_most(groups, name, bound)?)
-                    }
-                    Some((name, bound)) => {
-                        let groups = bound_scan.expect("bound scan initialized").finish()?;
-                        Some(summary::check_median_at_most(&groups, name, bound)?)
-                    }
-                    None => None,
-                };
-                let passed = completed_scan.map(summary::CompletedScan::finish);
-                let one_value = one_value_scan.map(summary::OneValueScan::finish);
-                (summaries, passed, one_value, median_at_most)
+            let mut single_scan = observation
+                .as_deref()
+                .map(|name| summary::SummaryScan::new(name, which));
+            let mut all_scan = observation
+                .is_none()
+                .then(|| summary::AllSummaryScan::new(which));
+            let mut completed_scan = require_completed.then(summary::CompletedScan::default);
+            let mut one_value_scan = require_one_value
+                .as_deref()
+                .map(|name| summary::OneValueScan::new(name, which));
+            let reuse_primary_for_bound = match (&observation, &require_median_at_most) {
+                (Some(obs), Some((bound_obs, _))) => obs == bound_obs,
+                _ => false,
             };
+            let mut bound_scan = if reuse_primary_for_bound {
+                None
+            } else {
+                require_median_at_most
+                    .as_ref()
+                    .map(|(name, _)| summary::SummaryScan::new(name, which))
+            };
+            let mut selection_scan =
+                needs_selection.then(|| selection::SelectionScan::new(include_failed));
+            let stats = store.scan_with_stats(&query, scan_limits, &mut |run| {
+                if let Some(scan) = &mut single_scan {
+                    scan.add_bounded(run, scan_limits)?;
+                }
+                if let Some(scan) = &mut all_scan {
+                    scan.add_bounded(run, scan_limits)?;
+                }
+                if let Some(scan) = &mut completed_scan {
+                    scan.add(run);
+                }
+                if let Some(scan) = &mut one_value_scan {
+                    scan.add(run);
+                }
+                if let Some(scan) = &mut bound_scan {
+                    scan.add_bounded(run, scan_limits)?;
+                }
+                if let Some(sel) = &mut selection_scan {
+                    sel.add(run);
+                }
+                Ok(())
+            })?;
+            if stats.matched == 0 {
+                check_missing_batch(&store, &file, &filter)?;
+            }
+            let summaries = match (observation.as_ref(), single_scan, all_scan) {
+                (Some(name), Some(scan), _) => vec![(name.clone(), scan.finish()?)],
+                (None, _, Some(scan)) => scan.finish()?,
+                _ => Vec::new(),
+            };
+            let measurement = filter.measurement.as_deref().unwrap_or_default();
+            for name in [
+                require_one_value.as_deref(),
+                require_median_at_most
+                    .as_ref()
+                    .map(|(name, _)| name.as_str()),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                ledgerbook::overview::check_names(&store, measurement, Some(name))?;
+            }
+            let median_at_most = match &require_median_at_most {
+                Some((name, bound)) if reuse_primary_for_bound => {
+                    let groups = summaries
+                        .first()
+                        .map(|(_, groups)| groups.as_slice())
+                        .unwrap_or(&[]);
+                    Some(summary::check_median_at_most(groups, name, bound)?)
+                }
+                Some((name, bound)) => {
+                    let groups = bound_scan.expect("bound scan initialized").finish()?;
+                    Some(summary::check_median_at_most(&groups, name, bound)?)
+                }
+                None => None,
+            };
+            let passed = completed_scan.map(summary::CompletedScan::finish);
+            let one_value = one_value_scan.map(summary::OneValueScan::finish);
             if require_coverage.is_empty() && summaries.iter().all(|(_, groups)| groups.is_empty())
             {
                 explain_empty(&store, &filter, observation.as_deref(), machine_output)?;
@@ -924,14 +936,16 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
                 one_value.as_ref(),
                 median_at_most.as_ref(),
             );
-            let covered = if needs_runs {
-                let selection = selection::Selection {
-                    filter: &filter,
-                    runs: &runs,
-                    include_failed,
-                };
+            let covered = if let Some(sel) = &selection_scan {
                 let names: Vec<_> = summaries.iter().map(|(name, _)| name.clone()).collect();
-                selection.attach(&mut answer, &names, &expect_group, &require_coverage)?
+                sel.attach(
+                    &filter,
+                    stats,
+                    &mut answer,
+                    &names,
+                    &expect_group,
+                    &require_coverage,
+                )?
             } else {
                 true
             };
@@ -977,15 +991,12 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             let (store, file) = read()?;
             let show_selection = filter.selection;
             let filter = resolve_batch(&store, filter.into())?;
-            let runs = store.list(&filter_from(&filter)?)?;
+            let (runs, stats) = store.list_with_stats(&filter_from(&filter)?, scan_limits)?;
             if runs.is_empty() {
                 check_missing_batch(&store, &file, &filter)?;
             }
-            let selection = selection::Selection {
-                filter: &filter,
-                runs: &runs,
-                include_failed,
-            };
+            let selection =
+                show_selection.then(|| selection::SelectionScan::from_runs(&runs, include_failed));
             if let Some(key) = pair_by {
                 return compare_paired(
                     &runs,
@@ -995,7 +1006,7 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
                     &key,
                     include_failed,
                     pair_coverage,
-                    show_selection.then_some(&selection),
+                    selection.as_ref().map(|sel| (sel, &filter, stats)),
                     rule,
                     wanted,
                 );
@@ -1010,8 +1021,10 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             let compared = summary::compare_groups(&observation, group_a, group_b)
                 .map_err(|error| not_comparable(error, group_a, group_b))?;
             let mut answer = output::comparison(&observation, group_a, group_b, &compared);
-            if show_selection {
-                selection.attach(
+            if let Some(sel) = &selection {
+                sel.attach(
+                    &filter,
+                    stats,
                     &mut answer,
                     std::slice::from_ref(&observation),
                     &[a.clone(), b.clone()],
@@ -1123,7 +1136,7 @@ fn compare_paired(
     key: &str,
     include_failed: bool,
     coverage: bool,
-    selection: Option<&selection::Selection<'_>>,
+    selection: Option<(&selection::SelectionScan, &FilterArgs, ScanStats)>,
     rule: output::Rule,
     wanted: Option<String>,
 ) -> Result<Answer, CliError> {
@@ -1131,8 +1144,10 @@ fn compare_paired(
         .map_err(CliError::Usage)?;
     let paired = &analysis.test;
     let mut answer = output::paired(observation, key, a, b, &analysis, coverage);
-    if let Some(selected) = selection {
+    if let Some((selected, filter, stats)) = selection {
         selected.attach(
+            filter,
+            stats,
             &mut answer,
             &[observation.to_string()],
             &[a.into(), b.into()],
@@ -1515,6 +1530,39 @@ fn parse_tolerance(text: &str) -> Result<f64, String> {
         Ok(percent) if percent.is_finite() && percent > 0.0 => Ok(percent),
         _ => Err(format!("'{text}' is not a percent above 0")),
     }
+}
+
+/// Memory size limit in bytes (e.g. `0`, `65536`, `64KiB`, `256MiB`, `1GiB`).
+fn parse_memory_limit(text: &str) -> Result<usize, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err("memory limit cannot be empty".into());
+    }
+    let (digits, unit) = trimmed.split_at(
+        trimmed
+            .trim_end_matches(|c: char| c.is_ascii_alphabetic())
+            .len(),
+    );
+    let value: usize = digits
+        .parse()
+        .map_err(|_| format!("'{text}' is not a memory size (e.g. 64KiB, 256MiB, or 0)"))?;
+    let multiplier: usize = match unit {
+        "" | "B" | "b" => 1,
+        "K" | "KB" | "kB" => 1_000,
+        "KiB" | "kib" => 1_024,
+        "M" | "MB" => 1_000_000,
+        "MiB" | "mib" => 1_024 * 1_024,
+        "G" | "GB" => 1_000_000_000,
+        "GiB" | "gib" => 1_024 * 1_024 * 1_024,
+        _ => {
+            return Err(format!(
+                "unknown memory unit '{unit}' in '{text}'; use B, KiB, MiB, or GiB"
+            ))
+        }
+    };
+    value
+        .checked_mul(multiplier)
+        .ok_or_else(|| format!("memory limit '{text}' overflows"))
 }
 
 fn parse_conditions(items: &[String]) -> Result<Conditions, CliError> {

@@ -5,6 +5,75 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::domain::{Conditions, Run, RunData, RunId};
 use crate::error::{RecordError, StoreError};
 
+/// Explicit bounds on how much data one scan or list may examine or retain.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ScanLimits {
+    /// Maximum candidate rows examined by the store before failing with [`StoreError::LimitExceeded`].
+    pub max_scanned_rows: Option<usize>,
+    /// Maximum matching runs delivered before failing with [`StoreError::LimitExceeded`].
+    pub max_matched_rows: Option<usize>,
+    /// Maximum approximate heap bytes retained by a materialized read or streaming accumulator.
+    pub max_memory_bytes: Option<usize>,
+}
+
+impl ScanLimits {
+    /// Check `scanned` against `max_scanned_rows`.
+    pub fn check_scanned(&self, scanned: usize) -> Result<(), StoreError> {
+        if let Some(limit) = self.max_scanned_rows {
+            if scanned > limit {
+                return Err(StoreError::LimitExceeded {
+                    kind: "scanned_rows",
+                    limit,
+                    observed: scanned,
+                    hint: "narrow the query with --measurement, --batch, --group, or --limit, or raise --max-scan-rows / LEDGERBOOK_MAX_SCAN_ROWS".into(),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Check `matched` against `max_matched_rows`.
+    pub fn check_matched(&self, matched: usize) -> Result<(), StoreError> {
+        if let Some(limit) = self.max_matched_rows {
+            if matched > limit {
+                return Err(StoreError::LimitExceeded {
+                    kind: "matched_rows",
+                    limit,
+                    observed: matched,
+                    hint: "narrow the query with --measurement, --batch, --group, or --limit, or raise --max-scan-rows / LEDGERBOOK_MAX_SCAN_ROWS".into(),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Check approximate retained memory against `max_memory_bytes`.
+    pub fn check_memory(&self, observed: usize) -> Result<(), StoreError> {
+        if let Some(limit) = self.max_memory_bytes {
+            if observed > limit {
+                return Err(StoreError::LimitExceeded {
+                    kind: "memory_bytes",
+                    limit,
+                    observed,
+                    hint: "narrow the query with --measurement, --batch, --group, or --limit, or raise --max-memory / LEDGERBOOK_MAX_MEMORY".into(),
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Row counts observed during one store scan or list.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ScanStats {
+    /// Candidate rows examined by the store before client-side condition filtering.
+    pub scanned: usize,
+    /// Runs that satisfied the full filter and were delivered to the caller.
+    pub matched: usize,
+    /// Whether `Filter::limit` omitted older matching runs.
+    pub truncated: bool,
+}
+
 /// Read-only access to stored runs. Implemented by both read-only inspection handles and full
 /// writable [`RunStore`] implementations.
 pub trait ReadStore {
@@ -49,6 +118,55 @@ pub trait ReadStore {
             visit(&run);
         }
         Ok(())
+    }
+
+    /// Streams matching runs while enforcing `limits` and returning [`ScanStats`].
+    /// `visit` may return an error (such as [`StoreError::LimitExceeded`] from a bounded accumulator)
+    /// to stop the scan immediately.
+    fn scan_with_stats(
+        &self,
+        filter: &Filter,
+        limits: ScanLimits,
+        visit: &mut dyn FnMut(&Run) -> Result<(), StoreError>,
+    ) -> Result<ScanStats, StoreError> {
+        let mut probe = filter.clone();
+        probe.limit = filter.limit.map(|n| n.saturating_add(1));
+        let mut runs = self.list(&probe)?;
+        let truncated = filter.limit.is_some_and(|n| runs.len() > n);
+        if truncated {
+            runs.remove(0);
+        }
+        let mut stats = ScanStats {
+            scanned: 0,
+            matched: 0,
+            truncated,
+        };
+        for run in &runs {
+            stats.scanned += 1;
+            limits.check_scanned(stats.scanned)?;
+            stats.matched += 1;
+            limits.check_matched(stats.matched)?;
+            visit(run)?;
+        }
+        Ok(stats)
+    }
+
+    /// Lists matching runs while enforcing `limits` (including cumulative retained run bytes against
+    /// `limits.max_memory_bytes`) and returning [`ScanStats`].
+    fn list_with_stats(
+        &self,
+        filter: &Filter,
+        limits: ScanLimits,
+    ) -> Result<(Vec<Run>, ScanStats), StoreError> {
+        let mut runs = Vec::new();
+        let mut retained_bytes = 0usize;
+        let stats = self.scan_with_stats(filter, limits, &mut |run| {
+            retained_bytes = retained_bytes.saturating_add(run.approx_bytes());
+            limits.check_memory(retained_bytes)?;
+            runs.push(run.clone());
+            Ok(())
+        })?;
+        Ok((runs, stats))
     }
 }
 

@@ -71,11 +71,13 @@ pub struct Unmet {
 impl CliError {
     pub fn exit_code(&self) -> u8 {
         match self {
-            // A run the caller named that does not exist is a refused request, however it arrived.
+            // A run the caller named that does not exist or a query exceeding guardrails is a refused request.
             Self::Store(StoreError::NotFound(_))
             | Self::Store(StoreError::InvalidTag(_))
+            | Self::Store(StoreError::LimitExceeded { .. })
             | Self::Record(RecordError::Store(StoreError::NotFound(_)))
-            | Self::Record(RecordError::Store(StoreError::InvalidTag(_))) => 2,
+            | Self::Record(RecordError::Store(StoreError::InvalidTag(_)))
+            | Self::Record(RecordError::Store(StoreError::LimitExceeded { .. })) => 2,
             Self::Io(_)
             | Self::AfterRun(_)
             | Self::DataDir(_)
@@ -126,6 +128,7 @@ error_codes! {
     CliError::Store(StoreError::Unreachable(_)) | CliError::Record(RecordError::Store(StoreError::Unreachable(_))) => "store_unreachable", CliError::Store(StoreError::Unreachable("x".into()));
     CliError::Store(StoreError::CorruptData(_)) | CliError::Record(RecordError::Store(StoreError::CorruptData(_))) => "store_corrupt", CliError::Store(StoreError::CorruptData("x".into()));
     CliError::Store(StoreError::UnsupportedSchema { .. }) | CliError::Record(RecordError::Store(StoreError::UnsupportedSchema { .. })) => "store_schema_unsupported", CliError::Store(StoreError::UnsupportedSchema { found: 2, supported: 1 });
+    CliError::Store(StoreError::LimitExceeded { .. }) | CliError::Record(RecordError::Store(StoreError::LimitExceeded { .. })) => "query_limit_exceeded", CliError::Store(StoreError::LimitExceeded { kind: "scanned_rows", limit: 10, observed: 11, hint: "narrow query".into() });
     CliError::Record(RecordError::Invalid(ValidationError::InvalidName(_))) | CliError::Store(StoreError::InvalidTag(_)) | CliError::Record(RecordError::Store(StoreError::InvalidTag(_))) => "invalid_name", CliError::Record(RecordError::Invalid(ValidationError::InvalidName("x".into())));
     CliError::Record(RecordError::Invalid(ValidationError::NoObservations)) => "no_observations", CliError::Record(RecordError::Invalid(ValidationError::NoObservations));
     CliError::Record(RecordError::Invalid(ValidationError::DuplicateObservation(_))) => "duplicate_observation", CliError::Record(RecordError::Invalid(ValidationError::DuplicateObservation("x".into())));

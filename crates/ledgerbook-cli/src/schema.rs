@@ -22,7 +22,7 @@ fn commands() -> Json {
             let args:Vec<_>=command.get_arguments().filter(|a|!a.is_hide_set() && !matches!(a.get_id().as_str(),"help"|"version")).map(|arg|{
                 let id=arg.get_id().as_str();
                 let kind=if !arg.get_action().takes_values(){"boolean"}else{match id{
-                    "dir"|"db"|"file"|"expect"=>"path","ids"|"id"|"limit"=>"integer","tolerance"=>"percent",_=>"string"
+                    "dir"|"db"|"file"|"expect"=>"path","ids"|"id"|"limit"|"max_scan_rows"=>"integer","tolerance"=>"percent",_=>"string"
                 }};
                 let conflicts:Vec<_>=command.get_arg_conflicts_with(arg).iter().filter(|a|!a.is_hide_set()).map(|a|a.get_id().to_string()).collect();
                 json!({"id":id,"flag":arg.get_long().map(|s|format!("--{s}")),"type":kind,"required":arg.is_required_set(),
@@ -83,10 +83,12 @@ pub fn document() -> Json {
             "record": { "$ref": "#/$defs/recorded" },
             "run": { "$ref": "#/$defs/recorded" },
             "show": { "$ref": "#/$defs/run" },
-            "list": { "type": "object", "required": ["runs", "truncated"], "additionalProperties": false,
+            "list": { "type": "object", "required": ["runs", "truncated", "scanned", "matched"], "additionalProperties": false,
                 "properties": {
                     "runs": { "type": "array", "items": { "$ref": "#/$defs/run" } },
                     "truncated": { "type": "boolean", "description": "True when more runs matched than are listed: the oldest were left out. Pass --limit or --all." },
+                    "scanned": { "type": "integer", "minimum": 0, "description": "Candidate rows examined by the store before client-side condition filtering." },
+                    "matched": { "type": "integer", "minimum": 0, "description": "Matching runs returned in this listing." },
                 } },
             "summary": { "type": "object", "required": ["measurement", "summaries", "required"], "additionalProperties": false,
                 "description": "One entry per observation: the one --observation names, or every observation of the measurement's runs, text included, in the order they first appear.",
@@ -215,10 +217,10 @@ pub fn document() -> Json {
             "winner":{"type":["string","null"]},"acceptance":{"type":["string","null"]}}});
     document["$defs"]["selection"] = json!({
         "type":"object","additionalProperties":false,
-        "required":["decisions","measurement","batch","group","conditions","without_tags","include_failed","selected","groups","coverage","met","expected_groups","required_observations"],
+        "required":["decisions","measurement","batch","group","conditions","without_tags","include_failed","scanned","matched","truncated","selected","groups","coverage","met","expected_groups","required_observations"],
         "properties":{"decisions":{"type":"array","items":decision},"measurement":{"type":"string"},"batch":{"type":["string","null"]},"group":{"type":["string","null"]},
             "conditions":{"type":"object","additionalProperties":{"type":"string"}},"without_tags":strings,
-            "include_failed":{"type":"boolean"},"selected":count,"groups":strings,"coverage":{"type":"array","items":row},
+            "include_failed":{"type":"boolean"},"scanned":count,"matched":count,"truncated":{"type":"boolean"},"selected":count,"groups":strings,"coverage":{"type":"array","items":row},
             "met":{"type":["boolean","null"]},"expected_groups":strings,"required_observations":strings}
     });
     for name in [

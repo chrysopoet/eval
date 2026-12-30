@@ -72,6 +72,16 @@ impl Value {
             Value::Predicted { .. } => Kind::Predicted,
         }
     }
+
+    /// Approximate heap and inline size in bytes, used to enforce scan memory bounds.
+    pub fn approx_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + match self {
+                Value::Number { unit, .. } | Value::Predicted { unit, .. } => unit.len(),
+                Value::Text(text) => text.len(),
+                Value::Flag(_) => 0,
+            }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -81,6 +91,13 @@ pub struct Observation {
     pub name: String,
     /// The value.
     pub value: Value,
+}
+
+impl Observation {
+    /// Approximate size in bytes, used to enforce scan memory bounds.
+    pub fn approx_bytes(&self) -> usize {
+        std::mem::size_of::<Self>() + self.name.len() + self.value.approx_bytes()
+    }
 }
 
 /// Facts that can change a run's values, such as the machine or the cache state. Ordered by key.
@@ -143,9 +160,34 @@ impl Run {
             None => Cow::Owned(format!("run {}", self.id.0)),
         }
     }
+
+    /// Approximate size in bytes, used to enforce scan memory bounds.
+    pub fn approx_bytes(&self) -> usize {
+        std::mem::size_of::<RunId>() + self.data.approx_bytes()
+    }
 }
 
 impl RunData {
+    /// Approximate size in bytes, used to enforce scan memory bounds.
+    pub fn approx_bytes(&self) -> usize {
+        let conditions_bytes: usize = self
+            .conditions
+            .iter()
+            .map(|(k, v)| k.len() + v.len() + 2 * std::mem::size_of::<String>())
+            .sum();
+        let observations_bytes: usize = self
+            .observations
+            .iter()
+            .map(Observation::approx_bytes)
+            .sum();
+        std::mem::size_of::<Self>()
+            + self.measurement.len()
+            + self.group.as_ref().map_or(0, String::len)
+            + conditions_bytes
+            + observations_bytes
+            + self.raw.as_ref().map_or(0, String::len)
+    }
+
     /// Whether this run failed: it carries the `completed` observation as `Value::Flag(false)`.
     pub fn is_failed(&self) -> bool {
         self.observations

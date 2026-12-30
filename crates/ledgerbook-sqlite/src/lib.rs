@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use ledgerbook::domain::{check_name, Run, RunData, RunId};
 use ledgerbook::error::StoreError;
-use ledgerbook::store::{Filter, ReadStore, RunStore};
+use ledgerbook::store::{Filter, ReadStore, RunStore, ScanLimits, ScanStats};
 use ledgerbook_json as json;
 use rusqlite::{
     params, params_from_iter, Connection, ErrorCode, OptionalExtension, TransactionBehavior,
@@ -242,12 +242,14 @@ impl SqliteStore<ReadWrite> {
 
 impl SqliteStore<ReadOnly> {
     /// Open an existing store without initialization, migration or permission changes.
-    /// One read transaction pins all subsequent queries to the same snapshot.
+    /// One `BEGIN DEFERRED` read transaction pins all subsequent queries to the same snapshot.
     pub fn inspect(path: &Path) -> Result<InspectStore, StoreError> {
         let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|e| StoreError::Unreachable(format!("{}: {e}", path.display())))?;
         conn.busy_timeout(BUSY_TIMEOUT).map_err(unreachable)?;
-        conn.execute_batch("BEGIN").map_err(unreachable)?;
+        conn.pragma_update(None, "query_only", true)
+            .map_err(unreachable)?;
+        conn.execute_batch("BEGIN DEFERRED").map_err(unreachable)?;
         let found: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .map_err(classify_sqlite_error)?;
@@ -274,6 +276,23 @@ impl SqliteStore<ReadOnly> {
 }
 
 impl<M> SqliteStore<M> {
+    /// Execute a multi-query read workflow inside one consistent `BEGIN DEFERRED` read snapshot.
+    /// On [`InspectStore`] the connection already holds a single read transaction, so `work` runs
+    /// directly inside that pinned snapshot.
+    pub fn read_snapshot<T, E>(&self, work: impl FnOnce(&Self) -> Result<T, E>) -> Result<T, E>
+    where
+        E: From<StoreError>,
+    {
+        if !self.conn.is_autocommit() {
+            return work(self);
+        }
+        self.conn
+            .execute_batch("BEGIN DEFERRED")
+            .map_err(unreachable)?;
+        let result = work(self);
+        let _ = self.conn.execute_batch("ROLLBACK");
+        result
+    }
     /// Count a job without materializing its observations, tags or raw output.
     /// Like the ordinary summary, only an explicit false flag marks a failure.
     pub fn batch_counts(&self, id: &str) -> Result<(usize, usize), StoreError> {
@@ -311,6 +330,27 @@ impl<M> SqliteStore<M> {
         <Self as ReadStore>::scan(self, filter, visit)
     }
 
+    /// Stream matching runs while enforcing `limits` and returning [`ScanStats`].
+    /// Equivalent to [`ReadStore::scan_with_stats`].
+    pub fn scan_with_stats(
+        &self,
+        filter: &Filter,
+        limits: ScanLimits,
+        visit: &mut dyn FnMut(&Run) -> Result<(), StoreError>,
+    ) -> Result<ScanStats, StoreError> {
+        <Self as ReadStore>::scan_with_stats(self, filter, limits, visit)
+    }
+
+    /// List matching runs while enforcing `limits` and returning [`ScanStats`].
+    /// Equivalent to [`ReadStore::list_with_stats`].
+    pub fn list_with_stats(
+        &self,
+        filter: &Filter,
+        limits: ScanLimits,
+    ) -> Result<(Vec<Run>, ScanStats), StoreError> {
+        <Self as ReadStore>::list_with_stats(self, filter, limits)
+    }
+
     /// Return the tags on one run. Equivalent to [`ReadStore::tags_of`].
     pub fn tags_of(&self, id: RunId) -> Result<BTreeSet<String>, StoreError> {
         <Self as ReadStore>::tags_of(self, id)
@@ -330,14 +370,16 @@ impl<M> SqliteStore<M> {
         <Self as ReadStore>::latest_batch(self, filter)
     }
 
-    /// Gives each run that matches the filter to `take`, by id, the newest first when `newest_first`,
-    /// until `take` returns false. The limit of the filter is the caller's to apply.
-    fn each(
+    /// Streams candidate rows matching `filter`, tracking [`ScanStats`] and enforcing `limits`.
+    /// When `filter.limit` is set, stops after detecting whether one extra matching row exists
+    /// (`stats.truncated = true`) without decoding that extra row's observations or raw payload.
+    fn each_bounded(
         &self,
         filter: &Filter,
+        limits: ScanLimits,
         newest_first: bool,
-        take: &mut dyn FnMut(Run) -> bool,
-    ) -> Result<(), StoreError> {
+        take: &mut dyn FnMut(Run) -> Result<(), StoreError>,
+    ) -> Result<ScanStats, StoreError> {
         let order = if newest_first { "DESC" } else { "ASC" };
         let (where_sql, values) = build_where(filter, false);
         let sql = format!("SELECT {COLUMNS} FROM runs{where_sql} ORDER BY id {order}");
@@ -345,16 +387,65 @@ impl<M> SqliteStore<M> {
         let mut rows = statement
             .query(params_from_iter(values.iter()))
             .map_err(classify_sqlite_error)?;
+        let mut stats = ScanStats::default();
         while let Some(row) = rows.next().map_err(classify_sqlite_error)? {
-            let Some(run) = row_to_run(row, filter)? else {
+            stats.scanned += 1;
+            limits.check_scanned(stats.scanned)?;
+            let Some(conditions) = row_matching_conditions(row, filter)? else {
                 continue;
             };
-            if !take(run) {
-                break;
+            if let Some(limit) = filter.limit {
+                if stats.matched >= limit {
+                    stats.truncated = true;
+                    break;
+                }
             }
+            stats.matched += 1;
+            limits.check_matched(stats.matched)?;
+            let run = decode_run_with_conditions(row, conditions)?;
+            take(run)?;
         }
-        Ok(())
+        Ok(stats)
     }
+}
+
+fn row_matching_conditions(
+    row: &rusqlite::Row<'_>,
+    filter: &Filter,
+) -> Result<Option<ledgerbook::domain::Conditions>, StoreError> {
+    let conditions_str = row
+        .get_ref(4)
+        .map_err(unreachable)?
+        .as_str()
+        .map_err(corrupt)?;
+    let conditions = json::conditions_from_json(&parse(conditions_str)?).map_err(corrupt)?;
+    if !filter.matches_conditions(&conditions) {
+        return Ok(None);
+    }
+    Ok(Some(conditions))
+}
+
+fn decode_run_with_conditions(
+    row: &rusqlite::Row<'_>,
+    conditions: ledgerbook::domain::Conditions,
+) -> Result<Run, StoreError> {
+    let observations_str = row
+        .get_ref(5)
+        .map_err(unreachable)?
+        .as_str()
+        .map_err(corrupt)?;
+    let observations = json::observations_from_json(&parse(observations_str)?).map_err(corrupt)?;
+    Ok(Run {
+        id: RunId(row.get(0).map_err(unreachable)?),
+        data: RunData {
+            measurement: row.get(1).map_err(unreachable)?,
+            group: row.get(2).map_err(unreachable)?,
+            recorded_at_ms: row.get(3).map_err(unreachable)?,
+            conditions,
+            observations,
+            raw: row.get(6).map_err(unreachable)?,
+        },
+    })
 }
 
 fn build_where(filter: &Filter, require_batch_present: bool) -> (String, Vec<String>) {
@@ -395,32 +486,10 @@ fn build_where(filter: &Filter, require_batch_present: bool) -> (String, Vec<Str
 }
 
 fn row_to_run(row: &rusqlite::Row<'_>, filter: &Filter) -> Result<Option<Run>, StoreError> {
-    let conditions_str = row
-        .get_ref(4)
-        .map_err(unreachable)?
-        .as_str()
-        .map_err(corrupt)?;
-    let conditions = json::conditions_from_json(&parse(conditions_str)?).map_err(corrupt)?;
-    if !filter.matches_conditions(&conditions) {
+    let Some(conditions) = row_matching_conditions(row, filter)? else {
         return Ok(None);
-    }
-    let observations_str = row
-        .get_ref(5)
-        .map_err(unreachable)?
-        .as_str()
-        .map_err(corrupt)?;
-    let observations = json::observations_from_json(&parse(observations_str)?).map_err(corrupt)?;
-    Ok(Some(Run {
-        id: RunId(row.get(0).map_err(unreachable)?),
-        data: RunData {
-            measurement: row.get(1).map_err(unreachable)?,
-            group: row.get(2).map_err(unreachable)?,
-            recorded_at_ms: row.get(3).map_err(unreachable)?,
-            conditions,
-            observations,
-            raw: row.get(6).map_err(unreachable)?,
-        },
-    }))
+    };
+    decode_run_with_conditions(row, conditions).map(Some)
 }
 
 fn parse(text: &str) -> Result<Json, StoreError> {
@@ -500,35 +569,60 @@ impl<M> ReadStore for SqliteStore<M> {
     }
 
     fn list(&self, filter: &Filter) -> Result<Vec<Run>, StoreError> {
-        // With a limit the newest are read first and reading stops at the limit, so no more runs
-        // are held than are returned. They are put back in time order at the end.
-        let mut runs = Vec::new();
         if filter.limit == Some(0) {
-            return Ok(runs);
+            return Ok(Vec::new());
         }
-        self.each(filter, filter.limit.is_some(), &mut |run| {
-            runs.push(run);
-            filter.limit.is_none_or(|limit| runs.len() < limit)
-        })?;
-        if filter.limit.is_some() {
-            runs.reverse();
-        }
+        let (runs, _) = self.list_with_stats(filter, ScanLimits::default())?;
         Ok(runs)
     }
 
     /// Reads the rows one at a time, so only the run being visited is held (ADR yufv). With a
     /// limit, the newest runs are wanted, oldest first, so they are read through `list`.
     fn scan(&self, filter: &Filter, visit: &mut dyn FnMut(&Run)) -> Result<(), StoreError> {
-        if filter.limit.is_some() {
-            for run in self.list(filter)? {
-                visit(&run);
-            }
+        if filter.limit == Some(0) {
             return Ok(());
         }
-        self.each(filter, false, &mut |run| {
-            visit(&run);
-            true
-        })
+        let _ = self.scan_with_stats(filter, ScanLimits::default(), &mut |run| {
+            visit(run);
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    fn scan_with_stats(
+        &self,
+        filter: &Filter,
+        limits: ScanLimits,
+        visit: &mut dyn FnMut(&Run) -> Result<(), StoreError>,
+    ) -> Result<ScanStats, StoreError> {
+        if filter.limit.is_some() {
+            let (runs, stats) = self.list_with_stats(filter, limits)?;
+            for run in &runs {
+                visit(run)?;
+            }
+            return Ok(stats);
+        }
+        self.each_bounded(filter, limits, false, &mut |run| visit(&run))
+    }
+
+    fn list_with_stats(
+        &self,
+        filter: &Filter,
+        limits: ScanLimits,
+    ) -> Result<(Vec<Run>, ScanStats), StoreError> {
+        let mut runs = Vec::new();
+        let mut retained_bytes = 0usize;
+        let newest_first = filter.limit.is_some();
+        let stats = self.each_bounded(filter, limits, newest_first, &mut |run| {
+            retained_bytes = retained_bytes.saturating_add(run.approx_bytes());
+            limits.check_memory(retained_bytes)?;
+            runs.push(run);
+            Ok(())
+        })?;
+        if newest_first {
+            runs.reverse();
+        }
+        Ok((runs, stats))
     }
 
     fn tags_of(&self, id: RunId) -> Result<BTreeSet<String>, StoreError> {
@@ -1306,5 +1400,162 @@ mod tests {
             )
             .unwrap();
         assert_eq!(remaining_tags, 0);
+    }
+
+    #[test]
+    fn inspect_pins_consistent_read_snapshot_under_concurrent_writes() {
+        use std::sync::{Arc, Barrier};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = Arc::new(dir.path().join("snapshot.db"));
+        let mut seed_ids = Vec::new();
+        {
+            let mut store = SqliteStore::open(&path).unwrap();
+            for i in 0..8 {
+                let mut run = ledgerbook_testkit::number_run("m", Some("g"), i as f64);
+                run.recorded_at_ms = 100 + i;
+                run.conditions.insert("batch".into(), "b1".into());
+                seed_ids.push(store.insert(run).unwrap());
+            }
+            store.tag(&[seed_ids[0], seed_ids[1]], "pinned").unwrap();
+        }
+
+        // Open one inspect() handle BEFORE concurrent writes mutate the store.
+        let reader = SqliteStore::inspect(&path).unwrap();
+        let start = Arc::new(Barrier::new(2));
+        let done = Arc::new(Barrier::new(2));
+        let writer_path = Arc::clone(&path);
+        let writer_start = Arc::clone(&start);
+        let writer_done = Arc::clone(&done);
+        let delete_ids = vec![seed_ids[0], seed_ids[1]];
+
+        let writer = std::thread::spawn(move || {
+            writer_start.wait();
+            let mut store = SqliteStore::open(&writer_path).unwrap();
+            for i in 0..6 {
+                let mut run = ledgerbook_testkit::number_run("m", Some("g"), 100.0 + i as f64);
+                run.recorded_at_ms = 500 + i;
+                run.conditions.insert("batch".into(), "b2".into());
+                store.insert(run).unwrap();
+            }
+            let mut extra = ledgerbook_testkit::number_run("m", Some("g"), 99.0);
+            extra.recorded_at_ms = 200;
+            extra.conditions.insert("batch".into(), "b1".into());
+            let extra_id = store.insert(extra).unwrap();
+            store.tag(&[extra_id], "added_later").unwrap();
+            store.delete(&delete_ids).unwrap();
+            writer_done.wait();
+        });
+
+        start.wait();
+        // Wait until the concurrent writer has committed all inserts, tags, and deletes.
+        done.wait();
+        writer.join().unwrap();
+
+        // Every query through the pinned inspect() handle still sees the original snapshot.
+        let filter = Filter {
+            measurement: Some("m".into()),
+            ..Filter::default()
+        };
+        assert_eq!(reader.latest_batch(&filter).unwrap().as_deref(), Some("b1"));
+        assert!(!reader.contains_batch("b2").unwrap());
+        assert_eq!(reader.batch_counts("b1").unwrap(), (8, 0));
+        let (runs, stats) = reader
+            .list_with_stats(&filter, ScanLimits::default())
+            .unwrap();
+        assert_eq!(runs.len(), 8);
+        assert_eq!(
+            stats,
+            ScanStats {
+                scanned: 8,
+                matched: 8,
+                truncated: false
+            }
+        );
+        let tags = reader.tags_of_many(&seed_ids).unwrap();
+        assert_eq!(tags.len(), 2);
+        let overview = ledgerbook::overview::describe(&reader, &filter).unwrap();
+        assert_eq!(overview.len(), 1);
+        assert_eq!(overview[0].runs, 8);
+        assert_eq!(overview[0].last_batch.as_deref(), Some("b1"));
+
+        // A fresh inspect() handle sees the committed mutations.
+        drop(reader);
+        let after = SqliteStore::inspect(&path).unwrap();
+        assert_eq!(after.latest_batch(&filter).unwrap().as_deref(), Some("b2"));
+        assert!(after.contains_batch("b2").unwrap());
+        assert_eq!(after.batch_counts("b1").unwrap(), (7, 0));
+    }
+
+    #[test]
+    fn scan_with_stats_enforces_row_and_memory_bounds_and_reports_truncation() {
+        let mut store = SqliteStore::in_memory().unwrap();
+        for i in 0..20 {
+            let mut run = ledgerbook_testkit::number_run("m", Some("g"), i as f64);
+            run.conditions.insert(
+                "kind".into(),
+                if i % 2 == 0 { "even" } else { "odd" }.into(),
+            );
+            run.raw = Some("x".repeat(512));
+            store.insert(run).unwrap();
+        }
+        let even_filter = Filter {
+            measurement: Some("m".into()),
+            conditions: [("kind".into(), "even".into())].into(),
+            limit: Some(3),
+            ..Filter::default()
+        };
+        let (runs, stats) = store
+            .list_with_stats(&even_filter, ScanLimits::default())
+            .unwrap();
+        assert_eq!(runs.len(), 3);
+        assert!(stats.truncated);
+        assert_eq!(stats.matched, 3);
+        assert!(stats.scanned > stats.matched);
+
+        // Enforce scanned row guardrail.
+        let scanned_err = store
+            .list_with_stats(
+                &Filter {
+                    measurement: Some("m".into()),
+                    ..Filter::default()
+                },
+                ScanLimits {
+                    max_scanned_rows: Some(5),
+                    ..ScanLimits::default()
+                },
+            )
+            .unwrap_err();
+        assert!(matches!(
+            scanned_err,
+            StoreError::LimitExceeded {
+                kind: "scanned_rows",
+                limit: 5,
+                observed: 6,
+                ..
+            }
+        ));
+
+        // Enforce retained memory guardrail.
+        let mem_err = store
+            .list_with_stats(
+                &Filter {
+                    measurement: Some("m".into()),
+                    ..Filter::default()
+                },
+                ScanLimits {
+                    max_memory_bytes: Some(1_024),
+                    ..ScanLimits::default()
+                },
+            )
+            .unwrap_err();
+        assert!(matches!(
+            mem_err,
+            StoreError::LimitExceeded {
+                kind: "memory_bytes",
+                limit: 1_024,
+                ..
+            }
+        ));
     }
 }

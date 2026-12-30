@@ -2,7 +2,7 @@
 //! batch is the last, what a report says of each group, whether a group drifted, and in which order
 //! a spec's runs go.
 
-use crate::domain::{Run, Value};
+use crate::domain::{Run, RunId, Value};
 use crate::error::SummaryError;
 use crate::summary::{self, compare, spread, GroupSummary, Runs};
 
@@ -150,6 +150,124 @@ impl ReportRow {
     }
 }
 
+/// Streaming single-pass accumulator for [`report`].
+pub struct ReportScan<'a> {
+    observation: &'a str,
+    which: Runs,
+    summary: summary::SummaryScan<'a>,
+    drift_samples: std::collections::BTreeMap<String, Vec<(i64, RunId, f64)>>,
+}
+
+impl<'a> ReportScan<'a> {
+    /// Start an empty report scan.
+    pub fn new(observation: &'a str, which: Runs) -> Self {
+        Self {
+            observation,
+            which,
+            summary: summary::SummaryScan::new(observation, which),
+            drift_samples: std::collections::BTreeMap::new(),
+        }
+    }
+
+    /// Visit one row.
+    pub fn add(&mut self, run: &Run) {
+        self.summary.add(run);
+        if self.which == Runs::All || !run.is_failed() {
+            for o in &run.data.observations {
+                if o.name == self.observation {
+                    if let Value::Number { value, .. } = o.value {
+                        let key = run.group_key();
+                        if let Some(entries) = self.drift_samples.get_mut(key.as_ref()) {
+                            entries.push((run.data.recorded_at_ms, run.id, value));
+                        } else {
+                            self.drift_samples
+                                .entry(key.into_owned())
+                                .or_default()
+                                .push((run.data.recorded_at_ms, run.id, value));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Approximate retained heap bytes for the summary and drift time-series buffers.
+    pub fn retained_bytes(&self) -> usize {
+        let drift_bytes: usize = self
+            .drift_samples
+            .iter()
+            .map(|(k, v)| {
+                k.len()
+                    + std::mem::size_of::<String>()
+                    + v.len() * std::mem::size_of::<(i64, RunId, f64)>()
+            })
+            .sum();
+        self.summary.retained_bytes() + drift_bytes
+    }
+
+    /// Visit one row and enforce `limits.max_memory_bytes` against retained state.
+    pub fn add_bounded(
+        &mut self,
+        run: &Run,
+        limits: crate::store::ScanLimits,
+    ) -> Result<(), crate::error::StoreError> {
+        self.add(run);
+        limits.check_memory(self.retained_bytes())
+    }
+
+    /// Finish the report and compute baseline comparisons and per-group drift.
+    pub fn finish(mut self, baseline: Option<&str>) -> Result<Vec<ReportRow>, SummaryError> {
+        let groups = self.summary.finish_report()?;
+        let base = baseline
+            .and_then(|key| groups.iter().find(|group| group.key == key))
+            .and_then(|group| group.number.as_ref());
+        Ok(groups
+            .iter()
+            .map(|group| {
+                let numbers = group.number.as_ref();
+                let against = match (&base, &numbers, baseline) {
+                    (Some(base), Some(numbers), Some(key)) if group.key != key => {
+                        let compared = compare(&base.values, &numbers.values)
+                            .expect("a summary holds a number");
+                        let median = base.spread.median;
+                        let percent =
+                            (median != 0.0).then(|| compared.difference / median.abs() * 100.0);
+                        (percent, Some(compared.within_spread))
+                    }
+                    _ => (None, None),
+                };
+                let drift = numbers.and_then(|_| {
+                    let mut samples = self.drift_samples.remove(&group.key)?;
+                    drift_from_samples(&mut samples)
+                });
+                ReportRow {
+                    summary: group.clone(),
+                    percent: against.0,
+                    within_spread: against.1,
+                    drifted: drift.map(|d| d.apart),
+                    drift_percent: drift.and_then(|d| d.percent),
+                }
+            })
+            .collect())
+    }
+}
+
+fn drift_from_samples(samples: &mut [(i64, RunId, f64)]) -> Option<Drift> {
+    if samples.len() < DRIFT_MIN_NUMBERS {
+        return None;
+    }
+    samples.sort_by_key(|(at, id, _)| (*at, *id));
+    let values: Vec<f64> = samples.iter().map(|(_, _, v)| *v).collect();
+    let half = values.len() / 2;
+    let (earlier, later) = (&values[..half], &values[values.len() - half..]);
+    let compared = compare(earlier, later)?;
+    let median = spread(earlier)?.median;
+    Some(Drift {
+        apart: !compared.within_spread,
+        percent: (median != 0.0).then(|| compared.difference / median.abs() * 100.0),
+    })
+}
+
 /// Numeric reports compare spreads. Text reports retain groups with no values
 /// so the caller can distinguish missing evidence from equal counts.
 pub fn report(
@@ -158,39 +276,11 @@ pub fn report(
     which: Runs,
     baseline: Option<&str>,
 ) -> Result<Vec<ReportRow>, SummaryError> {
-    let mut scan = summary::SummaryScan::new(observation, which);
+    let mut scan = ReportScan::new(observation, which);
     for run in runs {
         scan.add(run);
     }
-    let groups = scan.finish_report()?;
-    let base = baseline
-        .and_then(|key| groups.iter().find(|group| group.key == key))
-        .and_then(|group| group.number.as_ref());
-    Ok(groups
-        .iter()
-        .map(|group| {
-            let numbers = group.number.as_ref();
-            let against = match (&base, &numbers, baseline) {
-                (Some(base), Some(numbers), Some(key)) if group.key != key => {
-                    let compared =
-                        compare(&base.values, &numbers.values).expect("a summary holds a number");
-                    let median = base.spread.median;
-                    let percent =
-                        (median != 0.0).then(|| compared.difference / median.abs() * 100.0);
-                    (percent, Some(compared.within_spread))
-                }
-                _ => (None, None),
-            };
-            let drift = numbers.and_then(|_| drift(runs, &group.key, observation, which));
-            ReportRow {
-                summary: group.clone(),
-                percent: against.0,
-                within_spread: against.1,
-                drifted: drift.map(|d| d.apart),
-                drift_percent: drift.and_then(|d| d.percent),
-            }
-        })
-        .collect())
+    scan.finish(baseline)
 }
 
 /// The fewest numbers a group needs for a drift verdict (ADR yufv). Two halves of `h` numbers that

@@ -51,6 +51,17 @@ pub enum StoreError {
     },
     /// The tag name breaks the naming rules.
     InvalidTag(String),
+    /// A query exceeded an explicit row or memory guardrail.
+    LimitExceeded {
+        /// Which guardrail was exceeded (`scanned_rows`, `matched_rows`, or `memory_bytes`).
+        kind: &'static str,
+        /// The configured bound.
+        limit: usize,
+        /// The observed count or approximate byte footprint when stopped.
+        observed: usize,
+        /// Actionable guidance for narrowing the query or raising the bound.
+        hint: String,
+    },
 }
 
 impl fmt::Display for StoreError {
@@ -69,6 +80,15 @@ impl fmt::Display for StoreError {
             Self::InvalidTag(tag) => write!(
                 f,
                 "'{tag}' is not a valid name (letters, digits, '_', '-', '.'; up to 128 characters)"
+            ),
+            Self::LimitExceeded {
+                kind,
+                limit,
+                observed,
+                hint,
+            } => write!(
+                f,
+                "query exceeded {kind} limit ({observed} > {limit}): {hint}"
             ),
         }
     }

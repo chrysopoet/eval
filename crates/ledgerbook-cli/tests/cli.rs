@@ -5162,3 +5162,144 @@ fn compare_paired_refuses_fewer_than_six_differing_pairs() {
     assert_eq!(code(&refused), Some(2), "{}", stdout(&refused));
     assert_eq!(json_of(&stderr(&refused))["error"]["code"], "usage");
 }
+
+#[test]
+fn query_bounds_fail_loudly_with_actionable_hint_and_selection_reports_scan_stats() {
+    let store = Store::new("bounds-and-diagnostics");
+    for i in 0..12 {
+        let group = format!("g{i}");
+        let cond = format!("bucket={}", if i % 3 == 0 { "hot" } else { "cold" });
+        let run = format!(
+            r#"{{"measurement":"scale","group":"{group}","observations":[{{"name":"wall_time","kind":"number","value":{v},"unit":"ms","better":"lower"}},{{"name":"completed","kind":"flag","value":true}}]}}"#,
+            v = i as f64 + 1.0
+        );
+        let rec = store.run(&["record", "--condition", &cond], &run);
+        assert_eq!(code(&rec), Some(0), "{}", stderr(&rec));
+    }
+
+    // list --json surfaces scanned, matched, and truncated counts.
+    let listed = store.run(
+        &[
+            "--json",
+            "list",
+            "--measurement",
+            "scale",
+            "--condition",
+            "bucket=hot",
+            "--limit",
+            "2",
+        ],
+        "",
+    );
+    assert_eq!(code(&listed), Some(0), "{}", stderr(&listed));
+    let listed_json = json_of(&stdout(&listed));
+    assert_eq!(listed_json["truncated"], true);
+    assert_eq!(listed_json["matched"], 2);
+    assert!(listed_json["scanned"].as_u64().unwrap() > 2);
+
+    // summary --selection reports scanned vs matched in both JSON and text output.
+    let summary_json = store.run(
+        &[
+            "--json",
+            "summary",
+            "--measurement",
+            "scale",
+            "--condition",
+            "bucket=hot",
+            "--selection",
+        ],
+        "",
+    );
+    assert_eq!(code(&summary_json), Some(0), "{}", stderr(&summary_json));
+    let sel = &json_of(&stdout(&summary_json))["selection"];
+    assert_eq!(sel["scanned"], 12);
+    assert_eq!(sel["matched"], 4);
+    assert_eq!(sel["selected"], 4);
+    assert_eq!(sel["truncated"], false);
+
+    let summary_text = store.run(
+        &[
+            "summary",
+            "--measurement",
+            "scale",
+            "--condition",
+            "bucket=hot",
+            "--selection",
+        ],
+        "",
+    );
+    assert_eq!(code(&summary_text), Some(0), "{}", stderr(&summary_text));
+    assert!(
+        stdout(&summary_text).contains("scanned=12 matched=4 selected=4 truncated=false"),
+        "{}",
+        stdout(&summary_text)
+    );
+
+    // report --selection also streams and surfaces scanned vs matched counts.
+    let report_json = store.run(
+        &[
+            "--json",
+            "report",
+            "--measurement",
+            "scale",
+            "--observation",
+            "wall_time",
+            "--condition",
+            "bucket=hot",
+            "--selection",
+        ],
+        "",
+    );
+    assert_eq!(code(&report_json), Some(0), "{}", stderr(&report_json));
+    let rsel = &json_of(&stdout(&report_json))["selection"];
+    assert_eq!(rsel["scanned"], 12);
+    assert_eq!(rsel["matched"], 4);
+    assert_eq!(rsel["truncated"], false);
+
+    // Exceeding --max-scan-rows fails with exit 2, code query_limit_exceeded, and an actionable hint.
+    let row_bounded = store.run(
+        &[
+            "--json",
+            "--max-scan-rows",
+            "5",
+            "summary",
+            "--measurement",
+            "scale",
+        ],
+        "",
+    );
+    assert_eq!(code(&row_bounded), Some(2), "{}", stdout(&row_bounded));
+    let row_err = json_of(&stderr(&row_bounded));
+    assert_eq!(row_err["error"]["code"], "query_limit_exceeded");
+    assert!(
+        row_err["error"]["recovery"]
+            .as_str()
+            .unwrap()
+            .contains("--max-scan-rows"),
+        "{row_err}"
+    );
+
+    // Exceeding --max-memory on high-cardinality overview/summary fails loudly with hint.
+    let mem_bounded = store.run(
+        &[
+            "--json",
+            "--max-memory",
+            "256",
+            "measurement",
+            "list",
+            "--measurement",
+            "scale",
+        ],
+        "",
+    );
+    assert_eq!(code(&mem_bounded), Some(2), "{}", stdout(&mem_bounded));
+    let mem_err = json_of(&stderr(&mem_bounded));
+    assert_eq!(mem_err["error"]["code"], "query_limit_exceeded");
+    assert!(
+        mem_err["error"]["recovery"]
+            .as_str()
+            .unwrap()
+            .contains("--max-memory"),
+        "{mem_err}"
+    );
+}

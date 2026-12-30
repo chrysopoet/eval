@@ -25,6 +25,7 @@
                 "store_unreachable",
                 "store_corrupt",
                 "store_schema_unsupported",
+                "query_limit_exceeded",
                 "invalid_name",
                 "no_observations",
                 "duplicate_observation",
@@ -731,6 +732,10 @@
         "include_failed": {
           "type": "boolean"
         },
+        "matched": {
+          "minimum": 0,
+          "type": "integer"
+        },
         "measurement": {
           "type": "string"
         },
@@ -746,9 +751,16 @@
           },
           "type": "array"
         },
+        "scanned": {
+          "minimum": 0,
+          "type": "integer"
+        },
         "selected": {
           "minimum": 0,
           "type": "integer"
+        },
+        "truncated": {
+          "type": "boolean"
         },
         "without_tags": {
           "items": {
@@ -765,6 +777,9 @@
         "conditions",
         "without_tags",
         "include_failed",
+        "scanned",
+        "matched",
+        "truncated",
         "selected",
         "groups",
         "coverage",
@@ -1214,6 +1229,24 @@
           "repeatable": false,
           "required": false,
           "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-scan-rows",
+          "help": "Maximum candidate rows a read command may scan before refusing (0 for unlimited)",
+          "id": "max_scan_rows",
+          "repeatable": false,
+          "required": false,
+          "type": "integer"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-memory",
+          "help": "Maximum approximate memory a read command may retain, such as 256MiB or 64KiB (0 for unlimited)",
+          "id": "max_memory",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
         }
       ],
       "constraints": [
@@ -1323,6 +1356,24 @@
           "repeatable": false,
           "required": false,
           "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-scan-rows",
+          "help": "Maximum candidate rows a read command may scan before refusing (0 for unlimited)",
+          "id": "max_scan_rows",
+          "repeatable": false,
+          "required": false,
+          "type": "integer"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-memory",
+          "help": "Maximum approximate memory a read command may retain, such as 256MiB or 64KiB (0 for unlimited)",
+          "id": "max_memory",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
         }
       ],
       "constraints": [],
@@ -1415,6 +1466,24 @@
           "repeatable": false,
           "required": false,
           "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-scan-rows",
+          "help": "Maximum candidate rows a read command may scan before refusing (0 for unlimited)",
+          "id": "max_scan_rows",
+          "repeatable": false,
+          "required": false,
+          "type": "integer"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-memory",
+          "help": "Maximum approximate memory a read command may retain, such as 256MiB or 64KiB (0 for unlimited)",
+          "id": "max_memory",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
         }
       ],
       "constraints": [],
@@ -1471,6 +1540,24 @@
           "repeatable": false,
           "required": false,
           "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-scan-rows",
+          "help": "Maximum candidate rows a read command may scan before refusing (0 for unlimited)",
+          "id": "max_scan_rows",
+          "repeatable": false,
+          "required": false,
+          "type": "integer"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-memory",
+          "help": "Maximum approximate memory a read command may retain, such as 256MiB or 64KiB (0 for unlimited)",
+          "id": "max_memory",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
         }
       ],
       "constraints": [],
@@ -1599,6 +1686,24 @@
           "repeatable": false,
           "required": false,
           "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-scan-rows",
+          "help": "Maximum candidate rows a read command may scan before refusing (0 for unlimited)",
+          "id": "max_scan_rows",
+          "repeatable": false,
+          "required": false,
+          "type": "integer"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-memory",
+          "help": "Maximum approximate memory a read command may retain, such as 256MiB or 64KiB (0 for unlimited)",
+          "id": "max_memory",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
         }
       ],
       "constraints": [],
@@ -1693,6 +1798,24 @@
           "repeatable": false,
           "required": false,
           "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-scan-rows",
+          "help": "Maximum candidate rows a read command may scan before refusing (0 for unlimited)",
+          "id": "max_scan_rows",
+          "repeatable": false,
+          "required": false,
+          "type": "integer"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-memory",
+          "help": "Maximum approximate memory a read command may retain, such as 256MiB or 64KiB (0 for unlimited)",
+          "id": "max_memory",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
         }
       ],
       "constraints": [
@@ -1753,6 +1876,24 @@
           "repeatable": false,
           "required": false,
           "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-scan-rows",
+          "help": "Maximum candidate rows a read command may scan before refusing (0 for unlimited)",
+          "id": "max_scan_rows",
+          "repeatable": false,
+          "required": false,
+          "type": "integer"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-memory",
+          "help": "Maximum approximate memory a read command may retain, such as 256MiB or 64KiB (0 for unlimited)",
+          "id": "max_memory",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
         }
       ],
       "constraints": [],
@@ -1791,6 +1932,24 @@
           "repeatable": false,
           "required": false,
           "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-scan-rows",
+          "help": "Maximum candidate rows a read command may scan before refusing (0 for unlimited)",
+          "id": "max_scan_rows",
+          "repeatable": false,
+          "required": false,
+          "type": "integer"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-memory",
+          "help": "Maximum approximate memory a read command may retain, such as 256MiB or 64KiB (0 for unlimited)",
+          "id": "max_memory",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
         }
       ],
       "constraints": [],
@@ -1838,6 +1997,24 @@
           "repeatable": false,
           "required": false,
           "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-scan-rows",
+          "help": "Maximum candidate rows a read command may scan before refusing (0 for unlimited)",
+          "id": "max_scan_rows",
+          "repeatable": false,
+          "required": false,
+          "type": "integer"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-memory",
+          "help": "Maximum approximate memory a read command may retain, such as 256MiB or 64KiB (0 for unlimited)",
+          "id": "max_memory",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
         }
       ],
       "constraints": [],
@@ -1894,6 +2071,24 @@
           "repeatable": false,
           "required": false,
           "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-scan-rows",
+          "help": "Maximum candidate rows a read command may scan before refusing (0 for unlimited)",
+          "id": "max_scan_rows",
+          "repeatable": false,
+          "required": false,
+          "type": "integer"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-memory",
+          "help": "Maximum approximate memory a read command may retain, such as 256MiB or 64KiB (0 for unlimited)",
+          "id": "max_memory",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
         }
       ],
       "constraints": [],
@@ -1959,6 +2154,24 @@
           "repeatable": false,
           "required": false,
           "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-scan-rows",
+          "help": "Maximum candidate rows a read command may scan before refusing (0 for unlimited)",
+          "id": "max_scan_rows",
+          "repeatable": false,
+          "required": false,
+          "type": "integer"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-memory",
+          "help": "Maximum approximate memory a read command may retain, such as 256MiB or 64KiB (0 for unlimited)",
+          "id": "max_memory",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
         }
       ],
       "constraints": [],
@@ -2018,6 +2231,24 @@
           "repeatable": false,
           "required": false,
           "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-scan-rows",
+          "help": "Maximum candidate rows a read command may scan before refusing (0 for unlimited)",
+          "id": "max_scan_rows",
+          "repeatable": false,
+          "required": false,
+          "type": "integer"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-memory",
+          "help": "Maximum approximate memory a read command may retain, such as 256MiB or 64KiB (0 for unlimited)",
+          "id": "max_memory",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
         }
       ],
       "constraints": [],
@@ -2057,6 +2288,24 @@
           "repeatable": false,
           "required": false,
           "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-scan-rows",
+          "help": "Maximum candidate rows a read command may scan before refusing (0 for unlimited)",
+          "id": "max_scan_rows",
+          "repeatable": false,
+          "required": false,
+          "type": "integer"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-memory",
+          "help": "Maximum approximate memory a read command may retain, such as 256MiB or 64KiB (0 for unlimited)",
+          "id": "max_memory",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
         }
       ],
       "constraints": [],
@@ -2212,6 +2461,24 @@
           "repeatable": false,
           "required": false,
           "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-scan-rows",
+          "help": "Maximum candidate rows a read command may scan before refusing (0 for unlimited)",
+          "id": "max_scan_rows",
+          "repeatable": false,
+          "required": false,
+          "type": "integer"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-memory",
+          "help": "Maximum approximate memory a read command may retain, such as 256MiB or 64KiB (0 for unlimited)",
+          "id": "max_memory",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
         }
       ],
       "constraints": [
@@ -2317,6 +2584,24 @@
           "repeatable": false,
           "required": false,
           "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-scan-rows",
+          "help": "Maximum candidate rows a read command may scan before refusing (0 for unlimited)",
+          "id": "max_scan_rows",
+          "repeatable": false,
+          "required": false,
+          "type": "integer"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-memory",
+          "help": "Maximum approximate memory a read command may retain, such as 256MiB or 64KiB (0 for unlimited)",
+          "id": "max_memory",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
         }
       ],
       "constraints": [
@@ -3851,11 +4136,21 @@
     "list": {
       "additionalProperties": false,
       "properties": {
+        "matched": {
+          "description": "Matching runs returned in this listing.",
+          "minimum": 0,
+          "type": "integer"
+        },
         "runs": {
           "items": {
             "$ref": "#/$defs/run"
           },
           "type": "array"
+        },
+        "scanned": {
+          "description": "Candidate rows examined by the store before client-side condition filtering.",
+          "minimum": 0,
+          "type": "integer"
         },
         "truncated": {
           "description": "True when more runs matched than are listed: the oldest were left out. Pass --limit or --all.",
@@ -3864,7 +4159,9 @@
       },
       "required": [
         "runs",
-        "truncated"
+        "truncated",
+        "scanned",
+        "matched"
       ],
       "type": "object"
     },

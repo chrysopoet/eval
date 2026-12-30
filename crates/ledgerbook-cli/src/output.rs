@@ -5,6 +5,7 @@ use std::fmt::Write;
 
 use ledgerbook::domain::{Direction, Observation, Run, RunId, Value};
 use ledgerbook::overview::MeasurementOverview;
+use ledgerbook::store::ScanStats;
 use ledgerbook::summary::{
     FlagComparison, GroupComparison, GroupSummary, Side, SpreadComparison, SIGNIFICANCE,
 };
@@ -40,11 +41,11 @@ fn with_tags(run: &Run, tags: &std::collections::BTreeSet<String>) -> Json {
     value
 }
 
-/// The runs listed, with their tags (in JSON mode), and whether more matched than are shown.
+/// The runs listed, with their tags (in JSON mode), and scan/truncation diagnostics.
 pub fn runs(
     runs: &[Run],
     tags: Option<&[std::collections::BTreeSet<String>]>,
-    truncated: bool,
+    stats: ScanStats,
 ) -> Answer {
     let mut text = String::new();
     for run in runs {
@@ -69,7 +70,12 @@ pub fn runs(
                 .zip(tags)
                 .map(|(run, tags)| with_tags(run, tags))
                 .collect();
-            json!({ "runs": all, "truncated": truncated })
+            json!({
+                "runs": all,
+                "truncated": stats.truncated,
+                "scanned": stats.scanned,
+                "matched": stats.matched
+            })
         }
         None => Json::Null,
     };

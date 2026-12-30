@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::domain::{Direction, Kind, Run, RunId, Value};
 use crate::error::{LookupError, StoreError};
-use crate::store::{Filter, ReadStore};
+use crate::store::{Filter, ReadStore, ScanLimits, ScanStats};
 use crate::workflow::BATCH;
 
 /// A batch within the filtered measurement.
@@ -64,17 +64,39 @@ pub fn describe<S: ReadStore + ?Sized>(
     store: &S,
     filter: &Filter,
 ) -> Result<Vec<MeasurementOverview>, StoreError> {
+    let (overviews, _) = describe_with_stats(store, filter, ScanLimits::default())?;
+    Ok(overviews)
+}
+
+/// Like [`describe`], while enforcing `limits` (row and retained-memory guardrails) and returning
+/// [`ScanStats`].
+pub fn describe_with_stats<S: ReadStore + ?Sized>(
+    store: &S,
+    filter: &Filter,
+    limits: ScanLimits,
+) -> Result<(Vec<MeasurementOverview>, ScanStats), StoreError> {
     let mut found: BTreeMap<String, Building> = BTreeMap::new();
-    store.scan(filter, &mut |run| {
-        found
-            .entry(run.data.measurement.clone())
-            .or_insert_with(|| Building::new(run))
-            .add(run);
+    let mut retained_bytes = 0usize;
+    let stats = store.scan_with_stats(filter, limits, &mut |run| {
+        let delta = if let Some(building) = found.get_mut(&run.data.measurement) {
+            building.add(run)
+        } else {
+            let mut building = Building::new(run);
+            let added = std::mem::size_of::<String>()
+                + run.data.measurement.len()
+                + std::mem::size_of::<Building>()
+                + building.add(run);
+            found.insert(run.data.measurement.clone(), building);
+            added
+        };
+        retained_bytes = retained_bytes.saturating_add(delta);
+        limits.check_memory(retained_bytes)
     })?;
-    Ok(found
+    let overviews = found
         .into_iter()
         .map(|(measurement, building)| building.finish(measurement))
-        .collect())
+        .collect();
+    Ok((overviews, stats))
 }
 
 /// Checks that `measurement`, and `observation` when given, are names the store holds: a run of the
@@ -137,25 +159,33 @@ impl Building {
         }
     }
 
-    fn add(&mut self, run: &Run) {
+    fn add(&mut self, run: &Run) -> usize {
+        let mut added = 0usize;
         let data = &run.data;
         self.runs += 1;
         self.first = self.first.min(data.recorded_at_ms);
         self.last = self.last.max(data.recorded_at_ms);
         if let Some(group) = &data.group {
             if !self.groups.contains(group) {
+                added += std::mem::size_of::<String>() + group.len();
                 self.groups.insert(group.clone());
             }
         }
         if let Some(batch) = data.conditions.get(BATCH) {
-            let entry = self
-                .batches
-                .entry(batch.clone())
-                .or_insert_with(|| BatchOverview {
-                    id: batch.clone(),
-                    first_recorded_ms: data.recorded_at_ms,
-                    runs: 0,
-                });
+            let entry = if let Some(entry) = self.batches.get_mut(batch) {
+                entry
+            } else {
+                added += std::mem::size_of::<String>()
+                    + batch.len() * 2
+                    + std::mem::size_of::<BatchOverview>();
+                self.batches
+                    .entry(batch.clone())
+                    .or_insert_with(|| BatchOverview {
+                        id: batch.clone(),
+                        first_recorded_ms: data.recorded_at_ms,
+                        runs: 0,
+                    })
+            };
             entry.runs += 1;
             entry.first_recorded_ms = entry.first_recorded_ms.min(data.recorded_at_ms);
             // The rule of `latest_batch`: the newest by time, then by id.
@@ -179,15 +209,21 @@ impl Building {
                 o.name == observation.name && o.kind == kind && o.unit == unit && o.better == better
             }) {
                 Some(known) => known.runs += 1,
-                None => self.observations.push(ObservationOverview {
-                    name: observation.name.clone(),
-                    kind,
-                    unit,
-                    better,
-                    runs: 1,
-                }),
+                None => {
+                    added += std::mem::size_of::<ObservationOverview>()
+                        + observation.name.len()
+                        + unit.as_ref().map_or(0, String::len);
+                    self.observations.push(ObservationOverview {
+                        name: observation.name.clone(),
+                        kind,
+                        unit,
+                        better,
+                        runs: 1,
+                    });
+                }
             }
         }
+        added
     }
 
     fn finish(self, measurement: String) -> MeasurementOverview {
