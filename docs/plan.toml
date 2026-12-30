@@ -73,18 +73,6 @@ acceptance = "ledgerbook-http tests pass including draining a >10 MiB response w
 evidence = ["crates/ledgerbook-http/src/lib.rs constructs a fresh ureq::Agent inside Instant::now() on every call (including 10 Hz readiness polling), buffers the full body with read_to_vec() (hitting ureq's 10 MiB limit just to discard it), flattens all errors to ErrorKind::Other, and cannot cancel long spec HTTP requests on Ctrl-C."]
 
 [[item]]
-id = "chrysopoet/ledgerbook/background-jobs-reliability"
-horizon = "next"
-title = "Close background job handoff, log-flush, entropy, tail, and listing bugs"
-delivers = ["chrysopoet/ledgerbook/fd5h/c7"]
-category = "reliability"
-impact = "high"
-effort = "medium"
-design = "Check locks in strict lifecycle order (launch -> live -> done) in jobs::metadata and align output::job_line with job.state; flush final stdout/stderr before worker.finish() and preserve original Result errors; reap/terminate timed-out children and clean up unpublished job records on failed launch; set 0o600 permissions on job logs and metadata on Unix and clean up .pending files on publish failure; pass --cell={name} to workers; mix nanos and pid with a 64-bit finalizer in jobs::new_batch so bits 48..63 vary across sub-ms launches; fix jobs::tail offset check, UTF-8 continuation skipping, and SeekFrom::End; defer .live/.launch/.done/.batch I/O in jobs::list until after truncate(limit).\n"
-acceptance = "Tests verify lifecycle lock ordering, flushed log visibility before .done, failed/timed-out launch cleanup, distinct sub-millisecond batch suffixes, tail handling of repeated lines and multibyte UTF-8 at the 8 KiB boundary, cell names starting with '-', and O(limit) lock/file reads in jobs::list."
-evidence = ["jobs::metadata checks .live before .launch (false interrupted race during handoff); main.rs writes .done before flushing final output to the job log; jobs::start leaves phantom interrupted records and an unkilled child on handoff timeout and omits 0o600 permissions; jobs::new_batch entropy does not reach the top 16 bits used by batch_candidate; jobs::tail checks starts_with on content and can split UTF-8; jobs::list reads and locks every historical job before truncating to 10."]
-
-[[item]]
 id = "chrysopoet/ledgerbook/agent-schema-and-diagnostics"
 horizon = "next"
 title = "Align ledgerbook schema with behavior and make spec, runner, and CLI errors actionable"
