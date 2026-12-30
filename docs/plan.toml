@@ -10,18 +10,6 @@ adr = "chrysopoet/ledgerbook/fd5h"
 # ---- next
 
 [[item]]
-id = "chrysopoet/ledgerbook/restructure-core-and-sqlite-types"
-horizon = "next"
-title = "Restructure core analytics modules and separate read-only vs writable SqliteStore types"
-delivers = ["chrysopoet/ledgerbook/fd5h/c12"]
-category = "architecture"
-impact = "high"
-effort = "medium"
-design = "Split ledgerbook::summary into internal modules (stats, aggregate, checks) while keeping public re-exports intact and sharing pure statistical helpers with pairing; centralize Run::is_failed() and Run::group_key() on ledgerbook::domain::Run; split SqliteStore into distinct read-only (InspectStore or SqliteStore<ReadOnly>) and read-write handles so write methods cannot be called on inspected stores at compile time; add a side-effect-free locate_existing_store() helper in ledgerbook-sqlite::workspace to remove triple workroom lookups in ledgerbook-cli.\n"
-acceptance = "All existing crate dependency rules in crates/ledgerbook-cli/tests/architecture.rs and public API tests pass; no duplicate failed(run) or group_key implementations remain across crates; calling insert/delete/tag on an inspect() handle is rejected at compile time; inspection_file performs one workroom lookup."
-evidence = ["crates/ledgerbook/src/summary.rs is 2,231 lines mixing math, streaming aggregation, and CLI checks; failed(run) is duplicated across 5 Rust files plus SQL and group_key fallback across 3 files; SqliteStore::inspect() returns mutable SqliteStore so write calls fail only at runtime; ledgerbook-cli duplicates workroom path assembly because workspace.rs has no read-only locator."]
-
-[[item]]
 id = "chrysopoet/ledgerbook/restructure-spec-and-runner-modules"
 horizon = "next"
 title = "Decompose monolithic ledgerbook-spec and ledgerbook-runner crates into stage-oriented modules"
