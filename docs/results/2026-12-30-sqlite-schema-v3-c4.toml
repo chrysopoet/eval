@@ -1,0 +1,6 @@
+id = "2026-12-30-sqlite-schema-v3-c4"
+date = "2026-12-30"
+rev = "feat/harden-ledgerbook"
+claim = "chrysopoet/ledgerbook/sqlite-schema-v3/c4"
+check = "test crates/ledgerbook-sqlite/src/lib.rs::explain_query_plan_confirms_v3_indexes_condition_entries_batches_and_no_raw_reads"
+status = "pass"

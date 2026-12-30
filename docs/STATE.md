@@ -3,7 +3,7 @@
 Stage: incubating.
 
 ## Goals
-- `chrysopoet/ledgerbook/harden-ledgerbook`: Harden Ledgerbook reliability, efficiency, structure, and ergonomics (0/14 gates)
+- `chrysopoet/ledgerbook/harden-ledgerbook`: Harden Ledgerbook reliability, efficiency, structure, and ergonomics (14/14 gates)
 
 ## Architecture
 - `chrysopoet/ledgerbook/bdbx` [product]: ledgerbook: a product for measurements — ### The product
@@ -18,10 +18,7 @@ Stage: incubating.
 - `chrysopoet/ledgerbook/q367` [data]: Reconcile numeric stream observations by model step — Accept numeric stream events in the core. Give each generation a dense ordinal within its attempt. Count the first nonempty fragment including
 - `chrysopoet/ledgerbook/zptg` [quality]: Quantify uncertainty in the difference between two pass rates — Report the 95% independent Newcombe interval for B minus A in percentage points. Combine opposing Wilson score distances by quadrature without continuity correction. The library...
 - `chrysopoet/ledgerbook/fd5h` [quality]: Harden Ledgerbook reliability, efficiency, structure, and ergonomics — Keep the single-file, serverless SQLite architecture (ADR `bdbx`) and `0o600` workspace privacy model (ADR `tgwx`), and execute hardening in ordered, verified stages:
-
-## Plan
-- Ready: chrysopoet/ledgerbook/sqlite-concurrency-and-permissions, chrysopoet/ledgerbook/runner-service-and-spec-correctness, chrysopoet/ledgerbook/http-client-timing-and-streaming, chrysopoet/ledgerbook/background-jobs-reliability, chrysopoet/ledgerbook/stats-correctness-and-hot-paths, chrysopoet/ledgerbook/agent-schema-and-diagnostics, chrysopoet/ledgerbook/cli-ergonomics-and-output-hygiene, chrysopoet/ledgerbook/dev-deps-ci-and-test-hygiene, chrysopoet/ledgerbook/restructure-core-and-sqlite-types, chrysopoet/ledgerbook/restructure-spec-and-runner-modules, chrysopoet/ledgerbook/restructure-cli-dispatch-render-and-tests
-- Blocked: chrysopoet/ledgerbook/sqlite-indexes-and-query-pushdown, chrysopoet/ledgerbook/query-bounds-snapshots-and-scan-diagnostics, chrysopoet/ledgerbook/sqlite-schema-v3-restructure-and-migration
+- `chrysopoet/ledgerbook/sqlite-schema-v3` [data]: SQLite schema v3 layout and transactional v2-to-v3 migration — Schema version 3 (`PRAGMA user_version = 3`) organizes `ledgerbook-sqlite` into source tables and rebuildable derived tables:
 
 ## Open Questions
 - Q2, Q3, Q5, Q6, Q7, Q8
