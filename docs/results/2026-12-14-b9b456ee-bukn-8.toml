@@ -1,0 +1,5 @@
+date = "2026-12-14"
+rev = "b9b456ee1c896ae7fbcee4cf66cffb932b3785d6"
+claim = "chrysopoet/ledgerbook/j3at/c8"
+check = "test crates/ledgerbook-cli/tests/cli.rs::a_group_whose_every_run_failed_is_listed_and_not_compared"
+status = "pass"

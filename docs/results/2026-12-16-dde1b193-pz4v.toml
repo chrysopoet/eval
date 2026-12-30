@@ -1,18 +1,5 @@
-commit = "dde1b1938e8102799fdbc0dbf84943bb890a4930"
-date = 2026-12-16
-
-[[result]]
+date = "2026-12-16"
+rev = "dde1b1938e8102799fdbc0dbf84943bb890a4930"
+claim = "chrysopoet/ledgerbook/3e7w/c1"
 check = "test crates/ledgerbook/src/pairing.rs::every_difference_one_sided_gives_the_exact_probability"
-verdict = "pass"
-
-[[result]]
-check = "test crates/ledgerbook-cli/tests/cli.rs::compare_paired_tests_the_differences_of_the_pairs_and_names_the_better_group"
-verdict = "pass"
-
-[[result]]
-check = "test crates/ledgerbook-cli/tests/cli.rs::compare_paired_requirement_is_an_exit_code"
-verdict = "pass"
-
-[[result]]
-check = "test crates/ledgerbook-cli/tests/cli.rs::compare_paired_json_has_the_schema_shape"
-verdict = "pass"
+status = "pass"

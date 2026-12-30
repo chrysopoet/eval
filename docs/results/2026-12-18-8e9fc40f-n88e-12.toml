@@ -1,0 +1,5 @@
+date = "2026-12-18"
+rev = "8e9fc40ff486f638518922fee7a7a7b7ccd99f50"
+claim = "chrysopoet/ledgerbook/dz8c/c14"
+check = "test crates/ledgerbook-spec/src/lib.rs::an_equals_value_must_be_of_the_entrys_kind_and_is_checked_against_the_output"
+status = "pass"

@@ -1,0 +1,5 @@
+date = "2026-12-18"
+rev = "a0ecfd10437c355799fd3d9835dfd6117520e683"
+claim = "chrysopoet/ledgerbook/uehp/c7"
+check = "test crates/ledgerbook-cli/tests/cli.rs::spec_run_records_every_recorded_run_and_no_warm_up_run"
+status = "pass"

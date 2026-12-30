@@ -1,4 +1,28 @@
-# ADR chrysopoet/ledgerbook/bdbx: ledgerbook: a product for measurements
++++
+id = "chrysopoet/ledgerbook/bdbx"
+area = "product"
+
+[[claim]]
+id = "c1"
+text = "A store file with a newer schema version is refused and left unchanged"
+check = "test crates/ledgerbook-sqlite/src/lib.rs::a_newer_schema_is_refused_not_changed"
+
+[[claim]]
+id = "c2"
+text = "The SQLite store passes the same store contract as the in-memory store"
+check = "test crates/ledgerbook-sqlite/src/lib.rs::the_sqlite_store_passes_the_store_contract"
+
+[[claim]]
+id = "c3"
+text = "Each crate depends only on the crates it is allowed"
+check = "test crates/ledgerbook-cli/tests/architecture.rs::every_ledgerbook_crate_depends_only_on_its_allowed_crates"
+
+[[claim]]
+id = "c4"
+text = "A product uses ledgerbook through the libraries only, and finds, runs and reads a store"
+check = "test crates/ledgerbook-consumer/tests/consumer.rs::a_product_finds_the_store_of_its_project_runs_a_spec_and_reads_the_results"
++++
+# ledgerbook: a product for measurements
 
 ## Context
 
@@ -14,7 +38,7 @@ organisation 0007-product-development.md says new functionality is a product tha
 
 Other products are meant to use ledgerbook, through its runner and store. The product principles say a product must be usable by another without a shim, and that a command is an adapter that holds no logic another caller would need.
 
-## Decision
+## Current State
 
 ### The product
 

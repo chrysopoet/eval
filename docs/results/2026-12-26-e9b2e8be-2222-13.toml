@@ -1,0 +1,5 @@
+date = "2026-12-26"
+rev = "e9b2e8be7df3c81fbce14b016db54828dd312e50"
+claim = "chrysopoet/ledgerbook/j3at/c12"
+check = "test crates/ledgerbook/src/summary.rs::text_is_counted_largest_first_then_by_text"
+status = "pass"

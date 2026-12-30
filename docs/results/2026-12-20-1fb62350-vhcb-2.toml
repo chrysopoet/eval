@@ -1,0 +1,5 @@
+date = "2026-12-20"
+rev = "1fb623509f866ab830d8e06d50beb668f49d4208"
+claim = "chrysopoet/ledgerbook/yufv/c17"
+check = "test crates/ledgerbook-cli/tests/cli.rs::status_lists_the_jobs_newest_first_at_most_ten_unless_all"
+status = "pass"

@@ -1,0 +1,5 @@
+date = "2026-12-26"
+rev = "51dc9bf0fefed9de9b5e68b2b7f8cd62525f1d2b"
+claim = "chrysopoet/ledgerbook/23x5/c10"
+check = "test crates/ledgerbook-runner/src/lib.rs::a_predicted_number_is_converted_to_the_memory_unit_of_what_it_predicts"
+status = "pass"

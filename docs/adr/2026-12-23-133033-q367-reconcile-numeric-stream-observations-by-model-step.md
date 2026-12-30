@@ -1,4 +1,19 @@
-# ADR chrysopoet/ledgerbook/q367: Reconcile numeric stream observations by model step
++++
+id = "chrysopoet/ledgerbook/q367"
+area = "data"
+needs = ["chrysopoet/ledgerbook/bdbx"]
+
+[[claim]]
+id = "c1"
+text = "A stream preserves elapsed time, first output, counter basis and absent readings through cancellation."
+check = "test crates/ledgerbook-consumer/tests/prompt.rs::observe_stream"
+
+[[claim]]
+id = "c2"
+text = "A numeric attempt reconciles step totals separately from operations and exposes gaps and contradictions."
+check = "test crates/ledgerbook-consumer/tests/prompt.rs::reconcile_steps"
++++
+# Reconcile numeric stream observations by model step
 
 ## Context
 
@@ -7,7 +22,7 @@ first output. One generation can produce several tool calls, no tool calls
 or an interrupted response. Providers may count either all prompt tokens
 or just the newly evaluated portion.
 
-## Decision
+## Current State
 
 Accept numeric stream events in the core. Give each generation a dense
 ordinal within its attempt. Count the first nonempty fragment including

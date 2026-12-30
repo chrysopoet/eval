@@ -1,0 +1,5 @@
+date = "2026-12-27"
+rev = "7cf22f554e1dd04449ea2d6552aa23b23b899c2a"
+claim = "chrysopoet/ledgerbook/dz8c/c16"
+check = "test crates/ledgerbook-runner/src/lib.rs::with_output_none_a_command_that_exits_1_does_not_pass_and_names_its_exit_code"
+status = "pass"

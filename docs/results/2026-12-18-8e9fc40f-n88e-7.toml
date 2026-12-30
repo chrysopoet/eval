@@ -1,0 +1,5 @@
+date = "2026-12-18"
+rev = "8e9fc40ff486f638518922fee7a7a7b7ccd99f50"
+claim = "chrysopoet/ledgerbook/dz8c/c7"
+check = "test crates/ledgerbook-runner/src/lib.rs::each_cell_runs_its_warmup_then_its_repeats_and_only_the_repeats_are_recorded"
+status = "pass"

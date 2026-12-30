@@ -1,0 +1,5 @@
+date = "2026-12-26"
+rev = "e9b2e8be7df3c81fbce14b016db54828dd312e50"
+claim = "chrysopoet/ledgerbook/j3at/c24"
+check = "test crates/ledgerbook-cli/tests/cli.rs::summary_requiring_one_value_exits_0_only_when_every_run_gave_the_same_value"
+status = "pass"

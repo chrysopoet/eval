@@ -1,6 +1,0 @@
-area = "quality"
-
-[[claim]]
-id = "c1"
-text = "Reference examples including zero and perfect rates match published interval calculations within a stated tolerance."
-check = "test crates/ledgerbook-consumer/tests/interval.rs::reference_intervals"

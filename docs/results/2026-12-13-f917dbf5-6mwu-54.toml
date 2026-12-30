@@ -1,0 +1,5 @@
+date = "2026-12-13"
+rev = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+claim = "chrysopoet/ledgerbook/bdbx/c4"
+check = "test crates/ledgerbook-consumer/tests/consumer.rs::a_product_finds_the_store_of_its_project_runs_a_spec_and_reads_the_results"
+status = "pass"

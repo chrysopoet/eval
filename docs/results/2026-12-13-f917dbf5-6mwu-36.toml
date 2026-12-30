@@ -1,0 +1,5 @@
+date = "2026-12-13"
+rev = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+claim = "chrysopoet/ledgerbook/23x5/c13"
+check = "test crates/ledgerbook-runner/src/lib.rs::the_footprint_of_a_service_is_recorded_with_a_run_lifetime_when_the_port_gives_it"
+status = "pass"
