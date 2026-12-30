@@ -11,13 +11,17 @@ pub use workspace::{locate_store, WorkspaceStore, FILE_NAME, PRODUCT};
 use std::collections::BTreeSet;
 use std::fmt::Display;
 use std::path::Path;
+use std::time::Duration;
 
-use ledgerbook::domain::{Run, RunData, RunId};
+use ledgerbook::domain::{check_name, Run, RunData, RunId};
 use ledgerbook::error::StoreError;
 use ledgerbook::store::{Filter, RunStore};
 use ledgerbook_json as json;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, ErrorCode, OptionalExtension, TransactionBehavior};
 use serde_json::Value as Json;
+
+/// Wait up to five seconds when another reader or writer holds a SQLite lock.
+const BUSY_TIMEOUT: Duration = Duration::from_millis(5_000);
 
 /// The schema this build reads and writes. A newer file is refused, never changed. Version 2 adds the
 /// table of tags (ADR yufv); a file of version 1 is upgraded in place, and keeps every run.
@@ -44,17 +48,29 @@ const SCHEMA: &str = "
 
 const COLUMNS: &str = "id, measurement, grp, recorded_at_ms, conditions, observations, raw";
 
-/// A file that ledgerbook creates is readable by its owner only (ADR tgwx), on systems that have
-/// such a mode. A file that already existed keeps its mode: it is not ledgerbook's to change.
+/// Create a new store file atomically with mode `0o600` (ADR tgwx) on Unix before SQLite opens it.
+/// An existing file is untouched so its permissions stay intact.
 #[cfg(unix)]
-fn make_private(path: &Path) -> Result<(), StoreError> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-        .map_err(|error| StoreError::Unreachable(error.to_string()))
+fn create_private_if_missing(path: &Path) -> Result<(), StoreError> {
+    use std::fs::OpenOptions;
+    use std::os::unix::fs::OpenOptionsExt;
+    match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+    {
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(StoreError::Unreachable(format!(
+            "{}: {error}",
+            path.display()
+        ))),
+    }
 }
 
 #[cfg(not(unix))]
-fn make_private(_: &Path) -> Result<(), StoreError> {
+fn create_private_if_missing(_: &Path) -> Result<(), StoreError> {
     Ok(())
 }
 
@@ -107,10 +123,16 @@ impl SqliteStore {
     pub fn inspect(path: &Path) -> Result<Self, StoreError> {
         let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|e| StoreError::Unreachable(format!("{}: {e}", path.display())))?;
+        conn.busy_timeout(BUSY_TIMEOUT).map_err(unreachable)?;
         conn.execute_batch("BEGIN").map_err(unreachable)?;
         let found: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
-            .map_err(unreachable)?;
+            .map_err(classify_sqlite_error)?;
+        if found < 0 {
+            return Err(StoreError::CorruptData(format!(
+                "invalid schema version {found}"
+            )));
+        }
         if found != SCHEMA_VERSION {
             return Err(StoreError::UnsupportedSchema {
                 found,
@@ -118,9 +140,9 @@ impl SqliteStore {
             });
         }
         conn.prepare(&format!("SELECT {COLUMNS} FROM runs LIMIT 0"))
-            .map_err(corrupt)?;
+            .map_err(classify_sqlite_error)?;
         conn.prepare("SELECT run_id, tag FROM tags LIMIT 0")
-            .map_err(corrupt)?;
+            .map_err(classify_sqlite_error)?;
         Ok(Self { conn })
     }
 
@@ -131,7 +153,7 @@ impl SqliteStore {
             "SELECT count(*), coalesce(sum(EXISTS(SELECT 1 FROM json_each(runs.observations) o
             WHERE json_extract(o.value,'$.name')='completed' AND json_extract(o.value,'$.kind')='flag'
             AND json_type(o.value,'$.value')='false')),0) FROM runs WHERE json_extract(conditions,'$.batch')=?1",
-            [id],|row|Ok((row.get(0)?,row.get(1)?))).map_err(corrupt)?;
+            [id],|row|Ok((row.get(0)?,row.get(1)?))).map_err(classify_sqlite_error)?;
         Ok((total - failed, failed))
     }
 
@@ -143,28 +165,32 @@ impl SqliteStore {
                 [id],
                 |row| row.get(0),
             )
-            .map_err(unreachable)
+            .map_err(classify_sqlite_error)
     }
 
     /// Opens the file, creating it and its schema when it does not exist.
     pub fn open(path: &Path) -> Result<Self, StoreError> {
-        let is_new = !path.exists();
-        let store = Self::with_connection(Connection::open(path).map_err(unreachable)?)?;
-        if is_new {
-            make_private(path)?;
-        }
-        Ok(store)
+        create_private_if_missing(path)?;
+        let conn = Connection::open(path).map_err(unreachable)?;
+        Self::with_connection(conn, true)
     }
 
     /// A store that lives in memory and is gone when it is dropped. For tests.
     pub fn in_memory() -> Result<Self, StoreError> {
-        Self::with_connection(Connection::open_in_memory().map_err(unreachable)?)
+        let conn = Connection::open_in_memory().map_err(unreachable)?;
+        Self::with_connection(conn, false)
     }
 
-    fn with_connection(conn: Connection) -> Result<Self, StoreError> {
+    fn with_connection(mut conn: Connection, is_file: bool) -> Result<Self, StoreError> {
+        conn.busy_timeout(BUSY_TIMEOUT).map_err(unreachable)?;
         let found: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
-            .map_err(unreachable)?;
+            .map_err(classify_sqlite_error)?;
+        if found < 0 {
+            return Err(StoreError::CorruptData(format!(
+                "invalid schema version {found}"
+            )));
+        }
         if found > SCHEMA_VERSION {
             return Err(StoreError::UnsupportedSchema {
                 found,
@@ -173,16 +199,58 @@ impl SqliteStore {
         }
         conn.pragma_update(None, "foreign_keys", true)
             .map_err(unreachable)?;
-        let transaction = conn.unchecked_transaction().map_err(unreachable)?;
+        if is_file {
+            conn.pragma_update(None, "synchronous", "NORMAL")
+                .map_err(unreachable)?;
+            let journal_mode: String = conn
+                .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+                .map_err(unreachable)?;
+            if !journal_mode.eq_ignore_ascii_case("wal") {
+                conn.pragma_update(None, "journal_mode", "WAL")
+                    .map_err(unreachable)?;
+            }
+        }
+        if found == SCHEMA_VERSION && has_required_schema(&conn)? {
+            return Ok(Self { conn });
+        }
+        let transaction = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(unreachable)?;
         transaction.execute_batch(SCHEMA).map_err(unreachable)?;
         transaction
             .prepare(&format!("SELECT {COLUMNS} FROM runs LIMIT 0"))
-            .map_err(corrupt)?;
+            .map_err(classify_sqlite_error)?;
+        transaction
+            .prepare("SELECT run_id, tag FROM tags LIMIT 0")
+            .map_err(classify_sqlite_error)?;
+        transaction
+            .prepare("SELECT id FROM reserved_batches LIMIT 0")
+            .map_err(classify_sqlite_error)?;
         transaction
             .pragma_update(None, "user_version", SCHEMA_VERSION)
             .map_err(unreachable)?;
         transaction.commit().map_err(unreachable)?;
         Ok(Self { conn })
+    }
+
+    fn write_tx<T>(
+        &mut self,
+        work: impl FnOnce(&Connection) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        if self.conn.is_autocommit() {
+            let tx = self
+                .conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(unreachable)?;
+            let value = work(&tx)?;
+            tx.commit().map_err(unreachable)?;
+            Ok(value)
+        } else {
+            let tx = self.conn.savepoint().map_err(unreachable)?;
+            let value = work(&tx)?;
+            tx.commit().map_err(unreachable)?;
+            Ok(value)
+        }
     }
 }
 
@@ -276,6 +344,48 @@ fn unreachable(error: rusqlite::Error) -> StoreError {
     StoreError::Unreachable(error.to_string())
 }
 
+fn is_transient_or_io(error: &rusqlite::Error) -> bool {
+    matches!(
+        error,
+        rusqlite::Error::SqliteFailure(err, _)
+            if matches!(
+                err.code,
+                ErrorCode::DatabaseBusy
+                    | ErrorCode::DatabaseLocked
+                    | ErrorCode::DiskFull
+                    | ErrorCode::SystemIoFailure
+                    | ErrorCode::CannotOpen
+                    | ErrorCode::ReadOnly
+                    | ErrorCode::PermissionDenied
+                    | ErrorCode::OperationInterrupted
+                    | ErrorCode::OutOfMemory
+            )
+    )
+}
+
+fn classify_sqlite_error(error: rusqlite::Error) -> StoreError {
+    if is_transient_or_io(&error) {
+        unreachable(error)
+    } else {
+        corrupt(error)
+    }
+}
+
+fn has_required_schema(conn: &Connection) -> Result<bool, StoreError> {
+    for sql in [
+        format!("SELECT {COLUMNS} FROM runs LIMIT 0"),
+        "SELECT run_id, tag FROM tags LIMIT 0".into(),
+        "SELECT id FROM reserved_batches LIMIT 0".into(),
+    ] {
+        match conn.prepare(&sql) {
+            Ok(_) => {}
+            Err(error) if is_transient_or_io(&error) => return Err(unreachable(error)),
+            Err(_) => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
 impl RunStore for SqliteStore {
     /// Stores the run as given. Callers record through `ledgerbook::store::record`, which validates it.
     fn insert(&mut self, data: RunData) -> Result<RunId, StoreError> {
@@ -345,49 +455,50 @@ impl RunStore for SqliteStore {
     }
 
     fn delete(&mut self, ids: &[RunId]) -> Result<usize, StoreError> {
-        let tx = self.conn.savepoint().map_err(unreachable)?;
-        check_all(&tx, ids)?;
-        let mut removed = 0;
-        for id in ids {
-            tx.execute("DELETE FROM tags WHERE run_id = ?1", params![id.0])
-                .map_err(unreachable)?;
-            removed += tx
-                .execute("DELETE FROM runs WHERE id = ?1", params![id.0])
-                .map_err(unreachable)?;
-        }
-        tx.commit().map_err(unreachable)?;
-        Ok(removed)
+        self.write_tx(|tx| {
+            check_all(tx, ids)?;
+            let mut removed = 0;
+            for id in ids {
+                tx.execute("DELETE FROM tags WHERE run_id = ?1", params![id.0])
+                    .map_err(unreachable)?;
+                removed += tx
+                    .execute("DELETE FROM runs WHERE id = ?1", params![id.0])
+                    .map_err(unreachable)?;
+            }
+            Ok(removed)
+        })
     }
 
     fn tag(&mut self, ids: &[RunId], tag: &str) -> Result<usize, StoreError> {
-        let tx = self.conn.savepoint().map_err(unreachable)?;
-        check_all(&tx, ids)?;
-        let mut added = 0;
-        for id in ids {
-            added += tx
-                .execute(
-                    "INSERT OR IGNORE INTO tags (run_id, tag) VALUES (?1, ?2)",
-                    params![id.0, tag],
-                )
-                .map_err(unreachable)?;
-        }
-        tx.commit().map_err(unreachable)?;
-        Ok(added)
+        check_name(tag).map_err(|_| StoreError::InvalidTag(tag.to_string()))?;
+        self.write_tx(|tx| {
+            check_all(tx, ids)?;
+            let mut added = 0;
+            for id in ids {
+                added += tx
+                    .execute(
+                        "INSERT OR IGNORE INTO tags (run_id, tag) VALUES (?1, ?2)",
+                        params![id.0, tag],
+                    )
+                    .map_err(unreachable)?;
+            }
+            Ok(added)
+        })
     }
 
     fn untag(&mut self, ids: &[RunId], tag: &str) -> Result<usize, StoreError> {
-        let tx = self.conn.savepoint().map_err(unreachable)?;
-        let mut taken = 0;
-        for id in ids {
-            taken += tx
-                .execute(
-                    "DELETE FROM tags WHERE run_id = ?1 AND tag = ?2",
-                    params![id.0, tag],
-                )
-                .map_err(unreachable)?;
-        }
-        tx.commit().map_err(unreachable)?;
-        Ok(taken)
+        self.write_tx(|tx| {
+            let mut taken = 0;
+            for id in ids {
+                taken += tx
+                    .execute(
+                        "DELETE FROM tags WHERE run_id = ?1 AND tag = ?2",
+                        params![id.0, tag],
+                    )
+                    .map_err(unreachable)?;
+            }
+            Ok(taken)
+        })
     }
 
     fn tags_of(&self, id: RunId) -> Result<BTreeSet<String>, StoreError> {
@@ -698,5 +809,181 @@ mod tests {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
         drop(SqliteStore::open(&path).unwrap());
         assert_eq!(mode(&path), 0o644);
+    }
+
+    #[test]
+    fn file_stores_enable_wal_normal_sync_and_busy_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pragmas.db");
+        let store = SqliteStore::open(&path).unwrap();
+        let journal: String = store
+            .conn
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .unwrap();
+        let sync: i64 = store
+            .conn
+            .query_row("PRAGMA synchronous", [], |r| r.get(0))
+            .unwrap();
+        let timeout: i64 = store
+            .conn
+            .query_row("PRAGMA busy_timeout", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(journal.to_ascii_lowercase(), "wal");
+        assert_eq!(sync, 1, "synchronous = NORMAL");
+        assert_eq!(timeout, BUSY_TIMEOUT.as_millis() as i64);
+
+        let reader = SqliteStore::inspect(&path).unwrap();
+        let inspect_timeout: i64 = reader
+            .conn
+            .query_row("PRAGMA busy_timeout", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(inspect_timeout, BUSY_TIMEOUT.as_millis() as i64);
+    }
+
+    #[test]
+    fn opening_up_to_date_store_skips_writes_even_under_active_inspect() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("noop-open.db");
+        {
+            let mut store = SqliteStore::open(&path).unwrap();
+            store
+                .insert(ledgerbook_testkit::number_run("m", Some("a"), 1.0))
+                .unwrap();
+        }
+        let reader = SqliteStore::inspect(&path).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let reopened = SqliteStore::open(&path).unwrap();
+        assert_eq!(reopened.list(&Filter::default()).unwrap().len(), 1);
+        assert_eq!(reader.list(&Filter::default()).unwrap().len(), 1);
+        drop(reopened);
+        assert_eq!(before, std::fs::read(&path).unwrap());
+    }
+
+    #[test]
+    fn negative_user_version_is_refused_as_corrupt() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("neg-version.db");
+        Connection::open(&path)
+            .unwrap()
+            .pragma_update(None, "user_version", -1)
+            .unwrap();
+        assert!(matches!(
+            SqliteStore::open(&path),
+            Err(StoreError::CorruptData(_))
+        ));
+        assert!(matches!(
+            SqliteStore::inspect(&path),
+            Err(StoreError::CorruptData(_))
+        ));
+    }
+
+    #[test]
+    fn schema_v2_missing_reserved_batches_is_repaired_on_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missing-reserved.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE runs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, measurement TEXT NOT NULL, grp TEXT,
+                    recorded_at_ms INTEGER NOT NULL, conditions TEXT NOT NULL,
+                    observations TEXT NOT NULL, raw TEXT);
+                 CREATE TABLE tags (
+                    run_id INTEGER NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+                    tag TEXT NOT NULL, PRIMARY KEY (run_id, tag));
+                 PRAGMA user_version = 2;",
+            )
+            .unwrap();
+        }
+        let mut store = SqliteStore::open(&path).unwrap();
+        let candidate = ledgerbook::workflow::new_batch(100, 1);
+        assert!(store.reserve_batch(100, &candidate).is_ok());
+    }
+
+    #[test]
+    fn batch_queries_distinguish_corrupt_json_from_busy_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("classify.db");
+        let mut store = SqliteStore::open(&path).unwrap();
+        let id = store
+            .insert(ledgerbook_testkit::number_run("m", Some("a"), 1.0))
+            .unwrap();
+        store
+            .conn
+            .execute(
+                "UPDATE runs SET conditions = '{broken' WHERE id = ?1",
+                [id.0],
+            )
+            .unwrap();
+        assert!(matches!(
+            store.batch_counts("b1"),
+            Err(StoreError::CorruptData(_))
+        ));
+        assert!(matches!(
+            store.contains_batch("b1"),
+            Err(StoreError::CorruptData(_))
+        ));
+
+        let busy_err = rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+            Some("database is locked".into()),
+        );
+        assert!(matches!(
+            classify_sqlite_error(busy_err),
+            StoreError::Unreachable(_)
+        ));
+    }
+
+    #[test]
+    fn concurrent_inspect_readers_and_writers_succeed_without_busy() {
+        use std::sync::{Arc, Barrier};
+        let dir = tempfile::tempdir().unwrap();
+        let path = Arc::new(dir.path().join("contention.db"));
+        {
+            let mut store = SqliteStore::open(&path).unwrap();
+            for i in 0..5 {
+                let mut run = ledgerbook_testkit::number_run("m", Some("g"), i as f64);
+                run.conditions.insert("batch".into(), "seed".into());
+                store.insert(run).unwrap();
+            }
+        }
+        let threads = 6;
+        let barrier = Arc::new(Barrier::new(threads));
+        let mut handles = Vec::new();
+        for worker in 0..threads {
+            let path = Arc::clone(&path);
+            let barrier = Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                if worker % 2 == 0 {
+                    for _ in 0..20 {
+                        let reader = SqliteStore::inspect(&path).unwrap();
+                        let listed = reader.list(&Filter::default()).unwrap();
+                        assert!(!listed.is_empty());
+                        let _ = reader.batch_counts("seed").unwrap();
+                        let _ = reader.contains_batch("seed").unwrap();
+                    }
+                } else {
+                    for iter in 0..15 {
+                        let mut store = SqliteStore::open(&path).unwrap();
+                        let mut run = ledgerbook_testkit::number_run(
+                            "m",
+                            Some("w"),
+                            (worker * 100 + iter) as f64,
+                        );
+                        run.conditions.insert("batch".into(), format!("b-{worker}"));
+                        let id = store.insert(run).unwrap();
+                        store.tag(&[id], "checked").unwrap();
+                        store.untag(&[id], "checked").unwrap();
+                        if iter % 3 == 0 {
+                            store.delete(&[id]).unwrap();
+                        }
+                    }
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
     }
 }

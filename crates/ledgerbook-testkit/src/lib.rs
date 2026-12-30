@@ -96,6 +96,7 @@ impl RunStore for InMemoryStore {
     }
 
     fn tag(&mut self, ids: &[RunId], tag: &str) -> Result<usize, StoreError> {
+        ledgerbook::domain::check_name(tag).map_err(|_| StoreError::InvalidTag(tag.to_string()))?;
         self.check_all(ids)?;
         Ok(ids
             .iter()
@@ -331,6 +332,17 @@ pub fn run_store_contract<S: RunStore>(store: &mut S) {
         "an unknown id tags nothing"
     );
     assert!(!store.tags_of(id_a).expect("tags").contains("x"));
+    assert_eq!(
+        store.tag(&[id_a], "has space"),
+        Err(StoreError::InvalidTag("has space".into())),
+        "an invalid tag name is refused"
+    );
+    assert_eq!(
+        store.tag(&[id_a], ""),
+        Err(StoreError::InvalidTag(String::new())),
+        "an empty tag name is refused"
+    );
+    assert!(store.tags_of(id_a).expect("tags").contains("excluded"));
 
     // Removal takes the runs and their tags; an unknown id removes nothing.
     assert_eq!(

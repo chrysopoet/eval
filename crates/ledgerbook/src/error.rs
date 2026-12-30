@@ -49,6 +49,8 @@ pub enum StoreError {
         /// The newest schema version this build reads.
         supported: i64,
     },
+    /// The tag name breaks the naming rules.
+    InvalidTag(String),
 }
 
 impl fmt::Display for StoreError {
@@ -63,6 +65,10 @@ impl fmt::Display for StoreError {
             Self::UnsupportedSchema { found, supported } => write!(
                 f,
                 "the store was written by a newer version (schema {found}); this version reads schema {supported}"
+            ),
+            Self::InvalidTag(tag) => write!(
+                f,
+                "'{tag}' is not a valid name (letters, digits, '_', '-', '.'; up to 128 characters)"
             ),
         }
     }

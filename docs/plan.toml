@@ -133,18 +133,6 @@ acceptance = "CLI tests verify parse_bound with passes/hour, tok/s, %, and 1e re
 evidence = ["parse_bound rejects real units like passes/hour, tok/s, and % while accepting '1e'; compare advertises --group then rejects it; real result checks chain 3-5 summary calls because --require-median-at-most and --group are single-valued; text output leaks Rust Debug/JSON syntax in mutation --dry-run, selection, spec check, and verdict and labels arbitrary flag observations as completed=X/Y."]
 
 [[item]]
-id = "chrysopoet/ledgerbook/dev-deps-ci-and-test-hygiene"
-horizon = "next"
-title = "Cut jsonschema dev-dependency bloat, align CI with workspace deps, and harden tests"
-delivers = ["chrysopoet/ledgerbook/fd5h/c11"]
-category = "efficiency"
-impact = "medium"
-effort = "small"
-design = "Move jsonschema to [workspace.dependencies] with default-features = false (keeping only offline validation features) across ledgerbook-cli, ledgerbook-json, and ledgerbook-spec; align .github/workflows/ci.yml checkouts with Cargo.toml (either remove unused sibling clones or explicitly activate patch config when testing siblings) and add Rust build caching; replace the 8! = 40,320 permutation test in workflow.rs with the equivalent C(8,4) = 70 splits; migrate the 18 manual std::env::temp_dir() tests to tempfile.\n"
-acceptance = "cargo tree --edges dev no longer includes reqwest, tokio, hyper, or ring; cargo test passes cleanly with no leftover ledgerbook-* files in temp_dir(); CI workflow matches Cargo.toml resolution and caches target artifacts."
-evidence = ["jsonschema = \"0.64\" default features pull reqwest, tokio, hyper, ring, icu_*, and wasm-bindgen into offline schema tests (compiling both ring and aws-lc-sys); .github/workflows/ci.yml clones 3 sibling repos ignored by pinned Git tags and lacks build caching; workflow.rs enumerates 40,320 permutations; 18 tests leak manual temp_dir() files and WAL sidecars."]
-
-[[item]]
 id = "chrysopoet/ledgerbook/restructure-core-and-sqlite-types"
 horizon = "next"
 title = "Restructure core analytics modules and separate read-only vs writable SqliteStore types"
@@ -179,3 +167,8 @@ effort = "medium"
 design = "Split command handlers into cmd/{spec,query,record,status,mutate}.rs sharing a QueryContext for store opening, batch resolution, and empty-result explanation; replace eager Answer { text, json } with typed command results and lazy render/{text,json,markdown}.rs writers streaming JSON directly to stdout; derive schema.rs command flags and closed enum lists from clap and shared enum tables; split tests/cli.rs into per-command integration test targets (spec, compare, summary, jobs, mutation, store) sharing a small common/mod.rs helper for parallel compilation and faster targeted runs.\n"
 acceptance = "All CLI, schema snapshot, documentation, process-group, and architecture tests pass; JSON commands never allocate formatted text output (and vice versa); schema tests verify zero drift against clap and verdict enums; per-command test targets run independently in parallel."
 evidence = ["crates/ledgerbook-cli/src/main.rs has a 450-line run() match, output.rs (1,038 lines) eagerly builds both text and JSON for every command, schema.rs duplicates clap/verdict metadata and drifts, and crates/ledgerbook-cli/tests/cli.rs is a single 5,134-line file with 127 subprocess tests."]
+
+# ---- later
+
+# ---- inbox
+
