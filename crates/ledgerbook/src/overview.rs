@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::domain::{Direction, Kind, Run, RunId, Value};
 use crate::error::{LookupError, StoreError};
-use crate::store::{Filter, RunStore};
+use crate::store::{Filter, ReadStore};
 use crate::workflow::BATCH;
 
 /// A batch within the filtered measurement.
@@ -59,8 +59,8 @@ pub struct ObservationOverview {
 }
 
 /// What the runs that match `filter` hold, one entry per measurement, sorted by name. The runs are
-/// read one at a time ([`RunStore::scan`]), so the memory held is the overview's.
-pub fn describe<S: RunStore + ?Sized>(
+/// read one at a time ([`ReadStore::scan`]), so the memory held is the overview's.
+pub fn describe<S: ReadStore + ?Sized>(
     store: &S,
     filter: &Filter,
 ) -> Result<Vec<MeasurementOverview>, StoreError> {
@@ -80,7 +80,7 @@ pub fn describe<S: RunStore + ?Sized>(
 /// Checks that `measurement`, and `observation` when given, are names the store holds: a run of the
 /// whole store has the measurement, and a run of the measurement has the observation. A caller asks
 /// when an answer came back empty, to tell a wrong name from filters that left no run.
-pub fn check_names<S: RunStore + ?Sized>(
+pub fn check_names<S: ReadStore + ?Sized>(
     store: &S,
     measurement: &str,
     observation: Option<&str>,
@@ -207,10 +207,7 @@ mod tests {
     /// A store of runs held in a list; `list` applies the filter, without tags or a limit.
     struct Runs(Vec<Run>);
 
-    impl RunStore for Runs {
-        fn insert(&mut self, _: RunData) -> Result<RunId, StoreError> {
-            unreachable!()
-        }
+    impl ReadStore for Runs {
         fn get(&self, id: RunId) -> Result<Run, StoreError> {
             Err(StoreError::NotFound(id))
         }
@@ -221,15 +218,6 @@ mod tests {
                 .filter(|r| filter.matches(r))
                 .cloned()
                 .collect())
-        }
-        fn delete(&mut self, _: &[RunId]) -> Result<usize, StoreError> {
-            unreachable!()
-        }
-        fn tag(&mut self, _: &[RunId], _: &str) -> Result<usize, StoreError> {
-            unreachable!()
-        }
-        fn untag(&mut self, _: &[RunId], _: &str) -> Result<usize, StoreError> {
-            unreachable!()
         }
         fn tags_of(&self, _: RunId) -> Result<BTreeSet<String>, StoreError> {
             Ok(BTreeSet::new())

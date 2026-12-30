@@ -37,6 +37,55 @@ pub fn locate_store<R: Registry, D: Directories>(
     })
 }
 
+/// Finds and holds an existing workspace store without creating missing product directories or
+/// database files. Returns `Ok(Ok(store))` when the store file exists, or `Ok(Err(expected_path))`
+/// when the workspace exists but has no store file yet.
+pub fn locate_existing_store<R: Registry, D: Directories>(
+    room: &Workroom<R, D>,
+    dir: &Path,
+) -> Result<Result<WorkspaceStore<R::Hold>, PathBuf>, workroom::Error> {
+    let workspace = room.locate(dir)?;
+    let expected = room
+        .show(workspace.name.as_str())?
+        .folder
+        .join(PRODUCT)
+        .join(FILE_NAME);
+    if !expected.is_file() {
+        return Ok(Err(expected));
+    }
+    let product = Product::parse(PRODUCT)?;
+    match room.hold(&workspace.name, &product) {
+        Ok(hold) => {
+            if expected.is_file() {
+                Ok(Ok(WorkspaceStore {
+                    file: expected,
+                    hold,
+                }))
+            } else {
+                Ok(Err(expected))
+            }
+        }
+        Err(workroom::Error::NoSuchWorkspace(_)) => {
+            // The workspace was renamed concurrently between locate and hold; retry once.
+            let workspace = room.locate(dir)?;
+            let expected = room
+                .show(workspace.name.as_str())?
+                .folder
+                .join(PRODUCT)
+                .join(FILE_NAME);
+            if !expected.is_file() {
+                return Ok(Err(expected));
+            }
+            let hold = room.hold(&workspace.name, &product)?;
+            Ok(Ok(WorkspaceStore {
+                file: expected,
+                hold,
+            }))
+        }
+        Err(error) => Err(error),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -59,6 +108,16 @@ mod tests {
         );
         room.create("anvil", &base.join("home/project"), false)
             .unwrap();
+        // Existing-only lookup has no side effects before a database file is created.
+        let missing = locate_existing_store(&room, &place.working_dir)
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(
+            missing,
+            base.join("home/.chrysopoet/workspaces/anvil/ledgerbook/ledgerbook.db")
+        );
+        assert!(!missing.parent().unwrap().exists());
+
         let store = locate_store(&room, &place.working_dir).unwrap();
         assert_eq!(
             store.file,
@@ -69,7 +128,18 @@ mod tests {
             room.delete("anvil"),
             Err(workroom::Error::InUse { .. })
         ));
+        // Once the file exists, locate_existing_store acquires a hold and returns it.
+        fs::write(&store.file, b"").unwrap();
         drop(store);
+        let existing = locate_existing_store(&room, &place.working_dir)
+            .unwrap()
+            .unwrap();
+        assert_eq!(existing.file, missing);
+        assert!(matches!(
+            room.delete("anvil"),
+            Err(workroom::Error::InUse { .. })
+        ));
+        drop(existing);
         room.delete("anvil").unwrap();
     }
 }

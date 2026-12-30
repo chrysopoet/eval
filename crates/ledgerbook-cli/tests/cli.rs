@@ -3108,7 +3108,7 @@ fn predictions_are_not_compared_with_numbers() {
 }
 
 mod list_limit {
-    use ledgerbook::store::{record, RunStore};
+    use ledgerbook::store::record;
     use ledgerbook_sqlite::SqliteStore;
     use ledgerbook_testkit::number_run;
 

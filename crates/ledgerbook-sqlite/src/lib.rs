@@ -6,16 +6,17 @@
 
 mod workspace;
 
-pub use workspace::{locate_store, WorkspaceStore, FILE_NAME, PRODUCT};
+pub use workspace::{locate_existing_store, locate_store, WorkspaceStore, FILE_NAME, PRODUCT};
 
 use std::collections::BTreeSet;
 use std::fmt::Display;
+use std::marker::PhantomData;
 use std::path::Path;
 use std::time::Duration;
 
 use ledgerbook::domain::{check_name, Run, RunData, RunId};
 use ledgerbook::error::StoreError;
-use ledgerbook::store::{Filter, RunStore};
+use ledgerbook::store::{Filter, ReadStore, RunStore};
 use ledgerbook_json as json;
 use rusqlite::{params, Connection, ErrorCode, OptionalExtension, TransactionBehavior};
 use serde_json::Value as Json;
@@ -74,12 +75,36 @@ fn create_private_if_missing(_: &Path) -> Result<(), StoreError> {
     Ok(())
 }
 
-/// A store in one SQLite file.
-pub struct SqliteStore {
+/// Marker for a read-write [`SqliteStore`].
+pub struct ReadWrite;
+
+/// Marker for a read-only [`SqliteStore`] opened via [`SqliteStore::inspect`].
+pub struct ReadOnly;
+
+/// A read-only snapshot store opened via [`SqliteStore::inspect`].
+///
+/// Write operations are unavailable at compile time:
+///
+/// ```compile_fail
+/// use std::path::Path;
+/// use ledgerbook::store::RunStore;
+/// use ledgerbook_sqlite::SqliteStore;
+///
+/// fn cannot_write(path: &Path) {
+///     let mut store = SqliteStore::inspect(path).unwrap();
+///     let _ = store.delete(&[]);
+/// }
+/// ```
+pub type InspectStore = SqliteStore<ReadOnly>;
+
+/// A store in one SQLite file. Defaults to [`ReadWrite`]; [`SqliteStore::inspect`] returns
+/// [`InspectStore`] (`SqliteStore<ReadOnly>`), which exposes only read operations.
+pub struct SqliteStore<M = ReadWrite> {
     conn: Connection,
+    _mode: PhantomData<M>,
 }
 
-impl SqliteStore {
+impl SqliteStore<ReadWrite> {
     /// Recheck a preview and publish the selected changes with no intervening writer.
     /// The connection is consumed so a refusal or unwind rolls back on close.
     pub fn reviewed_write<T, E: From<StoreError>>(
@@ -116,56 +141,6 @@ impl SqliteStore {
         Err(StoreError::Unreachable(
             "no batch identifiers left in this UTC second".into(),
         ))
-    }
-
-    /// Open an existing store without initialization, migration or permission changes.
-    /// One read transaction pins all subsequent queries to the same snapshot.
-    pub fn inspect(path: &Path) -> Result<Self, StoreError> {
-        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(|e| StoreError::Unreachable(format!("{}: {e}", path.display())))?;
-        conn.busy_timeout(BUSY_TIMEOUT).map_err(unreachable)?;
-        conn.execute_batch("BEGIN").map_err(unreachable)?;
-        let found: i64 = conn
-            .query_row("PRAGMA user_version", [], |row| row.get(0))
-            .map_err(classify_sqlite_error)?;
-        if found < 0 {
-            return Err(StoreError::CorruptData(format!(
-                "invalid schema version {found}"
-            )));
-        }
-        if found != SCHEMA_VERSION {
-            return Err(StoreError::UnsupportedSchema {
-                found,
-                supported: SCHEMA_VERSION,
-            });
-        }
-        conn.prepare(&format!("SELECT {COLUMNS} FROM runs LIMIT 0"))
-            .map_err(classify_sqlite_error)?;
-        conn.prepare("SELECT run_id, tag FROM tags LIMIT 0")
-            .map_err(classify_sqlite_error)?;
-        Ok(Self { conn })
-    }
-
-    /// Count a job without materializing its observations, tags or raw output.
-    /// Like the ordinary summary, only an explicit false flag marks a failure.
-    pub fn batch_counts(&self, id: &str) -> Result<(usize, usize), StoreError> {
-        let (total,failed):(usize,usize)=self.conn.query_row(
-            "SELECT count(*), coalesce(sum(EXISTS(SELECT 1 FROM json_each(runs.observations) o
-            WHERE json_extract(o.value,'$.name')='completed' AND json_extract(o.value,'$.kind')='flag'
-            AND json_type(o.value,'$.value')='false')),0) FROM runs WHERE json_extract(conditions,'$.batch')=?1",
-            [id],|row|Ok((row.get(0)?,row.get(1)?))).map_err(classify_sqlite_error)?;
-        Ok((total - failed, failed))
-    }
-
-    /// Look up an exact batch identifier without loading observations or raw data.
-    pub fn contains_batch(&self, id: &str) -> Result<bool, StoreError> {
-        self.conn
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM runs WHERE json_extract(conditions,'$.batch')=?1)",
-                [id],
-                |row| row.get(0),
-            )
-            .map_err(classify_sqlite_error)
     }
 
     /// Opens the file, creating it and its schema when it does not exist.
@@ -211,7 +186,10 @@ impl SqliteStore {
             }
         }
         if found == SCHEMA_VERSION && has_required_schema(&conn)? {
-            return Ok(Self { conn });
+            return Ok(Self {
+                conn,
+                _mode: PhantomData,
+            });
         }
         let transaction = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -230,7 +208,10 @@ impl SqliteStore {
             .pragma_update(None, "user_version", SCHEMA_VERSION)
             .map_err(unreachable)?;
         transaction.commit().map_err(unreachable)?;
-        Ok(Self { conn })
+        Ok(Self {
+            conn,
+            _mode: PhantomData,
+        })
     }
 
     fn write_tx<T>(
@@ -254,7 +235,82 @@ impl SqliteStore {
     }
 }
 
-impl SqliteStore {
+impl SqliteStore<ReadOnly> {
+    /// Open an existing store without initialization, migration or permission changes.
+    /// One read transaction pins all subsequent queries to the same snapshot.
+    pub fn inspect(path: &Path) -> Result<InspectStore, StoreError> {
+        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|e| StoreError::Unreachable(format!("{}: {e}", path.display())))?;
+        conn.busy_timeout(BUSY_TIMEOUT).map_err(unreachable)?;
+        conn.execute_batch("BEGIN").map_err(unreachable)?;
+        let found: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .map_err(classify_sqlite_error)?;
+        if found < 0 {
+            return Err(StoreError::CorruptData(format!(
+                "invalid schema version {found}"
+            )));
+        }
+        if found != SCHEMA_VERSION {
+            return Err(StoreError::UnsupportedSchema {
+                found,
+                supported: SCHEMA_VERSION,
+            });
+        }
+        conn.prepare(&format!("SELECT {COLUMNS} FROM runs LIMIT 0"))
+            .map_err(classify_sqlite_error)?;
+        conn.prepare("SELECT run_id, tag FROM tags LIMIT 0")
+            .map_err(classify_sqlite_error)?;
+        Ok(Self {
+            conn,
+            _mode: PhantomData,
+        })
+    }
+}
+
+impl<M> SqliteStore<M> {
+    /// Count a job without materializing its observations, tags or raw output.
+    /// Like the ordinary summary, only an explicit false flag marks a failure.
+    pub fn batch_counts(&self, id: &str) -> Result<(usize, usize), StoreError> {
+        let (total,failed):(usize,usize)=self.conn.query_row(
+            "SELECT count(*), coalesce(sum(EXISTS(SELECT 1 FROM json_each(runs.observations) o
+            WHERE json_extract(o.value,'$.name')='completed' AND json_extract(o.value,'$.kind')='flag'
+            AND json_type(o.value,'$.value')='false')),0) FROM runs WHERE json_extract(conditions,'$.batch')=?1",
+            [id],|row|Ok((row.get(0)?,row.get(1)?))).map_err(classify_sqlite_error)?;
+        Ok((total - failed, failed))
+    }
+
+    /// Look up an exact batch identifier without loading observations or raw data.
+    pub fn contains_batch(&self, id: &str) -> Result<bool, StoreError> {
+        self.conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM runs WHERE json_extract(conditions,'$.batch')=?1)",
+                [id],
+                |row| row.get(0),
+            )
+            .map_err(classify_sqlite_error)
+    }
+
+    /// Fetch one run by id. Equivalent to [`ReadStore::get`].
+    pub fn get(&self, id: RunId) -> Result<Run, StoreError> {
+        <Self as ReadStore>::get(self, id)
+    }
+
+    /// List runs matching `filter`, oldest first. Equivalent to [`ReadStore::list`].
+    pub fn list(&self, filter: &Filter) -> Result<Vec<Run>, StoreError> {
+        <Self as ReadStore>::list(self, filter)
+    }
+
+    /// Stream matching runs through `visit`. Equivalent to [`ReadStore::scan`].
+    pub fn scan(&self, filter: &Filter, visit: &mut dyn FnMut(&Run)) -> Result<(), StoreError> {
+        <Self as ReadStore>::scan(self, filter, visit)
+    }
+
+    /// Return the tags on one run. Equivalent to [`ReadStore::tags_of`].
+    pub fn tags_of(&self, id: RunId) -> Result<BTreeSet<String>, StoreError> {
+        <Self as ReadStore>::tags_of(self, id)
+    }
+
     /// Gives each run that matches the filter to `take`, by id, the newest first when `newest_first`,
     /// until `take` returns false. The limit of the filter is the caller's to apply.
     fn each(
@@ -285,6 +341,24 @@ impl SqliteStore {
             }
         }
         Ok(())
+    }
+
+    /// The ids of the runs that carry any of `tags`.
+    fn tagged_with(&self, tags: &[String]) -> Result<BTreeSet<i64>, StoreError> {
+        let mut found = BTreeSet::new();
+        let mut statement = self
+            .conn
+            .prepare("SELECT run_id FROM tags WHERE tag = ?1")
+            .map_err(unreachable)?;
+        for tag in tags {
+            let ids = statement
+                .query_map(params![tag], |row| row.get::<_, i64>(0))
+                .map_err(unreachable)?;
+            for id in ids {
+                found.insert(id.map_err(unreachable)?);
+            }
+        }
+        Ok(found)
     }
 }
 
@@ -386,26 +460,7 @@ fn has_required_schema(conn: &Connection) -> Result<bool, StoreError> {
     Ok(true)
 }
 
-impl RunStore for SqliteStore {
-    /// Stores the run as given. Callers record through `ledgerbook::store::record`, which validates it.
-    fn insert(&mut self, data: RunData) -> Result<RunId, StoreError> {
-        self.conn
-            .execute(
-                "INSERT INTO runs (measurement, grp, recorded_at_ms, conditions, observations, raw)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    data.measurement,
-                    data.group,
-                    data.recorded_at_ms,
-                    json::conditions_to_json(&data.conditions).to_string(),
-                    json::observations_to_json(&data.observations).to_string(),
-                    data.raw,
-                ],
-            )
-            .map_err(unreachable)?;
-        Ok(RunId(self.conn.last_insert_rowid()))
-    }
-
+impl<M> ReadStore for SqliteStore<M> {
     fn get(&self, id: RunId) -> Result<Run, StoreError> {
         let row = self
             .conn
@@ -454,6 +509,41 @@ impl RunStore for SqliteStore {
         })
     }
 
+    fn tags_of(&self, id: RunId) -> Result<BTreeSet<String>, StoreError> {
+        check_all(&self.conn, &[id])?;
+        let mut statement = self
+            .conn
+            .prepare("SELECT tag FROM tags WHERE run_id = ?1 ORDER BY tag")
+            .map_err(unreachable)?;
+        let tags = statement
+            .query_map(params![id.0], |row| row.get::<_, String>(0))
+            .map_err(unreachable)?
+            .collect::<Result<BTreeSet<_>, _>>()
+            .map_err(unreachable)?;
+        Ok(tags)
+    }
+}
+
+impl RunStore for SqliteStore<ReadWrite> {
+    /// Stores the run as given. Callers record through `ledgerbook::store::record`, which validates it.
+    fn insert(&mut self, data: RunData) -> Result<RunId, StoreError> {
+        self.conn
+            .execute(
+                "INSERT INTO runs (measurement, grp, recorded_at_ms, conditions, observations, raw)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    data.measurement,
+                    data.group,
+                    data.recorded_at_ms,
+                    json::conditions_to_json(&data.conditions).to_string(),
+                    json::observations_to_json(&data.observations).to_string(),
+                    data.raw,
+                ],
+            )
+            .map_err(unreachable)?;
+        Ok(RunId(self.conn.last_insert_rowid()))
+    }
+
     fn delete(&mut self, ids: &[RunId]) -> Result<usize, StoreError> {
         self.write_tx(|tx| {
             check_all(tx, ids)?;
@@ -499,40 +589,6 @@ impl RunStore for SqliteStore {
             }
             Ok(taken)
         })
-    }
-
-    fn tags_of(&self, id: RunId) -> Result<BTreeSet<String>, StoreError> {
-        check_all(&self.conn, &[id])?;
-        let mut statement = self
-            .conn
-            .prepare("SELECT tag FROM tags WHERE run_id = ?1 ORDER BY tag")
-            .map_err(unreachable)?;
-        let tags = statement
-            .query_map(params![id.0], |row| row.get::<_, String>(0))
-            .map_err(unreachable)?
-            .collect::<Result<BTreeSet<_>, _>>()
-            .map_err(unreachable)?;
-        Ok(tags)
-    }
-}
-
-impl SqliteStore {
-    /// The ids of the runs that carry any of `tags`.
-    fn tagged_with(&self, tags: &[String]) -> Result<BTreeSet<i64>, StoreError> {
-        let mut found = BTreeSet::new();
-        let mut statement = self
-            .conn
-            .prepare("SELECT run_id FROM tags WHERE tag = ?1")
-            .map_err(unreachable)?;
-        for tag in tags {
-            let ids = statement
-                .query_map(params![tag], |row| row.get::<_, i64>(0))
-                .map_err(unreachable)?;
-            for id in ids {
-                found.insert(id.map_err(unreachable)?);
-            }
-        }
-        Ok(found)
     }
 }
 

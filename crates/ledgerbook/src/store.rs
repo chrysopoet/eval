@@ -5,27 +5,16 @@ use std::collections::BTreeSet;
 use crate::domain::{Conditions, Run, RunData, RunId};
 use crate::error::{RecordError, StoreError};
 
-/// Storage for runs. Runs are never overwritten. Callers record through [`record`], which checks
-/// the run first; `insert` stores what it is given. A run may be removed, and tagged, by an explicit
-/// request (ADR yufv); its tags are kept apart from it, so a run itself never changes.
-pub trait RunStore {
-    /// Stores a run and returns the identity the store gave it. A stored run is never replaced.
-    fn insert(&mut self, data: RunData) -> Result<RunId, StoreError>;
+/// Read-only access to stored runs. Implemented by both read-only inspection handles and full
+/// writable [`RunStore`] implementations.
+pub trait ReadStore {
     /// The run with this id, or `NotFound`.
     fn get(&self, id: RunId) -> Result<Run, StoreError>;
     /// The runs that match the filter, oldest first. With a `limit`, the newest that match.
     fn list(&self, filter: &Filter) -> Result<Vec<Run>, StoreError>;
-    /// Removes the runs with these ids, and their tags, and says how many there were. An id that is
-    /// not there is `NotFound`, and nothing is removed.
-    fn delete(&mut self, ids: &[RunId]) -> Result<usize, StoreError>;
-    /// Puts `tag` on the runs with these ids, and says on how many it was not there before. An id
-    /// that is not there is `NotFound`, and nothing is tagged.
-    fn tag(&mut self, ids: &[RunId], tag: &str) -> Result<usize, StoreError>;
-    /// Takes `tag` off the runs with these ids, and says from how many it was taken.
-    fn untag(&mut self, ids: &[RunId], tag: &str) -> Result<usize, StoreError>;
     /// The tags of the run with this id, in order.
     fn tags_of(&self, id: RunId) -> Result<BTreeSet<String>, StoreError>;
-    /// Calls `visit` with each run that matches the filter, oldest first, as [`RunStore::list`]
+    /// Calls `visit` with each run that matches the filter, oldest first, as [`ReadStore::list`]
     /// would give them, its limit included. A store that can read one run at a time does, so a
     /// caller that keeps less than the runs reads a large store in little memory (ADR yufv). The
     /// default reads `list`.
@@ -35,6 +24,22 @@ pub trait RunStore {
         }
         Ok(())
     }
+}
+
+/// Storage for runs. Runs are never overwritten. Callers record through [`record`], which checks
+/// the run first; `insert` stores what it is given. A run may be removed, and tagged, by an explicit
+/// request (ADR yufv); its tags are kept apart from it, so a run itself never changes.
+pub trait RunStore: ReadStore {
+    /// Stores a run and returns the identity the store gave it. A stored run is never replaced.
+    fn insert(&mut self, data: RunData) -> Result<RunId, StoreError>;
+    /// Removes the runs with these ids, and their tags, and says how many there were. An id that is
+    /// not there is `NotFound`, and nothing is removed.
+    fn delete(&mut self, ids: &[RunId]) -> Result<usize, StoreError>;
+    /// Puts `tag` on the runs with these ids, and says on how many it was not there before. An id
+    /// that is not there is `NotFound`, and nothing is tagged.
+    fn tag(&mut self, ids: &[RunId], tag: &str) -> Result<usize, StoreError>;
+    /// Takes `tag` off the runs with these ids, and says from how many it was taken.
+    fn untag(&mut self, ids: &[RunId], tag: &str) -> Result<usize, StoreError>;
 }
 
 /// Which runs to list. Each set field must match; an unset field matches everything.
@@ -89,15 +94,21 @@ mod tests {
 
     struct Refusing;
 
-    impl RunStore for Refusing {
-        fn insert(&mut self, _: RunData) -> Result<RunId, StoreError> {
-            Err(StoreError::Unreachable("disk full".into()))
-        }
+    impl ReadStore for Refusing {
         fn get(&self, id: RunId) -> Result<Run, StoreError> {
             Err(StoreError::NotFound(id))
         }
         fn list(&self, _: &Filter) -> Result<Vec<Run>, StoreError> {
             Ok(vec![])
+        }
+        fn tags_of(&self, _: RunId) -> Result<BTreeSet<String>, StoreError> {
+            Ok(BTreeSet::new())
+        }
+    }
+
+    impl RunStore for Refusing {
+        fn insert(&mut self, _: RunData) -> Result<RunId, StoreError> {
+            Err(StoreError::Unreachable("disk full".into()))
         }
         fn delete(&mut self, _: &[RunId]) -> Result<usize, StoreError> {
             Ok(0)
@@ -107,9 +118,6 @@ mod tests {
         }
         fn untag(&mut self, _: &[RunId], _: &str) -> Result<usize, StoreError> {
             Ok(0)
-        }
-        fn tags_of(&self, _: RunId) -> Result<BTreeSet<String>, StoreError> {
-            Ok(BTreeSet::new())
         }
     }
 

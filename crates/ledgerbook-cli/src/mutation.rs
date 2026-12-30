@@ -1,7 +1,7 @@
 //! Preview on a read snapshot. Re-resolve the same request under a SQLite write transaction.
 use crate::{
     confirmed, filter_from, inspection_file, output, resolve_batch, Answer, CliError, FilterArgs,
-    NarrowArgs, RunId, RunStore, SqliteStore,
+    NarrowArgs, ReadStore, RunId, RunStore, SqliteStore,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -34,7 +34,7 @@ pub enum Action {
 impl Scope {
     fn selection(
         &self,
-        store: &SqliteStore,
+        store: &impl ReadStore,
         path: &Path,
         action: &Action,
     ) -> Result<(Vec<RunId>, Value), CliError> {

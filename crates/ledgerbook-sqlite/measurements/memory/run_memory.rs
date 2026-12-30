@@ -1,6 +1,6 @@
 //! Synthetic SQLite fixture. One process per Ledgerbook trial.
 use ledgerbook::domain::{Direction, Observation, RunData, Value};
-use ledgerbook::store::{record, Filter, RunStore};
+use ledgerbook::store::{record, Filter};
 use ledgerbook::summary::{summarise, Runs, SummaryScan};
 use ledgerbook_sqlite::SqliteStore;
 use std::path::PathBuf;

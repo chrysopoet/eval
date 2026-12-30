@@ -1993,7 +1993,7 @@ mod tests {
     use std::collections::{BTreeMap, VecDeque};
     use std::sync::{Arc, Mutex};
 
-    use ledgerbook::store::{Filter, RunStore};
+    use ledgerbook::store::Filter;
     use ledgerbook_testkit::InMemoryStore;
     use sequester::{Execution, Reading, ServiceState};
 

@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use crate::{filter_from, Answer, CliError, FilterArgs};
-use ledgerbook::domain::{Run, Value};
+use ledgerbook::domain::{Run, Value, COMPLETED};
 use serde_json::json;
 
 pub struct Selection<'a> {
@@ -26,12 +26,10 @@ impl Selection<'_> {
             groups.entry(group.clone()).or_default();
         }
         for run in self.runs {
-            let group = run
-                .data
-                .group
-                .clone()
-                .unwrap_or_else(|| format!("run {}", run.id.0));
-            groups.entry(group).or_default().push(run);
+            groups
+                .entry(run.group_key().into_owned())
+                .or_default()
+                .push(run);
         }
         let names: BTreeSet<_> = observations.iter().chain(required).collect();
         let strict = !required.is_empty();
@@ -48,18 +46,10 @@ impl Selection<'_> {
                     r.data
                         .observations
                         .iter()
-                        .any(|o| o.name == "completed" && o.value == Value::Flag(true))
+                        .any(|o| o.name == COMPLETED && o.value == Value::Flag(true))
                 })
                 .count();
-            let failed = runs
-                .iter()
-                .filter(|r| {
-                    r.data
-                        .observations
-                        .iter()
-                        .any(|o| o.name == "completed" && o.value == Value::Flag(false))
-                })
-                .count();
+            let failed = runs.iter().filter(|r| r.is_failed()).count();
             let unreported = selected - completed - failed;
             for &name in &names {
                 let mut missing = 0;
@@ -68,12 +58,7 @@ impl Selection<'_> {
                     let values = &run.data.observations;
                     if !values.iter().any(|o| &o.name == name) {
                         missing += 1;
-                    } else if self.include_failed
-                        || name == "completed"
-                        || !values
-                            .iter()
-                            .any(|o| o.name == "completed" && o.value == Value::Flag(false))
-                    {
+                    } else if self.include_failed || name == COMPLETED || !run.is_failed() {
                         usable += 1;
                     }
                 }

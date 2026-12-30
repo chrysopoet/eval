@@ -10,18 +10,6 @@ adr = "chrysopoet/ledgerbook/fd5h"
 # ---- next
 
 [[item]]
-id = "chrysopoet/ledgerbook/sqlite-concurrency-and-permissions"
-horizon = "next"
-title = "Harden SQLite concurrency, skip no-op open writes, and create store files atomically private"
-delivers = ["chrysopoet/ledgerbook/fd5h/c1"]
-category = "reliability"
-impact = "high"
-effort = "medium"
-design = "Configure a non-zero busy_timeout on both open() and inspect(), enable WAL and synchronous = NORMAL on writable file stores, skip the DDL/user_version write transaction when user_version == SCHEMA_VERSION and required tables (including reserved_batches) exist, and use BEGIN IMMEDIATE for migrations and standalone delete/tag/untag (keeping savepoint for nested reviewed_write). Create new Unix store files atomically with OpenOptionsExt::mode(0o600) before Connection::open(). Refuse negative/corrupt user_version, distinguish SQLITE_BUSY/IO from CorruptData in batch_counts and contains_batch, and validate tags in RunStore::tag.\n"
-acceptance = "Concurrent inspect() readers and open()/insert()/delete()/tag() writers succeed without SQLITE_BUSY under contention tests; opening an existing schema v2 store does not dirty the file or fail while inspect() holds a snapshot; newly created Unix store files have mode 0o600 atomically; negative user_version and invalid tags are rejected."
-evidence = ["crates/ledgerbook-sqlite/src/lib.rs leaves busy_timeout at 0 ms and rollback journal mode on open/inspect while running a DEFERRED DDL and PRAGMA user_version write transaction on every open(), causing SQLITE_BUSY against active inspect() snapshots; open() also chmods 0o600 after Connection::open()."]
-
-[[item]]
 id = "chrysopoet/ledgerbook/sqlite-indexes-and-query-pushdown"
 horizon = "next"
 title = "Add SQLite batch/measurement indexes and eliminate full-table, double-load, and N+1 CLI queries"

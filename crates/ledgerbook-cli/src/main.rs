@@ -22,13 +22,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use clap::{Args, Parser, Subcommand};
 use ledgerbook::domain::{layer_conditions, Conditions, Run, RunId};
 use ledgerbook::error::SummaryError;
-use ledgerbook::store::{record, Filter, RunStore};
+use ledgerbook::store::{record, Filter, ReadStore, RunStore};
 use ledgerbook::summary::{self, GroupSummary, Runs, Side};
 use ledgerbook_json as json;
 use ledgerbook_run::{machine_conditions, machine_details};
 use ledgerbook_runner::{Runner, RunnerError};
 use ledgerbook_spec::{sha256_hex, Spec, SpecError};
-use ledgerbook_sqlite::SqliteStore;
+use ledgerbook_sqlite::{InspectStore, SqliteStore};
 use sequester_process::System;
 
 use error::CliError;
@@ -532,7 +532,7 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
     };
     // The hold on the store's workspace lasts until the command ends.
     let hold: std::cell::RefCell<Option<FsHold>> = std::cell::RefCell::new(None);
-    let read = || -> Result<(SqliteStore, PathBuf), CliError> {
+    let read = || -> Result<(InspectStore, PathBuf), CliError> {
         let (file, held) = inspection_file(db.as_deref())?;
         *hold.borrow_mut() = held;
         let store = SqliteStore::inspect(&file)?;
@@ -972,21 +972,14 @@ fn inspection_file(asked_for: Option<&Path>) -> Result<(PathBuf, Option<FsHold>)
     }
     let place = workroom_fs::here()?;
     let room = workroom_fs::workroom(&place);
-    let workspace = room.locate(&place.working_dir)?;
-    let file = room
-        .show(workspace.name.as_str())?
-        .folder
-        .join(ledgerbook_sqlite::PRODUCT)
-        .join(ledgerbook_sqlite::FILE_NAME);
-    if !file.is_file() {
-        return Err(ledgerbook::error::StoreError::Unreachable(format!(
+    match ledgerbook_sqlite::locate_existing_store(&room, &place.working_dir)? {
+        Ok(found) => Ok((found.file, Some(found.hold))),
+        Err(file) => Err(ledgerbook::error::StoreError::Unreachable(format!(
             "no readable store at {}",
             file.display()
         ))
-        .into());
+        .into()),
     }
-    let found = ledgerbook_sqlite::locate_store(&room, &place.working_dir)?;
-    Ok((found.file, Some(found.hold)))
 }
 
 fn batch_locations(local: &Path, id: &str) -> Vec<(String, String)> {
@@ -1109,7 +1102,7 @@ fn no_such_group<'a>(key: &str, groups: impl Iterator<Item = &'a GroupSummary>) 
 /// Why an answer is empty: a name the store does not hold is an error, with the names it does
 /// (the core's check); otherwise the filters left no run, which standard error says (ADR yufv).
 fn explain_empty(
-    store: &impl RunStore,
+    store: &impl ReadStore,
     filter: &FilterArgs,
     observation: Option<&str>,
     machine_output: bool,
@@ -1169,7 +1162,7 @@ fn filter_from(args: &FilterArgs) -> Result<Filter, CliError> {
 
 /// The filter with `--batch last` replaced by the batch of the newest run that the rest of the
 /// filter selects (the core's rule).
-fn resolve_batch(store: &impl RunStore, mut args: FilterArgs) -> Result<FilterArgs, CliError> {
+fn resolve_batch(store: &impl ReadStore, mut args: FilterArgs) -> Result<FilterArgs, CliError> {
     filter_from(&args)?;
     if args.narrow.batch.as_deref() == Some("last") {
         let mut without = args.clone();

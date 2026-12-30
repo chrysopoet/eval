@@ -216,14 +216,8 @@ pub struct Drift {
 pub fn drift(runs: &[Run], key: &str, observation: &str, which: Runs) -> Option<Drift> {
     let mut members: Vec<&Run> = runs
         .iter()
-        .filter(|run| {
-            run.data
-                .group
-                .clone()
-                .unwrap_or_else(|| format!("run {}", run.id.0))
-                == key
-        })
-        .filter(|run| which == Runs::All || !failed(run))
+        .filter(|run| run.group_key() == key)
+        .filter(|run| which == Runs::All || !run.is_failed())
         .collect();
     members.sort_by_key(|run| (run.data.recorded_at_ms, run.id));
     let values: Vec<f64> = members
@@ -246,13 +240,6 @@ pub fn drift(runs: &[Run], key: &str, observation: &str, which: Runs) -> Option<
         apart: !compared.within_spread,
         percent: (median != 0.0).then(|| compared.difference / median.abs() * 100.0),
     })
-}
-
-fn failed(run: &Run) -> bool {
-    run.data
-        .observations
-        .iter()
-        .any(|o| o.name == "completed" && o.value == Value::Flag(false))
 }
 
 /// The order in which a spec runs its cells (ADR yufv).

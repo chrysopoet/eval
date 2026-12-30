@@ -1,11 +1,15 @@
 //! Domain types: a run of a measurement, its observations and its conditions.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::ValidationError;
 
 /// The longest name a measurement, group, observation or condition key may have.
 pub const MAX_NAME_LEN: usize = 128;
+
+/// The reserved observation name that marks whether a run completed.
+pub const COMPLETED: &str = "completed";
 
 /// Which way a number is better.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,7 +129,30 @@ pub struct Run {
     pub data: RunData,
 }
 
+impl Run {
+    /// Whether this run failed: it carries the `completed` observation as `Value::Flag(false)`.
+    pub fn is_failed(&self) -> bool {
+        self.data.is_failed()
+    }
+
+    /// The group label used by summaries and reports: the explicit group name, or `"run <id>"`
+    /// when the run has no group.
+    pub fn group_key(&self) -> Cow<'_, str> {
+        match &self.data.group {
+            Some(group) => Cow::Borrowed(group.as_str()),
+            None => Cow::Owned(format!("run {}", self.id.0)),
+        }
+    }
+}
+
 impl RunData {
+    /// Whether this run failed: it carries the `completed` observation as `Value::Flag(false)`.
+    pub fn is_failed(&self) -> bool {
+        self.observations
+            .iter()
+            .any(|o| o.name == COMPLETED && o.value == Value::Flag(false))
+    }
+
     /// Checks names, values and conditions. A run that fails is never stored.
     pub fn validate(&self) -> Result<(), ValidationError> {
         check_name(&self.measurement)?;

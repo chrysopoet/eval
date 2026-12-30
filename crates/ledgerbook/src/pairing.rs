@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::domain::{Direction, Run, Value};
-use crate::summary::{spread, Side, SIGNIFICANCE};
+use crate::summary::{better_for_delta, spread, Side, SIGNIFICANCE};
 
 /// The result of a paired comparison of one observation (ADR 3e7w).
 #[derive(Debug, Clone, PartialEq)]
@@ -42,7 +42,7 @@ pub fn pairs(
         if group != group_a && group != group_b {
             continue;
         }
-        if !include_failed && failed(run) {
+        if !include_failed && run.is_failed() {
             continue;
         }
         let (Some(value), Some(number)) = (
@@ -71,14 +71,6 @@ pub fn pairs(
             Some((value.to_string(), a.median, b.median))
         })
         .collect()
-}
-
-/// Whether a run failed: it has the observation `completed` and that is false.
-fn failed(run: &Run) -> bool {
-    run.data
-        .observations
-        .iter()
-        .any(|o| o.name == "completed" && matches!(o.value, Value::Flag(false)))
 }
 
 /// The fewest differing pairs for the exact two-sided test to reach the significance level. With
@@ -144,7 +136,7 @@ pub fn analyse(
         }
         let counts = &mut excluded[side];
         for run in selected {
-            if !include_failed && failed(run) {
+            if !include_failed && run.is_failed() {
                 counts.failed += 1;
                 continue;
             }
@@ -217,15 +209,10 @@ fn checked_comparison(
     let median_difference = spread(&differences).ok_or("no matched pairs")?.median;
     let p_value = signed_rank_p(&differences)?;
     let within_noise = p_value > SIGNIFICANCE;
-    let better = if within_noise || median_difference == 0.0 {
+    let better = if within_noise {
         None
     } else {
-        let b_is_higher = median_difference > 0.0;
-        match direction {
-            Direction::NoPreference => None,
-            Direction::HigherIsBetter => Some(if b_is_higher { Side::B } else { Side::A }),
-            Direction::LowerIsBetter => Some(if b_is_higher { Side::A } else { Side::B }),
-        }
+        better_for_delta(median_difference, direction)
     };
     Ok(Paired {
         pairs: pairs.len(),

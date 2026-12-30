@@ -29,7 +29,7 @@ pub fn property<S: Strategy>(strategy: S, test: impl Fn(S::Value) -> Result<(), 
 
 use ledgerbook::domain::{Conditions, Direction, Observation, Run, RunData, RunId, Value};
 use ledgerbook::error::StoreError;
-use ledgerbook::store::{Filter, RunStore};
+use ledgerbook::store::{Filter, ReadStore, RunStore};
 
 #[derive(Default)]
 /// A store that keeps its runs in memory. It passes the same contract as the SQLite store.
@@ -40,6 +40,26 @@ pub struct InMemoryStore {
 }
 
 impl InMemoryStore {
+    /// Fetch one run by id. Equivalent to [`ReadStore::get`].
+    pub fn get(&self, id: RunId) -> Result<Run, StoreError> {
+        <Self as ReadStore>::get(self, id)
+    }
+
+    /// List runs matching `filter`, oldest first. Equivalent to [`ReadStore::list`].
+    pub fn list(&self, filter: &Filter) -> Result<Vec<Run>, StoreError> {
+        <Self as ReadStore>::list(self, filter)
+    }
+
+    /// Stream matching runs through `visit`. Equivalent to [`ReadStore::scan`].
+    pub fn scan(&self, filter: &Filter, visit: &mut dyn FnMut(&Run)) -> Result<(), StoreError> {
+        <Self as ReadStore>::scan(self, filter, visit)
+    }
+
+    /// Return the tags on one run. Equivalent to [`ReadStore::tags_of`].
+    pub fn tags_of(&self, id: RunId) -> Result<std::collections::BTreeSet<String>, StoreError> {
+        <Self as ReadStore>::tags_of(self, id)
+    }
+
     fn check_all(&self, ids: &[RunId]) -> Result<(), StoreError> {
         match ids
             .iter()
@@ -51,14 +71,7 @@ impl InMemoryStore {
     }
 }
 
-impl RunStore for InMemoryStore {
-    fn insert(&mut self, data: RunData) -> Result<RunId, StoreError> {
-        self.next += 1;
-        let id = RunId(self.next);
-        self.runs.push(Run { id, data });
-        Ok(id)
-    }
-
+impl ReadStore for InMemoryStore {
     fn get(&self, id: RunId) -> Result<Run, StoreError> {
         self.runs
             .iter()
@@ -85,6 +98,20 @@ impl RunStore for InMemoryStore {
         Ok(matching.into_iter().skip(skipped).cloned().collect())
     }
 
+    fn tags_of(&self, id: RunId) -> Result<std::collections::BTreeSet<String>, StoreError> {
+        self.check_all(&[id])?;
+        Ok(self.tags.get(&id).cloned().unwrap_or_default())
+    }
+}
+
+impl RunStore for InMemoryStore {
+    fn insert(&mut self, data: RunData) -> Result<RunId, StoreError> {
+        self.next += 1;
+        let id = RunId(self.next);
+        self.runs.push(Run { id, data });
+        Ok(id)
+    }
+
     fn delete(&mut self, ids: &[RunId]) -> Result<usize, StoreError> {
         self.check_all(ids)?;
         let before = self.runs.len();
@@ -109,11 +136,6 @@ impl RunStore for InMemoryStore {
             .iter()
             .filter(|id| self.tags.get_mut(id).is_some_and(|tags| tags.remove(tag)))
             .count())
-    }
-
-    fn tags_of(&self, id: RunId) -> Result<std::collections::BTreeSet<String>, StoreError> {
-        self.check_all(&[id])?;
-        Ok(self.tags.get(&id).cloned().unwrap_or_default())
     }
 }
 
