@@ -10,18 +10,6 @@ adr = "chrysopoet/ledgerbook/fd5h"
 # ---- next
 
 [[item]]
-id = "chrysopoet/ledgerbook/runner-service-and-spec-correctness"
-horizon = "next"
-title = "Fix runner service, setup, lines, digest, and copy-gate reliability bugs"
-delivers = ["chrysopoet/ledgerbook/fd5h/c5"]
-category = "reliability"
-impact = "high"
-effort = "medium"
-design = "Pass only fixed [env] entries to setup (or reject parameterized [env] with setup in Spec::parse); wire Bring::Down into Runner::lines and re-check cell-lifetime service.state() before each warm-up and repeat; run RunData::validate() inside read_output so malformed command JSON or duplicate copy observations record completed = false instead of aborting the batch; stream digests with File -> Sha256 in constant memory; make Gate a two-phase rendezvous; guarantee cleanup runs on interrupt/error after prepare and check interrupted during Runner::start and git discovery; unescape doubled braces in conditions_from and close remaining condition name-clash checks (digests, cell.conditions, spec_sha256); align Spec::has_command() with mixed [[cell]] commands; bound LineReader::feed before extending partial (zero-copy for contiguous lines); cache per-cell command/env/body_file across repeats; capture stderr in machine_details, support Linux aarch64 CPU detection, and combine macOS sysctl calls.\n"
-acceptance = "Unit and runner tests cover setup + parameterized [env], cell-lifetime service failure and mid-cell crash with output = \"lines\" and standard runs, invalid command JSON recording completed = false without aborting the batch, streaming digests, two-phase Gate rendezvous, cleanup after interrupt, conditions_from unescaping, and LineReader oversized single-chunk lines."
-evidence = ["Runner::start passes an empty Cell to env_for for setup (crashing specs with parameterized [env] after spec check passes); Runner::run_cells ignores Bring::Down for output = \"lines\" with cell-lifetime services and never re-checks service.state() between repeats; unvalidated command JSON aborts the whole batch in record(); digests reads whole files into RAM; Runner::copies opens Gate before worker threads reach wait()."]
-
-[[item]]
 id = "chrysopoet/ledgerbook/http-client-timing-and-streaming"
 horizon = "next"
 title = "Reuse ureq::Agent outside timed windows and stream-drain HTTP response bodies"
