@@ -6,18 +6,22 @@ needs = ["chrysopoet/ledgerbook/fd5h"]
 [[claim]]
 id = "c1"
 text = "Schema v3 separates condition_sets, narrow runs (with promoted batch_id and failed), sparse run_raw, WITHOUT ROWID tags and reserved_batches, and rebuildable derived condition_entries and batches tables."
+check = "test crates/ledgerbook-sqlite/src/lib.rs::derived_condition_entries_and_batches_match_full_rebuild_property"
 
 [[claim]]
 id = "c2"
 text = "Upgrading a v1 or v2 store to v3 is transactional, preserves exact runs.id and sqlite_sequence values, verifies run/tag/batch parity before swapping tables, and rolls back cleanly on corrupt rows."
+check = "test crates/ledgerbook-sqlite/src/lib.rs::v2_to_v3_migration_preserves_ids_sequence_raw_tags_batches_and_creates_0o600_backup"
 
 [[claim]]
 id = "c3"
 text = "ledgerbook migrate previews and executes explicit upgrades with a 0o600 WAL-safe VACUUM INTO backup snapshot before mutating the store, while read-only commands fail with store_schema_unsupported and an actionable migration hint."
+check = "test crates/ledgerbook-cli/tests/store.rs::migrate_previews_and_upgrades_v2_store_with_0o600_backup_and_recovery_hint"
 
 [[claim]]
 id = "c4"
 text = "EXPLAIN QUERY PLAN confirms index-backed measurement/group/batch/condition_entries lookups, O(1) batches table reads, and zero run_raw reads during scans."
+check = "test crates/ledgerbook-sqlite/src/lib.rs::explain_query_plan_confirms_v3_indexes_condition_entries_batches_and_no_raw_reads"
 +++
 # SQLite schema v3 layout and transactional v2-to-v3 migration
 
@@ -53,5 +57,5 @@ Post-v2 benchmarks (`crates/ledgerbook-sqlite/measurements/memory/schema_v3.toml
 ## Verification
 
 - `c1`, `c2`: `cargo test --offline -p ledgerbook-sqlite` — `v2_to_v3_migration_preserves_ids_sequence_raw_tags_batches_and_creates_0o600_backup`, `v2_to_v3_migration_rolls_back_atomically_on_corrupt_row`, `derived_condition_entries_and_batches_match_full_rebuild_property`, `the_sqlite_store_passes_the_store_contract`.
-- `c3`: `cargo test --offline -p ledgerbook-cli --test cli migrate_previews_and_upgrades_v2_store_with_0o600_backup_and_recovery_hint` and `the_schema_document_matches_its_snapshot`.
+- `c3`: `cargo test --offline -p ledgerbook-cli --test store migrate_previews_and_upgrades_v2_store_with_0o600_backup_and_recovery_hint` and `the_schema_document_matches_its_snapshot`.
 - `c4`: `cargo test --offline -p ledgerbook-sqlite explain_query_plan_confirms_v3_indexes_condition_entries_batches_and_no_raw_reads` and `crates/ledgerbook-sqlite/measurements/memory/schema_v3.toml` batches `20261230T163548-1bd1` (v2) vs `20261230T164515-15f6` (v3).

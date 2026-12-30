@@ -6,12 +6,12 @@ needs = ["chrysopoet/ledgerbook/j3at"]
 [[claim]]
 id = "c1"
 text = "A median bound is met when every group with figures has a median at most the bound, not met when one is over it or none has figures, and refused for an observation that is not numbers"
-check = "test crates/ledgerbook/src/summary.rs::a_median_bound_holds_only_when_every_group_with_figures_is_at_or_under_it"
+check = "test crates/ledgerbook/src/summary/checks.rs::a_median_bound_holds_only_when_every_group_with_figures_is_at_or_under_it"
 
 [[claim]]
 id = "c2"
 text = "A tolerance lets the other group be better by at most that percent of its median, follows the observation's direction, and is refused for flags"
-check = "test crates/ledgerbook/src/summary.rs::a_tolerance_allows_the_other_group_better_by_at_most_that_percent_of_its_median"
+check = "test crates/ledgerbook/src/summary/checks.rs::a_tolerance_allows_the_other_group_better_by_at_most_that_percent_of_its_median"
 
 [[claim]]
 id = "c3"
@@ -26,7 +26,7 @@ check = "test crates/ledgerbook-cli/tests/compare.rs::compare_allows_a_tolerance
 [[claim]]
 id = "c5"
 text = "A median bound on a memory size without a unit is refused as unit_required, one with a unit is converted to the observation's unit, and a unit that does not convert is refused as unit_mismatch"
-check = "test crates/ledgerbook/src/summary.rs::a_median_bound_on_a_memory_size_needs_a_unit_and_is_converted"
+check = "test crates/ledgerbook/src/summary/checks.rs::a_median_bound_on_a_memory_size_needs_a_unit_and_is_converted"
 
 [[claim]]
 id = "c6"

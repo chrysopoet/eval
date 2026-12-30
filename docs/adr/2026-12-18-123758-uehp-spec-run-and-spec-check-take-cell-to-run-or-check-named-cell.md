@@ -21,22 +21,22 @@ check = "test crates/ledgerbook-cli/tests/spec.rs::a_cell_no_spec_has_is_refused
 [[claim]]
 id = "c4"
 text = "a cell is named by its group, and a chosen cell keeps its grid position"
-check = "test crates/ledgerbook-spec/src/lib.rs::a_grid_cell_is_named_by_its_group_and_keeps_its_position"
+check = "test crates/ledgerbook-spec/tests/spec.rs::a_grid_cell_is_named_by_its_group_and_keeps_its_position"
 
 [[claim]]
 id = "c5"
 text = "with no name every cell is chosen, in grid order"
-check = "test crates/ledgerbook-spec/src/lib.rs::no_name_chooses_every_cell"
+check = "test crates/ledgerbook-spec/tests/spec.rs::no_name_chooses_every_cell"
 
 [[claim]]
 id = "c9"
 text = "a name that no group has is refused as NoSuchCell, with the groups there are, sorted"
-check = "test crates/ledgerbook-spec/src/lib.rs::a_name_no_cell_has_is_refused_with_the_names_there_are"
+check = "test crates/ledgerbook-spec/tests/spec.rs::a_name_no_cell_has_is_refused_with_the_names_there_are"
 
 [[claim]]
 id = "c6"
 text = "the runner runs only the chosen cells, and refuses an unknown name before it runs anything"
-check = "test crates/ledgerbook-runner/src/lib.rs::only_the_named_cell_runs_and_it_keeps_its_grid_position"
+check = "test crates/ledgerbook-runner/tests/runner/core.rs::only_the_named_cell_runs_and_it_keeps_its_grid_position"
 
 [[claim]]
 id = "c7"

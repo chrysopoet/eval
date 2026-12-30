@@ -31,7 +31,7 @@ check = "test crates/ledgerbook/src/workflow.rs::a_group_drifts_when_its_earlier
 [[claim]]
 id = "c6"
 text = "Cells carry their own command, env and conditions, and the cell's values win"
-check = "test crates/ledgerbook-runner/src/lib.rs::the_variables_reach_the_command_and_its_steps_and_a_cell_has_its_own_command"
+check = "test crates/ledgerbook-runner/tests/runner/workflow_lines.rs::the_variables_reach_the_command_and_its_steps_and_a_cell_has_its_own_command"
 
 [[claim]]
 id = "c7"

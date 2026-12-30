@@ -11,32 +11,32 @@ check = "test crates/ledgerbook-cli/tests/spec.rs::a_spec_with_a_url_records_req
 [[claim]]
 id = "c2"
 text = "A passing run's GET records http_first_byte and http_total"
-check = "test crates/ledgerbook-runner/src/lib.rs::a_passing_run_with_a_url_records_the_request_times"
+check = "test crates/ledgerbook-runner/tests/runner/core.rs::a_passing_run_with_a_url_records_the_request_times"
 
 [[claim]]
 id = "c3"
 text = "A non-2xx HTTP status makes the run not completed and records no http_total"
-check = "test crates/ledgerbook-runner/src/lib.rs::a_status_outside_2xx_is_not_a_pass"
+check = "test crates/ledgerbook-runner/tests/runner/core.rs::a_status_outside_2xx_is_not_a_pass"
 
 [[claim]]
 id = "c4"
 text = "A run whose command did not pass makes no HTTP request"
-check = "test crates/ledgerbook-runner/src/lib.rs::a_request_is_made_only_after_a_command_that_passes"
+check = "test crates/ledgerbook-runner/tests/runner/core.rs::a_request_is_made_only_after_a_command_that_passes"
 
 [[claim]]
 id = "c5"
 text = "A run-lifetime service is started and stopped around every run"
-check = "test crates/ledgerbook-runner/src/lib.rs::a_run_lifetime_starts_and_stops_a_service_around_every_run"
+check = "test crates/ledgerbook-runner/tests/runner/services.rs::a_run_lifetime_starts_and_stops_a_service_around_every_run"
 
 [[claim]]
 id = "c6"
 text = "The runner waits until the ready URL answers 2xx before the command runs"
-check = "test crates/ledgerbook-runner/src/lib.rs::the_runner_waits_until_the_ready_url_answers"
+check = "test crates/ledgerbook-runner/tests/runner/services.rs::the_runner_waits_until_the_ready_url_answers"
 
 [[claim]]
 id = "c7"
 text = "A service that never becomes ready makes its runs not completed, without running the command"
-check = "test crates/ledgerbook-runner/src/lib.rs::a_service_that_is_never_ready_makes_not_completed_runs_without_running_the_command"
+check = "test crates/ledgerbook-runner/tests/runner/services.rs::a_service_that_is_never_ready_makes_not_completed_runs_without_running_the_command"
 
 [[claim]]
 id = "c8"
@@ -46,17 +46,17 @@ check = "test crates/ledgerbook-cli/tests/spec.rs::ctrl_c_stops_the_command_and_
 [[claim]]
 id = "c9"
 text = "service_peak_memory is recorded on every run of a spec with a service, with a run lifetime and with a cell lifetime"
-check = "test crates/ledgerbook-runner/src/lib.rs::the_peak_memory_of_a_service_is_recorded_on_every_run_with_either_lifetime"
+check = "test crates/ledgerbook-runner/tests/runner/services.rs::the_peak_memory_of_a_service_is_recorded_on_every_run_with_either_lifetime"
 
 [[claim]]
 id = "c10"
 text = "A predicted number is converted to the memory unit of what it predicts"
-check = "test crates/ledgerbook-runner/src/lib.rs::a_predicted_number_is_converted_to_the_memory_unit_of_what_it_predicts"
+check = "test crates/ledgerbook-runner/tests/runner/services.rs::a_predicted_number_is_converted_to_the_memory_unit_of_what_it_predicts"
 
 [[claim]]
 id = "c11"
 text = "A failing predictor fails the run, which is recorded without that prediction"
-check = "test crates/ledgerbook-runner/src/lib.rs::a_predictor_that_fails_fails_the_run_which_is_recorded_without_that_prediction"
+check = "test crates/ledgerbook-runner/tests/runner/services.rs::a_predictor_that_fails_fails_the_run_which_is_recorded_without_that_prediction"
 
 [[claim]]
 id = "c12"
@@ -66,42 +66,42 @@ check = "test crates/ledgerbook-http/src/lib.rs::a_post_arrives_with_its_body_an
 [[claim]]
 id = "c13"
 text = "service_peak_footprint is recorded only with a run lifetime, and only where the port gives it"
-check = "test crates/ledgerbook-runner/src/lib.rs::the_footprint_of_a_service_is_recorded_with_a_run_lifetime_when_the_port_gives_it"
+check = "test crates/ledgerbook-runner/tests/runner/services.rs::the_footprint_of_a_service_is_recorded_with_a_run_lifetime_when_the_port_gives_it"
 
 [[claim]]
 id = "c14"
 text = "A body_file is read with its placeholders filled in and its path recorded"
-check = "test crates/ledgerbook-runner/src/lib.rs::a_body_file_is_read_with_its_placeholders_filled_in_and_its_path_recorded"
+check = "test crates/ledgerbook-runner/tests/runner/services.rs::a_body_file_is_read_with_its_placeholders_filled_in_and_its_path_recorded"
 
 [[claim]]
 id = "c15"
 text = "A missing or oversized body file fails the run and says why"
-check = "test crates/ledgerbook-runner/src/lib.rs::a_missing_or_oversized_body_file_fails_the_run_and_says_why"
+check = "test crates/ledgerbook-runner/tests/runner/services.rs::a_missing_or_oversized_body_file_fails_the_run_and_says_why"
 
 [[claim]]
 id = "c16"
 text = "body_file with a body, or without POST, is refused"
-check = "test crates/ledgerbook-spec/src/lib.rs::a_body_file_with_a_body_or_without_post_is_refused"
+check = "test crates/ledgerbook-spec/tests/spec.rs::a_body_file_with_a_body_or_without_post_is_refused"
 
 [[claim]]
 id = "c17"
 text = "The runner refuses a prediction it cannot pair with a run before anything runs"
-check = "test crates/ledgerbook-runner/src/lib.rs::a_prediction_the_runs_cannot_pair_is_refused_before_anything_runs"
+check = "test crates/ledgerbook-runner/tests/runner/services.rs::a_prediction_the_runs_cannot_pair_is_refused_before_anything_runs"
 
 [[claim]]
 id = "c18"
 text = "Prediction names are unique and none is measured by another"
-check = "test crates/ledgerbook-spec/src/lib.rs::prediction_names_are_unique_and_none_is_measured_by_another"
+check = "test crates/ledgerbook-spec/tests/spec.rs::prediction_names_are_unique_and_none_is_measured_by_another"
 
 [[claim]]
 id = "c19"
 text = "tree_peak_footprint is recorded when sequester gives a figure, and absent otherwise"
-check = "test crates/ledgerbook-runner/src/lib.rs::the_tree_footprint_of_a_command_is_recorded_when_sequester_gives_it"
+check = "test crates/ledgerbook-runner/tests/runner/services.rs::the_tree_footprint_of_a_command_is_recorded_when_sequester_gives_it"
 
 [[claim]]
 id = "c20"
 text = "tree_peak_footprint is not recorded when sequester gives none"
-check = "test crates/ledgerbook-runner/src/lib.rs::the_tree_footprint_is_not_recorded_when_sequester_gives_none"
+check = "test crates/ledgerbook-runner/tests/runner/services.rs::the_tree_footprint_is_not_recorded_when_sequester_gives_none"
 
 [[claim]]
 id = "c21"
