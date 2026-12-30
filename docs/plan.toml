@@ -10,18 +10,6 @@ adr = "chrysopoet/ledgerbook/fd5h"
 # ---- next
 
 [[item]]
-id = "chrysopoet/ledgerbook/http-client-timing-and-streaming"
-horizon = "next"
-title = "Reuse ureq::Agent outside timed windows and stream-drain HTTP response bodies"
-delivers = ["chrysopoet/ledgerbook/fd5h/c6"]
-category = "efficiency"
-impact = "medium"
-effort = "small"
-design = "Hold a reusable ureq::Agent (with explicit redirect handling and deliberate pooling behavior for probes vs timed requests), start Instant::now() immediately before sending the request, drain response bodies with io::copy(..., &mut io::sink()) in constant memory without the 10 MiB cap, preserve io::ErrorKind (TimedOut, ConnectionRefused, etc.) in to_io, and check/honor interrupt cancellation on long spec HTTP requests.\n"
-acceptance = "ledgerbook-http tests pass including draining a >10 MiB response without error or proportional heap growth, preserving ErrorKind on timeout/refused connections, explicit redirect behavior, and verified post-quantum TLS key exchange."
-evidence = ["crates/ledgerbook-http/src/lib.rs constructs a fresh ureq::Agent inside Instant::now() on every call (including 10 Hz readiness polling), buffers the full body with read_to_vec() (hitting ureq's 10 MiB limit just to discard it), flattens all errors to ErrorKind::Other, and cannot cancel long spec HTTP requests on Ctrl-C."]
-
-[[item]]
 id = "chrysopoet/ledgerbook/restructure-core-and-sqlite-types"
 horizon = "next"
 title = "Restructure core analytics modules and separate read-only vs writable SqliteStore types"
