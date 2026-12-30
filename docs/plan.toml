@@ -96,18 +96,6 @@ design = "Split ledgerbook-spec into raw (direct typed TOML including [http] to 
 acceptance = "Both crates compile with identical public APIs and pass all architecture, property, and runner tests; no single source file exceeds ~800 production lines; Order::Cells and interleaved/shuffled share one execution core and schema/parser validation constants have one source of truth."
 evidence = ["crates/ledgerbook-runner/src/lib.rs (5,043 lines) and crates/ledgerbook-spec/src/lib.rs (3,401 lines) combine unrelated stages and 4,547 lines of inline tests in two files; duplicated Order::Cells vs non-Cells loops caused the output='lines' + Bring::Down bug, helpers take 8-9 arguments, and handwritten schema() drifts from Spec::parse."]
 
-[[item]]
-id = "chrysopoet/ledgerbook/restructure-cli-dispatch-render-and-tests"
-horizon = "next"
-title = "Split ledgerbook-cli command dispatch, lazy format renderers, and monolithic integration tests"
-delivers = ["chrysopoet/ledgerbook/fd5h/c14"]
-category = "architecture"
-impact = "high"
-effort = "medium"
-design = "Split command handlers into cmd/{spec,query,record,status,mutate}.rs sharing a QueryContext for store opening, batch resolution, and empty-result explanation; replace eager Answer { text, json } with typed command results and lazy render/{text,json,markdown}.rs writers streaming JSON directly to stdout; derive schema.rs command flags and closed enum lists from clap and shared enum tables; split tests/cli.rs into per-command integration test targets (spec, compare, summary, jobs, mutation, store) sharing a small common/mod.rs helper for parallel compilation and faster targeted runs.\n"
-acceptance = "All CLI, schema snapshot, documentation, process-group, and architecture tests pass; JSON commands never allocate formatted text output (and vice versa); schema tests verify zero drift against clap and verdict enums; per-command test targets run independently in parallel."
-evidence = ["crates/ledgerbook-cli/src/main.rs has a 450-line run() match, output.rs (1,038 lines) eagerly builds both text and JSON for every command, schema.rs duplicates clap/verdict metadata and drifts, and crates/ledgerbook-cli/tests/cli.rs is a single 5,134-line file with 127 subprocess tests."]
-
 # ---- later
 
 # ---- inbox
