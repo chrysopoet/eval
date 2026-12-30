@@ -10,19 +10,6 @@ adr = "chrysopoet/ledgerbook/fd5h"
 # ---- next
 
 [[item]]
-id = "chrysopoet/ledgerbook/query-bounds-snapshots-and-scan-diagnostics"
-horizon = "next"
-title = "Enforce explicit query/memory bounds, read-snapshot isolation, and scan diagnostics"
-delivers = ["chrysopoet/ledgerbook/fd5h/c3"]
-after = ["chrysopoet/ledgerbook/sqlite-concurrency-and-permissions", "chrysopoet/ledgerbook/sqlite-indexes-and-query-pushdown"]
-category = "reliability"
-impact = "medium"
-effort = "medium"
-design = "Borrow VictoriaMetrics' operational guardrails for embedded CLI/store use: wrap multi-query read workflows on inspect() stores in a single BEGIN DEFERRED read transaction so concurrent writers cannot produce torn cross-query views; enforce explicit streaming and configurable row/memory bounds across scan paths (SummaryScan, list, report, overview) so oversized queries fail or truncate visibly instead of growing RSS silently; extend --selection and query diagnostics with scanned vs matched row counts, active batch/tag filters, and truncation notices in both text and JSON output.\n"
-acceptance = "Concurrency tests confirm multi-query read commands see one consistent snapshot while concurrent writers insert or delete runs; high-cardinality/oversized query tests verify explicit memory/row bounds fail or truncate loudly with an actionable hint; text and JSON diagnostics surface scanned vs matched counts and truncation state consistently."
-evidence = ["Multi-query CLI commands (status, overview, list, summary, report, compare) execute separate SQL reads without a shared read-snapshot transaction, unbounded high-cardinality scans can grow memory without an explicit limit, and --selection diagnostics do not report scan counts or truncation reasons."]
-
-[[item]]
 id = "chrysopoet/ledgerbook/sqlite-schema-v3-restructure-and-migration"
 horizon = "next"
 title = "Restructure SQLite tables into schema v3 with built-in transactional v2->v3 migration"
