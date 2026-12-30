@@ -1,0 +1,18 @@
+spec = 1
+measurement = "ledgerbook-query-pushdown"
+command = ["target/release/examples/run_memory", "{mode}"]
+group = "{mode}"
+output = "none"
+repeat = 7
+warmup = 1
+order = "interleaved"
+timeout = "10s"
+
+[grid]
+mode = ["batch-last", "gated-summary", "list-tags", "scan"]
+
+[conditions]
+item = "chrysopoet/ledgerbook/sqlite-indexes-and-query-pushdown"
+fixture = "20000 synthetic SQLite records, 40 batches, all complete, single group"
+[conditions_from]
+revision = ["git", "describe", "--always", "--dirty"]

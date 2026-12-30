@@ -332,16 +332,85 @@ pub fn summarise_all(
     runs: &[Run],
     which: Runs,
 ) -> Result<Vec<(String, Vec<GroupSummary>)>, SummaryError> {
-    let mut names: Vec<&str> = Vec::new();
-    for observation in runs.iter().flat_map(|run| run.data.observations.iter()) {
-        if !names.contains(&observation.name.as_str()) {
-            names.push(&observation.name);
+    let mut scan = AllSummaryScan::new(which);
+    for run in runs {
+        scan.add(run);
+    }
+    scan.finish()
+}
+
+/// Streaming single-pass accumulator for [`summarise_all`].
+pub struct AllSummaryScan {
+    which: Runs,
+    order: Vec<String>,
+    group_totals: BTreeMap<String, (usize, usize)>,
+    per_observation: BTreeMap<String, BTreeMap<String, Figures>>,
+}
+
+impl AllSummaryScan {
+    /// Start an empty scan with the same failure policy as [`summarise_all`].
+    pub fn new(which: Runs) -> Self {
+        Self {
+            which,
+            order: Vec::new(),
+            group_totals: BTreeMap::new(),
+            per_observation: BTreeMap::new(),
         }
     }
-    names
-        .into_iter()
-        .map(|name| Ok((name.to_string(), summarise(runs, name, which)?)))
-        .collect()
+
+    /// Visit one row.
+    pub fn add(&mut self, run: &Run) {
+        let failed = run.is_failed();
+        let key_cow = run.group_key();
+        let totals = if let Some(totals) = self.group_totals.get_mut(key_cow.as_ref()) {
+            totals
+        } else {
+            self.group_totals
+                .entry(key_cow.as_ref().to_owned())
+                .or_default()
+        };
+        totals.0 += 1;
+        if failed {
+            totals.1 += 1;
+        }
+        for o in &run.data.observations {
+            let groups = if let Some(groups) = self.per_observation.get_mut(&o.name) {
+                groups
+            } else {
+                self.order.push(o.name.clone());
+                self.per_observation.entry(o.name.clone()).or_default()
+            };
+            let group = if let Some(group) = groups.get_mut(key_cow.as_ref()) {
+                group
+            } else {
+                groups.entry(key_cow.as_ref().to_owned()).or_default()
+            };
+            group.present = true;
+            let skip = self.which == Runs::Completed && o.name != COMPLETED && failed;
+            if !skip && group.error.is_none() {
+                group.error = group.record(&o.name, &o.value).err();
+            }
+        }
+    }
+
+    /// Finish and produce one `(observation, groups)` entry per observation in first-seen order.
+    pub fn finish(mut self) -> Result<Vec<(String, Vec<GroupSummary>)>, SummaryError> {
+        let mut results = Vec::with_capacity(self.order.len());
+        for name in self.order {
+            let groups = self.per_observation.remove(&name).unwrap_or_default();
+            let mut summaries = Vec::with_capacity(groups.len());
+            let count_failed = self.which == Runs::Completed && name != COMPLETED;
+            for (key, mut group) in groups {
+                if let Some(&(runs, failed)) = self.group_totals.get(&key) {
+                    group.runs = runs;
+                    group.not_completed = if count_failed { failed } else { 0 };
+                }
+                summaries.push(group.finish(key, &name)?);
+            }
+            results.push((name, summaries));
+        }
+        Ok(results)
+    }
 }
 
 #[cfg(test)]

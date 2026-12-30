@@ -60,6 +60,20 @@ impl InMemoryStore {
         <Self as ReadStore>::tags_of(self, id)
     }
 
+    /// Return the tags on many runs in one call. Equivalent to [`ReadStore::tags_of_many`].
+    pub fn tags_of_many(
+        &self,
+        ids: &[RunId],
+    ) -> Result<std::collections::BTreeMap<RunId, std::collections::BTreeSet<String>>, StoreError>
+    {
+        <Self as ReadStore>::tags_of_many(self, ids)
+    }
+
+    /// Return the newest matching batch id. Equivalent to [`ReadStore::latest_batch`].
+    pub fn latest_batch(&self, filter: &Filter) -> Result<Option<String>, StoreError> {
+        <Self as ReadStore>::latest_batch(self, filter)
+    }
+
     fn check_all(&self, ids: &[RunId]) -> Result<(), StoreError> {
         match ids
             .iter()

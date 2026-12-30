@@ -520,33 +520,26 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
         json: machine_output,
         non_interactive,
     } = cli;
-    let batch = match &command {
-        Command::List { filter, .. }
-        | Command::Measurement {
-            action: MeasurementAction::List { filter, .. },
-        } => filter.narrow.batch.clone(),
-        Command::Summary { filter, .. }
-        | Command::Report { filter, .. }
-        | Command::Compare { filter, .. } => filter.narrow.batch.clone(),
-        _ => None,
-    };
     // The hold on the store's workspace lasts until the command ends.
     let hold: std::cell::RefCell<Option<FsHold>> = std::cell::RefCell::new(None);
     let read = || -> Result<(InspectStore, PathBuf), CliError> {
         let (file, held) = inspection_file(db.as_deref())?;
         *hold.borrow_mut() = held;
         let store = SqliteStore::inspect(&file)?;
-        if let Some(id) = batch.as_deref().filter(|id| *id != "last") {
+        Ok((store, file))
+    };
+    let check_missing_batch = |store: &InspectStore, file: &Path, filter: &FilterArgs| {
+        if let Some(id) = filter.narrow.batch.as_deref().filter(|id| *id != "last") {
             if !store.contains_batch(id)? {
                 let places = if db.is_none() {
-                    batch_locations(&file, id)
+                    batch_locations(file, id)
                 } else {
                     Vec::new()
                 };
                 return Err(CliError::BatchMissing(id.into(), places));
             }
         }
-        Ok((store, file))
+        Ok(())
     };
     let open = || -> Result<SqliteStore, CliError> {
         let (file, held) = store_file(db.clone())?;
@@ -585,10 +578,13 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             filter,
             include_failed,
         } => {
-            let (store, _) = read()?;
+            let (store, file) = read()?;
             let show_selection = filter.selection;
             let filter = resolve_batch(&store, filter.into())?;
             let runs = store.list(&filter_from(&filter)?)?;
+            if runs.is_empty() {
+                check_missing_batch(&store, &file, &filter)?;
+            }
             let selection = selection::Selection {
                 filter: &filter,
                 runs: &runs,
@@ -729,14 +725,17 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
         Command::Measurement {
             action: MeasurementAction::List { filter, compact },
         } => {
-            let (store, _) = read()?;
+            let (store, file) = read()?;
             let filter = resolve_batch(&store, filter.into())?;
             let all = ledgerbook::overview::describe(&store, &filter_from(&filter)?)?;
+            if all.is_empty() {
+                check_missing_batch(&store, &file, &filter)?;
+            }
             Ok(output::measurements(&all, compact))
         }
         Command::List { filter, limit, all } => {
-            let (store, _) = read()?;
-            let filter = resolve_batch(&store, filter.into())?;
+            let (store, file) = read()?;
+            let filter_args = resolve_batch(&store, filter.into())?;
             let shown = if all {
                 None
             } else {
@@ -744,10 +743,13 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
                     usize::try_from(n).unwrap_or(usize::MAX)
                 }))
             };
-            let mut filter = filter_from(&filter)?;
+            let mut filter = filter_from(&filter_args)?;
             // One more than will be shown, to know whether any run is left out.
             filter.limit = shown.map(|n| n.saturating_add(1));
             let mut runs = store.list(&filter)?;
+            if runs.is_empty() {
+                check_missing_batch(&store, &file, &filter_args)?;
+            }
             let truncated = shown.is_some_and(|n| runs.len() > n);
             if truncated {
                 runs.remove(0);
@@ -759,11 +761,18 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
                     eprintln!("ledgerbook: showing {shown}; more match. Use --limit N or --all");
                 }
             }
-            let tags = runs
-                .iter()
-                .map(|run| store.tags_of(run.id))
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(output::runs(&runs, &tags, truncated))
+            let tags = if machine_output {
+                let ids: Vec<RunId> = runs.iter().map(|run| run.id).collect();
+                let mut by_id = store.tags_of_many(&ids)?;
+                Some(
+                    runs.iter()
+                        .map(|run| by_id.remove(&run.id).unwrap_or_default())
+                        .collect::<Vec<_>>(),
+                )
+            } else {
+                None
+            };
+            Ok(output::runs(&runs, tags.as_deref(), truncated))
         }
         Command::Show { id } => {
             let (store, _) = read()?;
@@ -781,36 +790,125 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
             require_one_value,
             require_median_at_most,
         } => {
-            let (store, _) = read()?;
+            let (store, file) = read()?;
             let show_selection = filter.selection;
             let filter = resolve_batch(&store, filter.into())?;
             let query = filter_from(&filter)?;
-            let stream = observation.is_some()
-                && !show_selection
-                && !require_completed
-                && require_coverage.is_empty()
-                && expect_group.is_empty()
-                && require_one_value.is_none()
-                && require_median_at_most.is_none();
-            let runs = if stream {
-                Vec::new()
-            } else {
-                store.list(&query)?
-            };
-            let selection = selection::Selection {
-                filter: &filter,
-                runs: &runs,
-                include_failed,
-            };
+            let needs_runs = show_selection || !require_coverage.is_empty();
             let which = which_runs(include_failed);
-            let summaries = match &observation {
-                Some(name) if stream => {
-                    let mut scan = summary::SummaryScan::new(name, which);
-                    store.scan(&query, &mut |run| scan.add(run))?;
-                    vec![(name.clone(), scan.finish()?)]
+            let mut runs = Vec::new();
+            let mut seen_any = false;
+            let (summaries, passed, one_value, median_at_most) = if needs_runs {
+                runs = store.list(&query)?;
+                seen_any = !runs.is_empty();
+                if !seen_any {
+                    check_missing_batch(&store, &file, &filter)?;
                 }
-                Some(name) => vec![(name.clone(), summary::summarise(&runs, name, which)?)],
-                None => summary::summarise_all(&runs, which)?,
+                let summaries = match &observation {
+                    Some(name) => vec![(name.clone(), summary::summarise(&runs, name, which)?)],
+                    None => summary::summarise_all(&runs, which)?,
+                };
+                let measurement = filter.measurement.as_deref().unwrap_or_default();
+                for name in [
+                    require_one_value.as_deref(),
+                    require_median_at_most
+                        .as_ref()
+                        .map(|(name, _)| name.as_str()),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    ledgerbook::overview::check_names(&store, measurement, Some(name))?;
+                }
+                let median_at_most = match &require_median_at_most {
+                    Some((name, bound)) => {
+                        let groups = summary::summarise(&runs, name, which)?;
+                        Some(summary::check_median_at_most(&groups, name, bound)?)
+                    }
+                    None => None,
+                };
+                let passed = require_completed.then(|| summary::check_completed(&runs));
+                let one_value = require_one_value
+                    .as_deref()
+                    .map(|name| summary::check_one_value(&runs, name, which));
+                (summaries, passed, one_value, median_at_most)
+            } else {
+                let mut single_scan = observation
+                    .as_deref()
+                    .map(|name| summary::SummaryScan::new(name, which));
+                let mut all_scan = observation
+                    .is_none()
+                    .then(|| summary::AllSummaryScan::new(which));
+                let mut completed_scan = require_completed.then(summary::CompletedScan::default);
+                let mut one_value_scan = require_one_value
+                    .as_deref()
+                    .map(|name| summary::OneValueScan::new(name, which));
+                let reuse_primary_for_bound = match (&observation, &require_median_at_most) {
+                    (Some(obs), Some((bound_obs, _))) => obs == bound_obs,
+                    _ => false,
+                };
+                let mut bound_scan = if reuse_primary_for_bound {
+                    None
+                } else {
+                    require_median_at_most
+                        .as_ref()
+                        .map(|(name, _)| summary::SummaryScan::new(name, which))
+                };
+                store.scan(&query, &mut |run| {
+                    seen_any = true;
+                    if let Some(scan) = &mut single_scan {
+                        scan.add(run);
+                    }
+                    if let Some(scan) = &mut all_scan {
+                        scan.add(run);
+                    }
+                    if let Some(scan) = &mut completed_scan {
+                        scan.add(run);
+                    }
+                    if let Some(scan) = &mut one_value_scan {
+                        scan.add(run);
+                    }
+                    if let Some(scan) = &mut bound_scan {
+                        scan.add(run);
+                    }
+                })?;
+                if !seen_any {
+                    check_missing_batch(&store, &file, &filter)?;
+                }
+                let summaries = match (observation.as_ref(), single_scan, all_scan) {
+                    (Some(name), Some(scan), _) => vec![(name.clone(), scan.finish()?)],
+                    (None, _, Some(scan)) => scan.finish()?,
+                    _ => Vec::new(),
+                };
+                let measurement = filter.measurement.as_deref().unwrap_or_default();
+                for name in [
+                    require_one_value.as_deref(),
+                    require_median_at_most
+                        .as_ref()
+                        .map(|(name, _)| name.as_str()),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    ledgerbook::overview::check_names(&store, measurement, Some(name))?;
+                }
+                let median_at_most = match &require_median_at_most {
+                    Some((name, bound)) if reuse_primary_for_bound => {
+                        let groups = summaries
+                            .first()
+                            .map(|(_, groups)| groups.as_slice())
+                            .unwrap_or(&[]);
+                        Some(summary::check_median_at_most(groups, name, bound)?)
+                    }
+                    Some((name, bound)) => {
+                        let groups = bound_scan.expect("bound scan initialized").finish()?;
+                        Some(summary::check_median_at_most(&groups, name, bound)?)
+                    }
+                    None => None,
+                };
+                let passed = completed_scan.map(summary::CompletedScan::finish);
+                let one_value = one_value_scan.map(summary::OneValueScan::finish);
+                (summaries, passed, one_value, median_at_most)
             };
             if require_coverage.is_empty() && summaries.iter().all(|(_, groups)| groups.is_empty())
             {
@@ -820,36 +918,18 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
                 filter.measurement.as_deref().unwrap_or_default(),
                 &summaries,
             );
-            let measurement = filter.measurement.as_deref().unwrap_or_default();
-            for name in [
-                require_one_value.as_deref(),
-                require_median_at_most
-                    .as_ref()
-                    .map(|(name, _)| name.as_str()),
-            ]
-            .into_iter()
-            .flatten()
-            {
-                ledgerbook::overview::check_names(&store, measurement, Some(name))?;
-            }
-            let median_at_most = match &require_median_at_most {
-                Some((name, bound)) => {
-                    let groups = summary::summarise(&runs, name, which)?;
-                    Some(summary::check_median_at_most(&groups, name, bound)?)
-                }
-                None => None,
-            };
-            let passed = require_completed.then(|| summary::check_completed(&runs));
-            let one_value = require_one_value
-                .as_deref()
-                .map(|name| summary::check_one_value(&runs, name, which));
             output::summary_required(
                 &mut answer,
                 passed.as_ref(),
                 one_value.as_ref(),
                 median_at_most.as_ref(),
             );
-            let covered = if show_selection || !require_coverage.is_empty() {
+            let covered = if needs_runs {
+                let selection = selection::Selection {
+                    filter: &filter,
+                    runs: &runs,
+                    include_failed,
+                };
                 let names: Vec<_> = summaries.iter().map(|(name, _)| name.clone()).collect();
                 selection.attach(&mut answer, &names, &expect_group, &require_coverage)?
             } else {
@@ -894,10 +974,13 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
                     )));
                 }
             }
-            let (store, _) = read()?;
+            let (store, file) = read()?;
             let show_selection = filter.selection;
             let filter = resolve_batch(&store, filter.into())?;
             let runs = store.list(&filter_from(&filter)?)?;
+            if runs.is_empty() {
+                check_missing_batch(&store, &file, &filter)?;
+            }
             let selection = selection::Selection {
                 filter: &filter,
                 runs: &runs,
@@ -1167,9 +1250,11 @@ fn resolve_batch(store: &impl ReadStore, mut args: FilterArgs) -> Result<FilterA
     if args.narrow.batch.as_deref() == Some("last") {
         let mut without = args.clone();
         without.narrow.batch = None;
-        let runs = store.list(&filter_from(&without)?)?;
-        args.narrow.batch =
-            Some(ledgerbook::workflow::latest_batch(&runs).ok_or(CliError::NoBatch)?);
+        args.narrow.batch = Some(
+            store
+                .latest_batch(&filter_from(&without)?)?
+                .ok_or(CliError::NoBatch)?,
+        );
     }
     Ok(args)
 }

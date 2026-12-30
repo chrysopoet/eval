@@ -1,7 +1,7 @@
 //! Synthetic SQLite fixture. One process per Ledgerbook trial.
 use ledgerbook::domain::{Direction, Observation, RunData, Value};
 use ledgerbook::store::{record, Filter};
-use ledgerbook::summary::{summarise, Runs, SummaryScan};
+use ledgerbook::summary::{summarise, CompletedScan, Runs, SummaryScan};
 use ledgerbook_sqlite::SqliteStore;
 use std::path::PathBuf;
 
@@ -16,7 +16,11 @@ fn row(index: usize) -> RunData {
         measurement: "synthetic".into(),
         group: Some("fixed".into()),
         recorded_at_ms: index as i64,
-        conditions: [("cache".into(), "cold".into())].into(),
+        conditions: [
+            ("cache".into(), "cold".into()),
+            ("batch".into(), format!("b{:04}", index / 500)),
+        ]
+        .into(),
         observations: vec![
             metric("completed", Value::Flag(true)),
             metric("mode", Value::Text("local".into())),
@@ -43,20 +47,57 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "runs.sqlite"
     });
     if arg == "seed" || arg == "filter-seed" {
-        std::fs::File::create_new(&path)?;
-        let mut store = SqliteStore::open(&path)?;
-        for index in 0..ROWS {
-            let mut data = row(index);
-            if filtered {
-                data.conditions
-                    .insert("cell".into(), (index % 100).to_string());
+        let store = SqliteStore::open(&path)?;
+        store.reviewed_write::<_, Box<dyn std::error::Error>>(|store| {
+            for index in 0..ROWS {
+                let mut data = row(index);
+                if filtered {
+                    data.conditions
+                        .insert("cell".into(), (index % 100).to_string());
+                }
+                record(store, data)?;
             }
-            record(&mut store, data)?;
-        }
+            Ok(())
+        })?;
         return Ok(());
     }
     assert!(path.is_file());
-    let store = SqliteStore::open(&path)?;
+    let store = SqliteStore::inspect(&path)?;
+    if arg == "batch-last" {
+        let filter = Filter {
+            measurement: Some("synthetic".into()),
+            ..Filter::default()
+        };
+        let last = store.latest_batch(&filter)?;
+        assert_eq!(last.as_deref(), Some("b0039"));
+        return Ok(());
+    }
+    if arg == "gated-summary" {
+        let filter = Filter {
+            measurement: Some("synthetic".into()),
+            ..Filter::default()
+        };
+        let mut scan = SummaryScan::new("cost", Runs::Completed);
+        let mut completed = CompletedScan::default();
+        store.scan(&filter, &mut |run| {
+            scan.add(run);
+            completed.add(run);
+        })?;
+        let groups = scan.finish()?;
+        let check = completed.finish();
+        assert!(check.met && check.runs == ROWS);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].number.as_ref().unwrap().spread.median, 9999.5);
+        return Ok(());
+    }
+    if arg == "list-tags" {
+        let runs = store.list(&Filter::default())?;
+        let ids: Vec<_> = runs.iter().map(|r| r.id).collect();
+        let tags = store.tags_of_many(&ids)?;
+        assert_eq!(runs.len(), ROWS);
+        std::hint::black_box(&tags);
+        return Ok(());
+    }
     if filtered {
         let query = std::env::args().nth(2).expect("selectivity");
         let (key, value, count) = match query.as_str() {

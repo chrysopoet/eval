@@ -79,3 +79,16 @@ helped selective queries but repeated parsing on full matches. The
 adapter now checks all conditions before decoding observations. This
 still reads the candidate rows. It cannot catch damaged observations
 in excluded records. Use a full read to check the whole store.
+
+## Query pushdown
+
+With the same 20000-row seeded fixture (40 batches of 500 rows), check
+`"$bin" batch-last`, `"$bin" gated-summary`, `"$bin" list-tags`, and
+`"$bin" scan`, then run `ledgerbook spec check "$folder/queries.toml"`
+and `ledgerbook spec run "$folder/queries.toml"`.
+
+Batch `20261230T162732-300c` completed all 28 reads. Median wall time
+and peak RSS were: `batch-last` 12.66 ms / 6.72 MiB, `gated-summary`
+37.76 ms / 6.16 MiB (matching streaming `scan` at 38.51 ms / 6.16 MiB),
+and `list-tags` 42.50 ms / 31.64 MiB (single bulk tag lookup after
+loading all 20000 rows).

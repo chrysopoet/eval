@@ -1,6 +1,6 @@
 //! The store port: what the core needs from storage, and the one rule for recording.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::domain::{Conditions, Run, RunData, RunId};
 use crate::error::{RecordError, StoreError};
@@ -14,6 +14,32 @@ pub trait ReadStore {
     fn list(&self, filter: &Filter) -> Result<Vec<Run>, StoreError>;
     /// The tags of the run with this id, in order.
     fn tags_of(&self, id: RunId) -> Result<BTreeSet<String>, StoreError>;
+    /// The tags of each run in `ids`, keyed by run id. Missing ids are omitted unless the caller
+    /// checks existence separately; runs without tags may be omitted from the map.
+    fn tags_of_many(&self, ids: &[RunId]) -> Result<BTreeMap<RunId, BTreeSet<String>>, StoreError> {
+        let mut all = BTreeMap::new();
+        for &id in ids {
+            let tags = self.tags_of(id)?;
+            if !tags.is_empty() {
+                all.insert(id, tags);
+            }
+        }
+        Ok(all)
+    }
+    /// The batch id of the newest matching run (by `recorded_at_ms`, then `id`) that carries a
+    /// `batch` condition, or `None` if no matching run has one.
+    fn latest_batch(&self, filter: &Filter) -> Result<Option<String>, StoreError> {
+        let mut newest: Option<((i64, RunId), String)> = None;
+        self.scan(filter, &mut |run| {
+            if let Some(batch) = run.data.conditions.get(crate::workflow::BATCH) {
+                let at = (run.data.recorded_at_ms, run.id);
+                if newest.as_ref().is_none_or(|(best, _)| at > *best) {
+                    newest = Some((at, batch.clone()));
+                }
+            }
+        })?;
+        Ok(newest.map(|(_, batch)| batch))
+    }
     /// Calls `visit` with each run that matches the filter, oldest first, as [`ReadStore::list`]
     /// would give them, its limit included. A store that can read one run at a time does, so a
     /// caller that keeps less than the runs reads a large store in little memory (ADR yufv). The

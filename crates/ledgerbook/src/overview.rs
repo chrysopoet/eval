@@ -85,8 +85,15 @@ pub fn check_names<S: ReadStore + ?Sized>(
     measurement: &str,
     observation: Option<&str>,
 ) -> Result<(), LookupError> {
-    let all = describe(store, &Filter::default())?;
-    let Some(found) = all.iter().find(|m| m.measurement == measurement) else {
+    let scoped = describe(
+        store,
+        &Filter {
+            measurement: Some(measurement.to_string()),
+            ..Filter::default()
+        },
+    )?;
+    let Some(found) = scoped.iter().find(|m| m.measurement == measurement) else {
+        let all = describe(store, &Filter::default())?;
         return Err(LookupError::UnknownMeasurement {
             name: measurement.to_string(),
             known: all.iter().map(|m| m.measurement.clone()).collect(),
@@ -358,6 +365,46 @@ mod tests {
                 name: "wal_time".into(),
                 known: vec!["completed".into(), "wall_time".into()],
             })
+        );
+    }
+
+    #[test]
+    fn check_names_scopes_to_target_measurement_before_falling_back() {
+        use std::cell::RefCell;
+
+        struct RecordingStore {
+            inner: Runs,
+            filters: RefCell<Vec<Option<String>>>,
+        }
+
+        impl ReadStore for RecordingStore {
+            fn get(&self, id: RunId) -> Result<Run, StoreError> {
+                self.inner.get(id)
+            }
+            fn list(&self, filter: &Filter) -> Result<Vec<Run>, StoreError> {
+                self.filters.borrow_mut().push(filter.measurement.clone());
+                self.inner.list(filter)
+            }
+            fn tags_of(&self, id: RunId) -> Result<BTreeSet<String>, StoreError> {
+                self.inner.tags_of(id)
+            }
+        }
+
+        let store = RecordingStore {
+            inner: store(),
+            filters: RefCell::new(Vec::new()),
+        };
+        assert_eq!(check_names(&store, "load", Some("wall_time")), Ok(()));
+        assert_eq!(*store.filters.borrow(), vec![Some("load".to_string())]);
+
+        store.filters.borrow_mut().clear();
+        assert!(matches!(
+            check_names(&store, "missing", None),
+            Err(LookupError::UnknownMeasurement { .. })
+        ));
+        assert_eq!(
+            *store.filters.borrow(),
+            vec![Some("missing".to_string()), None]
         );
     }
 }

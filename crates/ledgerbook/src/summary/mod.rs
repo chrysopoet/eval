@@ -6,12 +6,12 @@ mod stats;
 
 pub(crate) use aggregate::summarise_refs;
 pub use aggregate::{
-    count_completed, summarise, summarise_all, FlagSummary, GroupSummary, NumberSummary,
-    PredictedSummary, Runs, SummaryScan, TextCount, TextSummary,
+    count_completed, summarise, summarise_all, AllSummaryScan, FlagSummary, GroupSummary,
+    NumberSummary, PredictedSummary, Runs, SummaryScan, TextCount, TextSummary,
 };
 pub use checks::{
     check_comparable, check_completed, check_median_at_most, check_one_value, not_worse_within,
-    Bound, CompletedCheck, MedianBoundCheck, OneValueCheck,
+    Bound, CompletedCheck, CompletedScan, MedianBoundCheck, OneValueCheck, OneValueScan,
 };
 pub(crate) use stats::better_for_delta;
 pub use stats::{

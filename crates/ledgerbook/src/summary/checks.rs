@@ -35,11 +35,36 @@ pub struct CompletedCheck {
 /// failing and counts as passed, as for [`Runs::Completed`]. No run read does not hold it, so a
 /// filter that matches nothing never passes a check.
 pub fn check_completed(runs: &[Run]) -> CompletedCheck {
-    let failed = runs.iter().filter(|run| run.is_failed()).count();
-    CompletedCheck {
-        runs: runs.len(),
-        failed,
-        met: !runs.is_empty() && failed == 0,
+    let mut scan = CompletedScan::default();
+    for run in runs {
+        scan.add(run);
+    }
+    scan.finish()
+}
+
+/// Streaming accumulator for [`check_completed`].
+#[derive(Default)]
+pub struct CompletedScan {
+    runs: usize,
+    failed: usize,
+}
+
+impl CompletedScan {
+    /// Visit one run.
+    pub fn add(&mut self, run: &Run) {
+        self.runs += 1;
+        if run.is_failed() {
+            self.failed += 1;
+        }
+    }
+
+    /// Finish and produce the [`CompletedCheck`].
+    pub fn finish(self) -> CompletedCheck {
+        CompletedCheck {
+            runs: self.runs,
+            failed: self.failed,
+            met: self.runs > 0 && self.failed == 0,
+        }
     }
 }
 
@@ -61,28 +86,55 @@ pub struct OneValueCheck {
 /// the same digest from every install, say. `which` says whether runs that failed are read, as for
 /// [`super::summarise`].
 pub fn check_one_value(runs: &[Run], observation: &str, which: Runs) -> OneValueCheck {
-    let mut distinct: Vec<&Value> = Vec::new();
-    let mut carried = 0;
-    let read = runs
-        .iter()
-        .filter(|run| which == Runs::All || observation == COMPLETED || !run.is_failed());
-    for value in read.flat_map(|run| {
-        run.data
-            .observations
-            .iter()
-            .filter(|o| o.name == observation)
-            .map(|o| &o.value)
-    }) {
-        carried += 1;
-        if !distinct.contains(&value) {
-            distinct.push(value);
+    let mut scan = OneValueScan::new(observation, which);
+    for run in runs {
+        scan.add(run);
+    }
+    scan.finish()
+}
+
+/// Streaming accumulator for [`check_one_value`].
+pub struct OneValueScan<'a> {
+    observation: &'a str,
+    which: Runs,
+    distinct: Vec<Value>,
+    carried: usize,
+}
+
+impl<'a> OneValueScan<'a> {
+    /// Start an empty scan with the same failure policy as [`check_one_value`].
+    pub fn new(observation: &'a str, which: Runs) -> Self {
+        Self {
+            observation,
+            which,
+            distinct: Vec::new(),
+            carried: 0,
         }
     }
-    OneValueCheck {
-        observation: observation.to_string(),
-        runs: carried,
-        values: distinct.len(),
-        met: distinct.len() == 1,
+
+    /// Visit one run.
+    pub fn add(&mut self, run: &Run) {
+        if self.which == Runs::Completed && self.observation != COMPLETED && run.is_failed() {
+            return;
+        }
+        for o in &run.data.observations {
+            if o.name == self.observation {
+                self.carried += 1;
+                if !self.distinct.contains(&o.value) {
+                    self.distinct.push(o.value.clone());
+                }
+            }
+        }
+    }
+
+    /// Finish and produce the [`OneValueCheck`].
+    pub fn finish(self) -> OneValueCheck {
+        OneValueCheck {
+            observation: self.observation.to_string(),
+            runs: self.carried,
+            values: self.distinct.len(),
+            met: self.distinct.len() == 1,
+        }
     }
 }
 

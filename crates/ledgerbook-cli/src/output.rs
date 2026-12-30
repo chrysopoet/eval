@@ -40,8 +40,12 @@ fn with_tags(run: &Run, tags: &std::collections::BTreeSet<String>) -> Json {
     value
 }
 
-/// The runs listed, with their tags, and whether more matched than are shown.
-pub fn runs(runs: &[Run], tags: &[std::collections::BTreeSet<String>], truncated: bool) -> Answer {
+/// The runs listed, with their tags (in JSON mode), and whether more matched than are shown.
+pub fn runs(
+    runs: &[Run],
+    tags: Option<&[std::collections::BTreeSet<String>]>,
+    truncated: bool,
+) -> Answer {
     let mut text = String::new();
     for run in runs {
         let group = run.data.group.as_deref().unwrap_or("-");
@@ -58,15 +62,18 @@ pub fn runs(runs: &[Run], tags: &[std::collections::BTreeSet<String>], truncated
             observations.join("  ")
         );
     }
-    let all: Vec<Json> = runs
-        .iter()
-        .zip(tags)
-        .map(|(run, tags)| with_tags(run, tags))
-        .collect();
-    Answer {
-        text,
-        json: json!({ "runs": all, "truncated": truncated }),
-    }
+    let json = match tags {
+        Some(tags) => {
+            let all: Vec<Json> = runs
+                .iter()
+                .zip(tags)
+                .map(|(run, tags)| with_tags(run, tags))
+                .collect();
+            json!({ "runs": all, "truncated": truncated })
+        }
+        None => Json::Null,
+    };
+    Answer { text, json }
 }
 
 pub fn run(run: &Run, tags: &std::collections::BTreeSet<String>) -> Answer {
