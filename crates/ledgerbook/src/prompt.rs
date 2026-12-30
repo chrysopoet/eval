@@ -264,7 +264,19 @@ pub fn reconcile(
     }
     let missing = expected - ids.len();
     let first_missing = (0..expected).find(|id| !ids.contains(id));
-    let totals = totals.unwrap_or_default();
+    let totals = totals.unwrap_or_else(|| {
+        if expected == 0 {
+            Tokens {
+                supplied: Some(0),
+                reused: Some(0),
+                evaluated: Some(0),
+                generated: Some(0),
+                reasoning: Some(0),
+            }
+        } else {
+            Tokens::default()
+        }
+    });
     for ((sum, total), min) in totals
         .fields()
         .into_iter()
@@ -287,12 +299,43 @@ pub fn reconcile(
     })
 }
 
-#[test]
-fn stable_error_codes() {
-    let mut codes = BTreeSet::new();
-    for (error, code) in examples() {
-        assert_eq!(error.code(), code);
-        assert!(codes.insert(code));
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stable_error_codes() {
+        let mut codes = BTreeSet::new();
+        for (error, code) in examples() {
+            assert_eq!(error.code(), code);
+            assert!(codes.insert(code));
+        }
+        assert_eq!(codes.len(), CODES.len());
     }
-    assert_eq!(codes.len(), CODES.len());
+
+    #[test]
+    fn reconcile_zero_expected_steps_treats_totals_as_zero_and_detects_mismatches() {
+        let zero_totals = Tokens {
+            supplied: Some(0),
+            reused: Some(0),
+            evaluated: Some(0),
+            generated: Some(0),
+            reasoning: Some(0),
+        };
+        let ok_default = reconcile(0, &[], &[], Tokens::default()).unwrap();
+        assert_eq!(ok_default.missing, 0);
+        assert_eq!(ok_default.totals, zero_totals);
+        let ok_zero = reconcile(0, &[], &[], zero_totals).unwrap();
+        assert_eq!(ok_zero.totals, zero_totals);
+        let nonzero = Tokens {
+            supplied: Some(10),
+            ..Tokens::default()
+        };
+        assert_eq!(reconcile(0, &[], &[], nonzero), Err(Error::Mismatch));
+        let nonzero_gen = Tokens {
+            generated: Some(1),
+            ..Tokens::default()
+        };
+        assert_eq!(reconcile(0, &[], &[], nonzero_gen), Err(Error::Mismatch));
+    }
 }

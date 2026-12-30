@@ -1,5 +1,7 @@
 //! Requirement checks on summarised runs and group comparisons.
 
+use std::collections::BTreeSet;
+
 use crate::domain::{Direction, Run, Value, COMPLETED};
 use crate::error::SummaryError;
 
@@ -93,11 +95,73 @@ pub fn check_one_value(runs: &[Run], observation: &str, which: Runs) -> OneValue
     scan.finish()
 }
 
+/// Canonical total-order key for [`Value`] matching `PartialEq` (including `-0.0 == 0.0`).
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum ValueKey {
+    Number {
+        value: u64,
+        unit: String,
+        better: u8,
+    },
+    Flag(bool),
+    Text(String),
+    Predicted {
+        predicted: u64,
+        measured: u64,
+        unit: String,
+    },
+}
+
+fn canonical_f64_bits(v: f64) -> u64 {
+    if v == 0.0 {
+        0.0_f64.to_bits()
+    } else if v.is_nan() {
+        f64::NAN.to_bits()
+    } else {
+        v.to_bits()
+    }
+}
+
+fn direction_tag(direction: Direction) -> u8 {
+    match direction {
+        Direction::LowerIsBetter => 0,
+        Direction::HigherIsBetter => 1,
+        Direction::NoPreference => 2,
+    }
+}
+
+impl ValueKey {
+    fn from_value(value: &Value) -> Self {
+        match value {
+            Value::Number {
+                value,
+                unit,
+                better,
+            } => Self::Number {
+                value: canonical_f64_bits(*value),
+                unit: unit.clone(),
+                better: direction_tag(*better),
+            },
+            Value::Flag(flag) => Self::Flag(*flag),
+            Value::Text(text) => Self::Text(text.clone()),
+            Value::Predicted {
+                predicted,
+                measured,
+                unit,
+            } => Self::Predicted {
+                predicted: canonical_f64_bits(*predicted),
+                measured: canonical_f64_bits(*measured),
+                unit: unit.clone(),
+            },
+        }
+    }
+}
+
 /// Streaming accumulator for [`check_one_value`].
 pub struct OneValueScan<'a> {
     observation: &'a str,
     which: Runs,
-    distinct: Vec<Value>,
+    distinct: BTreeSet<ValueKey>,
     carried: usize,
 }
 
@@ -107,7 +171,7 @@ impl<'a> OneValueScan<'a> {
         Self {
             observation,
             which,
-            distinct: Vec::new(),
+            distinct: BTreeSet::new(),
             carried: 0,
         }
     }
@@ -120,9 +184,7 @@ impl<'a> OneValueScan<'a> {
         for o in &run.data.observations {
             if o.name == self.observation {
                 self.carried += 1;
-                if !self.distinct.contains(&o.value) {
-                    self.distinct.push(o.value.clone());
-                }
+                self.distinct.insert(ValueKey::from_value(&o.value));
             }
         }
     }
@@ -195,22 +257,36 @@ pub fn check_median_at_most(
     observation: &str,
     bound: &Bound,
 ) -> Result<MedianBoundCheck, SummaryError> {
+    if !bound.value.is_finite() {
+        return Err(SummaryError::OutOfRange(observation.to_string()));
+    }
     let mut counted = 0;
     let mut over = Vec::new();
+    let mut expected_unit: Option<&str> = None;
     let mut in_unit = bound.value;
     for group in groups {
         if group.flags.is_some() || group.texts.is_some() || group.predicted.is_some() {
             return Err(SummaryError::NotNumeric(observation.to_string()));
         }
         if let Some(numbers) = &group.number {
-            in_unit = match &bound.unit {
-                Some(unit) => crate::unit::convert(bound.value, unit, &numbers.unit)
-                    .ok_or_else(|| SummaryError::UnitMismatch(observation.to_string()))?,
-                None if crate::unit::is_memory(&numbers.unit) => {
-                    return Err(SummaryError::UnitRequired(observation.to_string()));
+            if let Some(unit) = expected_unit {
+                if unit != numbers.unit.as_str() {
+                    return Err(SummaryError::MixedUnits(observation.to_string()));
                 }
-                None => bound.value,
-            };
+            } else {
+                expected_unit = Some(numbers.unit.as_str());
+                in_unit = match &bound.unit {
+                    Some(unit) => crate::unit::convert(bound.value, unit, &numbers.unit)
+                        .ok_or_else(|| SummaryError::UnitMismatch(observation.to_string()))?,
+                    None if crate::unit::is_memory(&numbers.unit) => {
+                        return Err(SummaryError::UnitRequired(observation.to_string()));
+                    }
+                    None => bound.value,
+                };
+                if !in_unit.is_finite() {
+                    return Err(SummaryError::OutOfRange(observation.to_string()));
+                }
+            }
             counted += 1;
             if numbers.spread.median > in_unit {
                 over.push(group.key.clone());
@@ -240,6 +316,9 @@ pub fn not_worse_within(
     side: Side,
     tolerance_percent: f64,
 ) -> Result<bool, SummaryError> {
+    if !tolerance_percent.is_finite() || tolerance_percent < 0.0 {
+        return Err(SummaryError::OutOfRange(observation.to_string()));
+    }
     if matches!(compared, GroupComparison::Flags(_)) {
         return Err(SummaryError::NoTolerance(observation.to_string()));
     }
@@ -579,5 +658,85 @@ mod tests {
             not_worse_within(COMPLETED, &x, &y, &compared, Side::B, 10.0),
             Err(SummaryError::NoTolerance(COMPLETED.into()))
         );
+    }
+
+    #[test]
+    fn check_median_at_most_refuses_mixed_units_and_non_finite_bounds() {
+        let sec = Observation {
+            name: "prompt_ms".into(),
+            value: Value::Number {
+                value: 1.0,
+                unit: "s".into(),
+                better: Direction::LowerIsBetter,
+            },
+        };
+        let runs = [
+            run_with(1, "a", Some(true), vec![ms(10.0)]),
+            run_with(2, "b", Some(true), vec![sec]),
+        ];
+        let groups = summarise(&runs, "prompt_ms", Runs::Completed).unwrap();
+        assert_eq!(
+            check_median_at_most(&groups, "prompt_ms", &Bound::number(20.0)),
+            Err(SummaryError::MixedUnits("prompt_ms".into()))
+        );
+
+        let single = summarise(&runs[..1], "prompt_ms", Runs::Completed).unwrap();
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(
+                check_median_at_most(&single, "prompt_ms", &Bound::number(bad)),
+                Err(SummaryError::OutOfRange("prompt_ms".into()))
+            );
+        }
+        // Conversion overflow (f64::MAX GiB -> bytes) is refused as OutOfRange.
+        let bytes_obs = Observation {
+            name: "mem".into(),
+            value: Value::Number {
+                value: 100.0,
+                unit: "bytes".into(),
+                better: Direction::LowerIsBetter,
+            },
+        };
+        let mem_groups = summarise(
+            &[run_with(1, "g", Some(true), vec![bytes_obs])],
+            "mem",
+            Runs::All,
+        )
+        .unwrap();
+        assert_eq!(
+            check_median_at_most(&mem_groups, "mem", &Bound::in_unit(f64::MAX, "GiB")),
+            Err(SummaryError::OutOfRange("mem".into()))
+        );
+    }
+
+    #[test]
+    fn not_worse_within_refuses_nan_infinite_and_negative_tolerance() {
+        let runs = [
+            run_with(1, "a", Some(true), vec![ms(100.0)]),
+            run_with(2, "b", Some(true), vec![ms(100.0)]),
+        ];
+        let groups = summarise(&runs, "prompt_ms", Runs::Completed).unwrap();
+        let compared = compare_groups("prompt_ms", &groups[0], &groups[1]).unwrap();
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.001, -5.0] {
+            assert_eq!(
+                not_worse_within("prompt_ms", &groups[0], &groups[1], &compared, Side::B, bad),
+                Err(SummaryError::OutOfRange("prompt_ms".into()))
+            );
+        }
+    }
+
+    #[test]
+    fn one_value_treats_signed_zeros_as_equal_and_scales_with_distinct_values() {
+        let zeros = [
+            run_with(1, "g", Some(true), vec![ms(0.0)]),
+            run_with(2, "g", Some(true), vec![ms(-0.0)]),
+        ];
+        let check = check_one_value(&zeros, "prompt_ms", Runs::Completed);
+        assert_eq!((check.runs, check.values, check.met), (2, 1, true));
+
+        let many: Vec<Run> = (0..500)
+            .map(|i| run_with(i, "g", Some(true), vec![ms(i as f64)]))
+            .collect();
+        let check = check_one_value(&many, "prompt_ms", Runs::Completed);
+        assert_eq!((check.runs, check.values, check.met), (500, 500, false));
     }
 }

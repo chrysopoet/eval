@@ -190,33 +190,39 @@ impl Building {
             entry.first_recorded_ms = entry.first_recorded_ms.min(data.recorded_at_ms);
             // The rule of `latest_batch`: the newest by time, then by id.
             let at = (data.recorded_at_ms, run.id);
-            if self
-                .newest_batch
-                .as_ref()
-                .is_none_or(|(newest, _)| at > *newest)
-            {
-                self.newest_batch = Some((at, batch.clone()));
+            match &mut self.newest_batch {
+                Some((newest, name)) if at > *newest => {
+                    *newest = at;
+                    if name != batch {
+                        name.clone_from(batch);
+                    }
+                }
+                None => self.newest_batch = Some((at, batch.clone())),
+                _ => {}
             }
         }
         for observation in &data.observations {
             let (unit, better) = match &observation.value {
-                Value::Number { unit, better, .. } => (Some(unit.clone()), Some(*better)),
-                Value::Predicted { unit, .. } => (Some(unit.clone()), None),
+                Value::Number { unit, better, .. } => (Some(unit.as_str()), Some(*better)),
+                Value::Predicted { unit, .. } => (Some(unit.as_str()), None),
                 Value::Flag(_) | Value::Text(_) => (None, None),
             };
             let kind = observation.value.kind();
             match self.observations.iter_mut().find(|o| {
-                o.name == observation.name && o.kind == kind && o.unit == unit && o.better == better
+                o.name == observation.name
+                    && o.kind == kind
+                    && o.unit.as_deref() == unit
+                    && o.better == better
             }) {
                 Some(known) => known.runs += 1,
                 None => {
                     added += std::mem::size_of::<ObservationOverview>()
                         + observation.name.len()
-                        + unit.as_ref().map_or(0, String::len);
+                        + unit.map_or(0, str::len);
                     self.observations.push(ObservationOverview {
                         name: observation.name.clone(),
                         kind,
-                        unit,
+                        unit: unit.map(str::to_owned),
                         better,
                         runs: 1,
                     });

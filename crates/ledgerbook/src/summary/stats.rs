@@ -242,27 +242,70 @@ pub fn fisher_exact(true_a: usize, runs_a: usize, true_b: usize, runs_b: usize) 
     );
     let total = runs_a + runs_b;
     let trues = true_a + true_b;
-    // ln(k!) for k from 0 to the total.
-    let mut ln_factorial = Vec::with_capacity(total + 1);
-    ln_factorial.push(0.0_f64);
-    for k in 1..=total {
-        ln_factorial.push(ln_factorial[k - 1] + (k as f64).ln());
-    }
-    let ln_choose = |n: usize, k: usize| ln_factorial[n] - ln_factorial[k] - ln_factorial[n - k];
-    // The probability that `a` holds `x` of the true ones, with every margin fixed.
-    let ln_probability =
-        |x: usize| ln_choose(runs_a, x) + ln_choose(runs_b, trues - x) - ln_choose(total, trues);
-    let observed = ln_probability(true_a);
-    // A relative margin, so a table as likely as the observed one is not lost to rounding.
-    let limit = observed + 1e-7_f64.ln_1p();
     let low = trues.saturating_sub(runs_b);
     let high = trues.min(runs_a);
-    let p: f64 = (low..=high)
-        .map(ln_probability)
-        .filter(|ln_p| *ln_p <= limit)
-        .map(f64::exp)
-        .sum();
-    p.clamp(0.0, 1.0)
+    if low == high {
+        return 1.0;
+    }
+    // Mode of the hypergeometric distribution: P(mode) is the global maximum, so ratios
+    // r(x) = P(x) / P(mode) stay in [0, 1] without overflow or O(N) table allocation.
+    let mode = (((runs_a as u128 + 1) * (trues as u128 + 1)) / (total as u128 + 2)) as usize;
+    let mode = mode.clamp(low, high);
+    if true_a == mode {
+        return 1.0;
+    }
+    let step_right = |x: usize| -> f64 {
+        ((runs_a - x) as f64 * (trues - x) as f64)
+            / ((x + 1) as f64 * (runs_b + x + 1 - trues) as f64)
+    };
+    let step_left = |x: usize| -> f64 {
+        (x as f64 * (runs_b + x - trues) as f64)
+            / ((runs_a - x + 1) as f64 * (trues - x + 1) as f64)
+    };
+    // Walk from mode to true_a to obtain r(true_a).
+    let mut observed = 1.0_f64;
+    if true_a > mode {
+        for x in mode..true_a {
+            observed *= step_right(x);
+            if observed == 0.0 {
+                break;
+            }
+        }
+    } else {
+        for x in ((true_a + 1)..=mode).rev() {
+            observed *= step_left(x);
+            if observed == 0.0 {
+                break;
+            }
+        }
+    }
+    // A relative margin, so a table as likely as the observed one is not lost to rounding.
+    let limit = observed * (1.0 + 1e-7);
+    let mut total_r = 1.0_f64;
+    let mut extreme_r = if 1.0 <= limit { 1.0 } else { 0.0 };
+    let mut r = 1.0_f64;
+    for x in mode..high {
+        r *= step_right(x);
+        total_r += r;
+        if r <= limit {
+            extreme_r += r;
+        }
+        if r == 0.0 {
+            break;
+        }
+    }
+    let mut r = 1.0_f64;
+    for x in ((low + 1)..=mode).rev() {
+        r *= step_left(x);
+        total_r += r;
+        if r <= limit {
+            extreme_r += r;
+        }
+        if r == 0.0 {
+            break;
+        }
+    }
+    (extreme_r / total_r).clamp(0.0, 1.0)
 }
 
 /// The p-value of the Mann-Whitney rank test, two-sided (ADR j3at): the chance, if both groups
@@ -326,27 +369,53 @@ fn rank_test_within(a: &[f64], b: &[f64], exact_work: usize) -> f64 {
         .map(|(_, d)| *d)
         .sum();
     let mean = m * (n + 1);
+    if observed == mean {
+        return 1.0;
+    }
     let sums = n * (n + 1);
     if m.saturating_mul(n).saturating_mul(sums) <= exact_work {
-        // ways[j][s]: the ways to choose j of the ranks so far with a doubled sum of s.
-        let mut ways = vec![vec![0.0_f64; sums + 1]; m + 1];
-        ways[0][0] = 1.0;
-        for (seen, rank) in doubled.iter().enumerate() {
-            for j in (1..=m.min(seen + 1)).rev() {
-                for s in (*rank..=sums).rev() {
-                    let before = ways[j - 1][s - rank];
-                    ways[j][s] += before;
+        // Prefix sums of sorted `doubled` give tight reachable sum bounds for every (seen, j).
+        let mut prefix = Vec::with_capacity(n + 1);
+        prefix.push(0usize);
+        for &rank in &doubled {
+            prefix.push(prefix[prefix.len() - 1] + rank);
+        }
+        let max_sum = prefix[n] - prefix[n - m];
+        let stride = max_sum + 1;
+        // Flat 1D table: ways[j * stride + s] counts ways to choose j ranks with doubled sum s.
+        let mut ways = vec![0.0_f64; (m + 1) * stride];
+        ways[0] = 1.0;
+        for (seen, &rank) in doubled.iter().enumerate() {
+            let remaining = n - 1 - seen;
+            let j_min = m.saturating_sub(remaining).max(1);
+            let j_max = m.min(seen + 1);
+            for j in (j_min..=j_max).rev() {
+                let min_prev = prefix[j - 1];
+                let max_prev = prefix[seen] - prefix[seen - (j - 1)];
+                let (prev_rows, curr_rows) = ways.split_at_mut(j * stride);
+                let src = &prev_rows[(j - 1) * stride + min_prev..=(j - 1) * stride + max_prev];
+                let dst = &mut curr_rows[min_prev + rank..=max_prev + rank];
+                for (d, &s) in dst.iter_mut().zip(src) {
+                    *d += s;
                 }
             }
         }
-        let total: f64 = ways[m].iter().sum();
+        let final_row = &ways[m * stride..(m + 1) * stride];
+        let min_final = prefix[m];
         let far = observed.abs_diff(mean);
-        let extreme: f64 = ways[m]
+        let mut total = 0.0_f64;
+        let mut extreme = 0.0_f64;
+        for (s, &w) in final_row
             .iter()
             .enumerate()
-            .filter(|(s, _)| s.abs_diff(mean) >= far)
-            .map(|(_, w)| *w)
-            .sum();
+            .skip(min_final)
+            .take(max_sum - min_final + 1)
+        {
+            total += w;
+            if s.abs_diff(mean) >= far {
+                extreme += w;
+            }
+        }
         return (extreme / total).clamp(0.0, 1.0);
     }
     // The normal approximation, on U = the smaller group's sum of ranks less its least possible.
@@ -421,7 +490,13 @@ fn wilson(group: &FlagSummary) -> Option<(f64, f64, f64)> {
 
 /// Compares two groups' flags (ADR dz8c).
 pub fn compare_flags(a: &FlagSummary, b: &FlagSummary) -> FlagComparison {
-    let rate = |flags: &FlagSummary| flags.completed as f64 / flags.total as f64 * 100.0;
+    let rate = |flags: &FlagSummary| {
+        if flags.total == 0 {
+            0.0
+        } else {
+            flags.completed as f64 / flags.total as f64 * 100.0
+        }
+    };
     let (rate_a, rate_b) = (rate(a), rate(b));
     let p_value = fisher_exact(a.completed, a.total, b.completed, b.total);
     let larger = if p_value > SIGNIFICANCE || rate_a == rate_b {
@@ -1042,5 +1117,153 @@ mod tests {
         let compared = by_spread(compare_groups("prompt_ms", &a, &b).unwrap());
         assert_eq!(compared.better, Some(Side::A));
         assert_eq!(compared.signed_difference, None);
+    }
+
+    #[test]
+    fn compare_flags_guards_zero_total_without_nan() {
+        let empty = FlagSummary {
+            completed: 0,
+            total: 0,
+        };
+        let non_empty = FlagSummary {
+            completed: 3,
+            total: 4,
+        };
+        for (a, b) in [(&empty, &empty), (&empty, &non_empty), (&non_empty, &empty)] {
+            let cmp = compare_flags(a, b);
+            assert!(cmp.rate_a.is_finite() && cmp.rate_b.is_finite() && cmp.difference.is_finite());
+            assert_eq!(cmp.p_value, 1.0);
+            assert_eq!(cmp.larger, None);
+        }
+    }
+
+    #[test]
+    fn fisher_exact_recurrence_matches_reference_log_factorial() {
+        fn reference_fisher(true_a: usize, runs_a: usize, true_b: usize, runs_b: usize) -> f64 {
+            let total = runs_a + runs_b;
+            let trues = true_a + true_b;
+            let mut ln_fact = Vec::with_capacity(total + 1);
+            ln_fact.push(0.0_f64);
+            for k in 1..=total {
+                ln_fact.push(ln_fact[k - 1] + (k as f64).ln());
+            }
+            let ln_c = |n: usize, k: usize| ln_fact[n] - ln_fact[k] - ln_fact[n - k];
+            let ln_p = |x: usize| ln_c(runs_a, x) + ln_c(runs_b, trues - x) - ln_c(total, trues);
+            let obs = ln_p(true_a);
+            let limit = obs + 1e-7_f64.ln_1p();
+            let low = trues.saturating_sub(runs_b);
+            let high = trues.min(runs_a);
+            (low..=high)
+                .map(ln_p)
+                .filter(|p| *p <= limit)
+                .map(f64::exp)
+                .sum::<f64>()
+                .clamp(0.0, 1.0)
+        }
+
+        for (ta, na, tb, nb) in [
+            (0, 0, 0, 0),
+            (0, 0, 5, 10),
+            (0, 1, 0, 1),
+            (1, 1, 0, 1),
+            (3, 4, 1, 4),
+            (0, 10, 10, 10),
+            (5, 10, 5, 10),
+            (2, 15, 9, 20),
+            (56, 60, 60, 60),
+            (120, 200, 155, 220),
+            (480, 1000, 520, 1000),
+            (1, 500, 0, 500),
+        ] {
+            let got = fisher_exact(ta, na, tb, nb);
+            let want = reference_fisher(ta, na, tb, nb);
+            assert!(
+                (got - want).abs() < 1e-9,
+                "({ta}/{na} vs {tb}/{nb}): got={got} want={want}"
+            );
+        }
+    }
+
+    #[test]
+    fn optimized_rank_test_matches_reference_dp_with_and_without_ties() {
+        fn reference_rank_exact(a: &[f64], b: &[f64]) -> f64 {
+            let n = a.len() + b.len();
+            let mut all: Vec<(f64, bool)> = a
+                .iter()
+                .map(|v| (*v, true))
+                .chain(b.iter().map(|v| (*v, false)))
+                .collect();
+            all.sort_by(|x, y| x.0.total_cmp(&y.0));
+            let mut doubled = vec![0usize; n];
+            let mut start = 0;
+            while start < n {
+                let mut end = start;
+                while end + 1 < n && all[end + 1].0 == all[start].0 {
+                    end += 1;
+                }
+                for slot in &mut doubled[start..=end] {
+                    *slot = start + end + 2;
+                }
+                start = end + 1;
+            }
+            let (small_is_a, m) = if a.len() <= b.len() {
+                (true, a.len())
+            } else {
+                (false, b.len())
+            };
+            let observed: usize = all
+                .iter()
+                .zip(&doubled)
+                .filter(|((_, in_a), _)| *in_a == small_is_a)
+                .map(|(_, d)| *d)
+                .sum();
+            let mean = m * (n + 1);
+            let sums = n * (n + 1);
+            let mut ways = vec![vec![0.0_f64; sums + 1]; m + 1];
+            ways[0][0] = 1.0;
+            for (seen, rank) in doubled.iter().enumerate() {
+                for j in (1..=m.min(seen + 1)).rev() {
+                    for s in (*rank..=sums).rev() {
+                        let before = ways[j - 1][s - rank];
+                        ways[j][s] += before;
+                    }
+                }
+            }
+            let total: f64 = ways[m].iter().sum();
+            let far = observed.abs_diff(mean);
+            let extreme: f64 = ways[m]
+                .iter()
+                .enumerate()
+                .filter(|(s, _)| s.abs_diff(mean) >= far)
+                .map(|(_, w)| *w)
+                .sum();
+            (extreme / total).clamp(0.0, 1.0)
+        }
+
+        let cases: Vec<(Vec<f64>, Vec<f64>)> = vec![
+            (vec![1.0, 2.0, 3.0], vec![1.0, 2.0, 3.0]),
+            (vec![1.0, 1.0], vec![1.0, 2.0, 3.0, 3.0]),
+            (vec![5.0], vec![1.0, 1.0, 5.0, 9.0]),
+            (sequence(10, 12), sequence(11, 18)),
+            (
+                sequence(20, 15)
+                    .into_iter()
+                    .map(|v| (v * 2.0).round())
+                    .collect(),
+                sequence(21, 15)
+                    .into_iter()
+                    .map(|v| (v * 2.0).round())
+                    .collect(),
+            ),
+            (
+                sequence(30, 20),
+                sequence(31, 25).into_iter().map(|v| v + 4.0).collect(),
+            ),
+        ];
+        for (a, b) in cases {
+            let got = rank_test_within(&a, &b, usize::MAX);
+            let want = reference_rank_exact(&a, &b);
+            assert!((got - want).abs() < 1e-12, "got={got} want={want}");
+        }
     }
 }

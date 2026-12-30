@@ -121,8 +121,12 @@ pub fn latest_batch(runs: &[Run]) -> Option<String> {
 pub struct ReportRow {
     /// The group's summary, as `summary` gives it.
     pub summary: GroupSummary,
+    /// Against the baseline: the numeric comparison computed via [`summary::compare_numbers`],
+    /// or `None` for the baseline itself or a non-numeric group.
+    pub comparison: Option<summary::Comparison>,
     /// Against the baseline: the difference of medians in percent of the baseline's median, or
-    /// `None` for the baseline itself, a group with no numbers, or a baseline median of 0.
+    /// `None` for the baseline itself, a group with no numbers, a baseline median of 0, or a
+    /// non-finite ratio.
     pub percent: Option<f64>,
     /// Against the baseline: whether the difference may be noise (see [`compare`]).
     pub within_spread: Option<bool>,
@@ -220,35 +224,35 @@ impl<'a> ReportScan<'a> {
         let groups = self.summary.finish_report()?;
         let base = baseline
             .and_then(|key| groups.iter().find(|group| group.key == key))
-            .and_then(|group| group.number.as_ref());
-        Ok(groups
-            .iter()
-            .map(|group| {
-                let numbers = group.number.as_ref();
-                let against = match (&base, &numbers, baseline) {
-                    (Some(base), Some(numbers), Some(key)) if group.key != key => {
-                        let compared = compare(&base.values, &numbers.values)
-                            .expect("a summary holds a number");
-                        let median = base.spread.median;
-                        let percent =
-                            (median != 0.0).then(|| compared.difference / median.abs() * 100.0);
-                        (percent, Some(compared.within_spread))
-                    }
-                    _ => (None, None),
-                };
-                let drift = numbers.and_then(|_| {
-                    let mut samples = self.drift_samples.remove(&group.key)?;
-                    drift_from_samples(&mut samples)
-                });
-                ReportRow {
-                    summary: group.clone(),
-                    percent: against.0,
-                    within_spread: against.1,
-                    drifted: drift.map(|d| d.apart),
-                    drift_percent: drift.and_then(|d| d.percent),
+            .and_then(|group| group.number.clone());
+        let mut rows = Vec::with_capacity(groups.len());
+        for group in groups {
+            let (comparison, percent, within_spread) = match (&base, &group.number, baseline) {
+                (Some(base), Some(numbers), Some(key)) if group.key != key => {
+                    let compared = summary::compare_numbers(self.observation, base, numbers)?;
+                    let median = base.spread.median;
+                    let percent = (median != 0.0)
+                        .then(|| compared.difference / median.abs() * 100.0)
+                        .filter(|p| p.is_finite());
+                    let within = compared.within_spread;
+                    (Some(compared), percent, Some(within))
                 }
-            })
-            .collect())
+                _ => (None, None, None),
+            };
+            let drift = group.number.as_ref().and_then(|_| {
+                let mut samples = self.drift_samples.remove(&group.key)?;
+                drift_from_samples(&mut samples)
+            });
+            rows.push(ReportRow {
+                summary: group,
+                comparison,
+                percent,
+                within_spread,
+                drifted: drift.map(|d| d.apart),
+                drift_percent: drift.and_then(|d| d.percent),
+            });
+        }
+        Ok(rows)
     }
 }
 
@@ -264,7 +268,9 @@ fn drift_from_samples(samples: &mut [(i64, RunId, f64)]) -> Option<Drift> {
     let median = spread(earlier)?.median;
     Some(Drift {
         apart: !compared.within_spread,
-        percent: (median != 0.0).then(|| compared.difference / median.abs() * 100.0),
+        percent: (median != 0.0)
+            .then(|| compared.difference / median.abs() * 100.0)
+            .filter(|p| p.is_finite()),
     })
 }
 
@@ -304,32 +310,19 @@ pub struct Drift {
 /// earlier and the later half differ beyond the noise (the rule `compare` uses for two groups), and by how
 /// much the median moved. `None` with fewer: too few to tell.
 pub fn drift(runs: &[Run], key: &str, observation: &str, which: Runs) -> Option<Drift> {
-    let mut members: Vec<&Run> = runs
-        .iter()
-        .filter(|run| run.group_key() == key)
-        .filter(|run| which == Runs::All || !run.is_failed())
-        .collect();
-    members.sort_by_key(|run| (run.data.recorded_at_ms, run.id));
-    let values: Vec<f64> = members
-        .iter()
-        .flat_map(|run| run.data.observations.iter())
-        .filter(|o| o.name == observation)
-        .filter_map(|o| match o.value {
-            Value::Number { value, .. } => Some(value),
-            _ => None,
-        })
-        .collect();
-    if values.len() < DRIFT_MIN_NUMBERS {
-        return None;
+    let mut samples = Vec::new();
+    for run in runs {
+        if (which == Runs::All || !run.is_failed()) && run.group_key() == key {
+            for o in &run.data.observations {
+                if o.name == observation {
+                    if let Value::Number { value, .. } = o.value {
+                        samples.push((run.data.recorded_at_ms, run.id, value));
+                    }
+                }
+            }
+        }
     }
-    let half = values.len() / 2;
-    let (earlier, later) = (&values[..half], &values[values.len() - half..]);
-    let compared = compare(earlier, later)?;
-    let median = spread(earlier)?.median;
-    Some(Drift {
-        apart: !compared.within_spread,
-        percent: (median != 0.0).then(|| compared.difference / median.abs() * 100.0),
-    })
+    drift_from_samples(&mut samples)
 }
 
 /// The order in which a spec runs its cells (ADR yufv).
@@ -618,5 +611,71 @@ mod tests {
             cells.sort_unstable();
             assert_eq!(cells, [0, 1, 2, 3, 4], "every cell once in each round");
         }
+    }
+
+    #[test]
+    fn report_refuses_mixed_units_and_guards_non_finite_percent_and_drift() {
+        let mut other_unit = run(2, "b", 2, 5.0, None);
+        other_unit.data.observations[0].value = Value::Number {
+            value: 5.0,
+            unit: "s".into(),
+            better: Direction::LowerIsBetter,
+        };
+        assert_eq!(
+            report(
+                &[run(1, "a", 1, 1.0, None), other_unit],
+                "t",
+                Runs::All,
+                Some("a")
+            ),
+            Err(SummaryError::MixedUnits("t".into()))
+        );
+
+        let mut other_dir = run(2, "b", 2, 5.0, None);
+        other_dir.data.observations[0].value = Value::Number {
+            value: 5.0,
+            unit: "ms".into(),
+            better: Direction::HigherIsBetter,
+        };
+        assert_eq!(
+            report(
+                &[run(1, "a", 1, 1.0, None), other_dir],
+                "t",
+                Runs::All,
+                Some("a")
+            ),
+            Err(SummaryError::MixedUnits("t".into()))
+        );
+
+        assert_eq!(
+            report(
+                &[
+                    run(1, "a", 1, -f64::MAX, None),
+                    run(2, "b", 2, f64::MAX, None)
+                ],
+                "t",
+                Runs::All,
+                Some("a"),
+            ),
+            Err(SummaryError::OutOfRange("t".into()))
+        );
+
+        // Overflowing percent (tiny baseline median, huge difference) yields None instead of inf.
+        let rows = report(
+            &[run(1, "a", 1, 1e-308, None), run(2, "b", 2, 1e308, None)],
+            "t",
+            Runs::All,
+            Some("a"),
+        )
+        .unwrap();
+        let b = rows.iter().find(|r| r.summary.key == "b").unwrap();
+        assert_eq!(b.percent, None);
+        assert!(b.comparison.is_some());
+
+        // Drift also guards non-finite percent.
+        let extreme_drift = group_of(&[1e-308, 1e-308, 1e-308, 1e-308, 1e308, 1e308, 1e308, 1e308]);
+        let verdict = drift(&extreme_drift, "g", "t", Runs::Completed).unwrap();
+        assert!(verdict.apart);
+        assert_eq!(verdict.percent, None);
     }
 }

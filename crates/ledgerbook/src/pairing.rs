@@ -2,7 +2,7 @@
 //! one condition, and the differences of the pairs are tested. Pairing removes what the runs share
 //! under that condition, such as one session or one case, from the noise of the comparison.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::domain::{Direction, Run, Value};
 use crate::summary::{better_for_delta, spread, Side, SIGNIFICANCE};
@@ -123,63 +123,114 @@ pub fn analyse(
             "choose two different groups instead of '{a}' twice"
         ));
     }
-    let mut metadata = None;
+    let mut seen = [false, false];
     let mut excluded = [Exclusions::default(), Exclusions::default()];
-    let mut keys = [BTreeSet::new(), BTreeSet::new()];
-    for (side, group) in [a, b].into_iter().enumerate() {
-        let mut selected = runs
-            .iter()
-            .filter(|r| r.data.group.as_deref() == Some(group))
-            .peekable();
-        if selected.peek().is_none() {
-            return Err(format!("unknown group '{group}' in the selection"));
+    let mut side_meta: [Option<(&str, Direction)>; 2] = [None, None];
+    let mut side_error: [Option<String>; 2] = [None, None];
+    let mut side_b_err_before_meta = false;
+    let mut sides: BTreeMap<&str, (Vec<f64>, Vec<f64>)> = BTreeMap::new();
+    for run in runs {
+        let (side, group) = match run.data.group.as_deref() {
+            Some(group) if group == a => (0usize, a),
+            Some(group) if group == b => (1usize, b),
+            _ => continue,
+        };
+        seen[side] = true;
+        if !include_failed && run.is_failed() {
+            excluded[side].failed += 1;
+            continue;
         }
-        let counts = &mut excluded[side];
-        for run in selected {
-            if !include_failed && run.is_failed() {
-                counts.failed += 1;
-                continue;
-            }
-            let Some(case) = run.data.conditions.get(key) else {
-                counts.missing_key += 1;
-                continue;
-            };
-            let Some(found) = run.data.observations.iter().find(|o| o.name == observation) else {
-                counts.missing_observation += 1;
-                continue;
-            };
-            let Value::Number { unit, better, .. } = &found.value else {
-                return Err(format!(
+        let Some(case) = run.data.conditions.get(key) else {
+            excluded[side].missing_key += 1;
+            continue;
+        };
+        let Some(found) = run.data.observations.iter().find(|o| o.name == observation) else {
+            excluded[side].missing_observation += 1;
+            continue;
+        };
+        let Value::Number {
+            value,
+            unit,
+            better,
+        } = &found.value
+        else {
+            if side_error[side].is_none() {
+                if side == 1 && side_meta[1].is_none() {
+                    side_b_err_before_meta = true;
+                }
+                side_error[side] = Some(format!(
                     "'{observation}' must be numeric in group '{group}'"
                 ));
-            };
-            if metadata.is_some_and(|prior| prior != (unit, *better)) {
-                return Err(format!(
-                    "'{observation}' has inconsistent units or directions in '{a}' and '{b}'"
-                ));
             }
-            metadata = Some((unit, *better));
-            keys[side].insert(case);
+            continue;
+        };
+        match side_meta[side] {
+            None => side_meta[side] = Some((unit.as_str(), *better)),
+            Some(prior) if prior != (unit.as_str(), *better) => {
+                if side_error[side].is_none() {
+                    side_error[side] = Some(format!(
+                        "'{observation}' has inconsistent units or directions in '{a}' and '{b}'"
+                    ));
+                }
+            }
+            Some(_) => {}
+        }
+        let entry = sides.entry(case.as_str()).or_default();
+        if side == 0 {
+            entry.0.push(*value);
+        } else {
+            entry.1.push(*value);
         }
     }
-    let matched = pairs(runs, observation, a, b, key, include_failed);
+    if !seen[0] {
+        return Err(format!("unknown group '{a}' in the selection"));
+    }
+    if let Some(err) = side_error[0].take() {
+        return Err(err);
+    }
+    if !seen[1] {
+        return Err(format!("unknown group '{b}' in the selection"));
+    }
+    if side_b_err_before_meta {
+        if let Some(err) = side_error[1].take() {
+            return Err(err);
+        }
+    }
+    if let (Some(ma), Some(mb)) = (side_meta[0], side_meta[1]) {
+        if ma != mb {
+            return Err(format!(
+                "'{observation}' has inconsistent units or directions in '{a}' and '{b}'"
+            ));
+        }
+    }
+    if let Some(err) = side_error[1].take() {
+        return Err(err);
+    }
+    let mut matched = Vec::new();
+    for (value, (va, vb)) in sides {
+        match (spread(&va), spread(&vb)) {
+            (Some(sa), Some(sb)) => matched.push((value.to_string(), sa.median, sb.median)),
+            (Some(_), None) => excluded[0].unmatched += 1,
+            (None, Some(_)) => excluded[1].unmatched += 1,
+            (None, None) => {}
+        }
+    }
     if matched.is_empty() {
         return Err(format!(
             "no shared usable '{key}' for '{observation}' in '{a}' and '{b}'"
         ));
     }
-    for (counts, values) in excluded.iter_mut().zip(keys) {
-        counts.unmatched = values.len() - matched.len();
-    }
     let differing = differing(&matched);
     if differing < MIN_DIFFERING {
         return Err(format!("only {differing} pairs of '{a}' and '{b}' by '{key}' differ for '{observation}'; the paired test needs at least {MIN_DIFFERING}"));
     }
-    let (unit, direction) = metadata.ok_or("no numeric observations")?;
+    let (unit, direction) = side_meta[0]
+        .or(side_meta[1])
+        .ok_or("no numeric observations")?;
     let [a, b] = excluded;
     Ok(Analysis {
         test: checked_comparison(&matched, direction)?,
-        unit: unit.clone(),
+        unit: unit.to_string(),
         direction,
         differing,
         a,
@@ -237,31 +288,35 @@ pub fn signed_rank_p(differences: &[f64]) -> Result<f64, &'static str> {
     if differences.iter().any(|d| !d.is_finite()) {
         return Err("the exact signed-rank test requires finite differences");
     }
-    let count = differences.iter().filter(|d| **d != 0.0).count();
-    if count > MAX_DIFFERING {
-        return Err("the exact signed-rank test supports at most 512 nonzero differences");
-    }
-    let mut magnitudes: Vec<f64> = differences
+    let mut entries: Vec<(f64, bool)> = differences
         .iter()
         .filter(|d| **d != 0.0)
-        .map(|d| d.abs())
+        .map(|d| (d.abs(), *d > 0.0))
         .collect();
-    if magnitudes.is_empty() {
+    if entries.len() > MAX_DIFFERING {
+        return Err("the exact signed-rank test supports at most 512 nonzero differences");
+    }
+    if entries.is_empty() {
         return Ok(1.0);
     }
-    magnitudes.sort_by(f64::total_cmp);
-    let n = magnitudes.len();
+    entries.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let n = entries.len();
     // Doubled average ranks, so that every rank is an integer.
     let mut doubled = vec![0usize; n];
+    let mut observed = 0usize;
     let mut start = 0;
     while start < n {
         let mut end = start;
-        while end + 1 < n && magnitudes[end + 1] == magnitudes[start] {
+        while end + 1 < n && entries[end + 1].0 == entries[start].0 {
             end += 1;
         }
         // Ranks start+1 ..= end+1; their average, doubled, is (start+1)+(end+1).
-        for slot in &mut doubled[start..=end] {
-            *slot = (start + 1) + (end + 1);
+        let rank = (start + 1) + (end + 1);
+        for (slot, &(_, positive)) in doubled[start..=end].iter_mut().zip(&entries[start..=end]) {
+            *slot = rank;
+            if positive {
+                observed += rank;
+            }
         }
         start = end + 1;
     }
@@ -269,47 +324,35 @@ pub fn signed_rank_p(differences: &[f64]) -> Result<f64, &'static str> {
         .checked_add(1)
         .and_then(|next| n.checked_mul(next))
         .ok_or("rank sum overflow")?;
-    let observed: usize = differences
-        .iter()
-        .filter(|d| **d != 0.0)
-        .map(|d| {
-            let rank = doubled[magnitudes.partition_point(|m| *m < d.abs())];
-            if *d > 0.0 {
-                rank
-            } else {
-                0
-            }
-        })
-        .sum();
-    // Probability of each sum of positive doubled ranks, when each sign is equally likely.
-    let size = total.checked_add(1).ok_or("rank distribution overflow")?;
+    // `total = n * (n + 1)` is always even; the signed-rank distribution is exact-symmetric
+    // around `total / 2`, even with ties.
+    let half = total / 2;
+    if observed == half {
+        return Ok(1.0);
+    }
+    let lower_tail = observed.min(total - observed);
+    let size = lower_tail
+        .checked_add(1)
+        .ok_or("rank distribution overflow")?;
     let mut distribution = Vec::new();
     distribution
         .try_reserve_exact(size)
         .map_err(|_| "cannot allocate rank distribution")?;
     distribution.resize(size, 0.0_f64);
     distribution[0] = 1.0;
-    let mut reach = 0;
-    for rank in &doubled {
-        reach += rank;
-        for s in (0..=reach).rev() {
-            let shifted = if s >= *rank {
-                distribution[s - rank]
-            } else {
-                0.0
-            };
-            distribution[s] = 0.5 * (distribution[s] + shifted);
+    let mut reach = 0usize;
+    for &rank in &doubled {
+        reach = (reach + rank).min(lower_tail);
+        for s in (rank..=reach).rev() {
+            distribution[s] = 0.5 * (distribution[s] + distribution[s - rank]);
+        }
+        let prefix = rank.min(reach + 1);
+        for slot in &mut distribution[..prefix] {
+            *slot *= 0.5;
         }
     }
-    let centre = total as f64 / 2.0;
-    let distance = (observed as f64 - centre).abs();
-    let p: f64 = distribution
-        .iter()
-        .enumerate()
-        .filter(|(s, _)| (*s as f64 - centre).abs() >= distance - 1e-9)
-        .map(|(_, p)| p)
-        .sum();
-    Ok(p.min(1.0))
+    let tail: f64 = distribution.iter().sum();
+    Ok((2.0 * tail).min(1.0))
 }
 
 #[cfg(test)]
@@ -373,5 +416,87 @@ mod tests {
         );
         let equal = vec![("s0".to_string(), 1.0, 1.0)];
         assert_eq!(differing(&equal), 0);
+    }
+
+    #[test]
+    fn optimized_signed_rank_matches_reference_dp_across_cases() {
+        fn reference_signed_rank_p(differences: &[f64]) -> f64 {
+            let mut mags: Vec<f64> = differences
+                .iter()
+                .filter(|d| **d != 0.0)
+                .map(|d| d.abs())
+                .collect();
+            if mags.is_empty() {
+                return 1.0;
+            }
+            mags.sort_by(f64::total_cmp);
+            let n = mags.len();
+            let mut doubled = vec![0usize; n];
+            let mut start = 0;
+            while start < n {
+                let mut end = start;
+                while end + 1 < n && mags[end + 1] == mags[start] {
+                    end += 1;
+                }
+                for slot in &mut doubled[start..=end] {
+                    *slot = (start + 1) + (end + 1);
+                }
+                start = end + 1;
+            }
+            let total = n * (n + 1);
+            let observed: usize = differences
+                .iter()
+                .filter(|d| **d != 0.0)
+                .map(|d| {
+                    let rank = doubled[mags.partition_point(|m| *m < d.abs())];
+                    if *d > 0.0 {
+                        rank
+                    } else {
+                        0
+                    }
+                })
+                .sum();
+            let mut dist = vec![0.0_f64; total + 1];
+            dist[0] = 1.0;
+            let mut reach = 0;
+            for rank in &doubled {
+                reach += rank;
+                for s in (0..=reach).rev() {
+                    let shifted = if s >= *rank { dist[s - rank] } else { 0.0 };
+                    dist[s] = 0.5 * (dist[s] + shifted);
+                }
+            }
+            let centre = total as f64 / 2.0;
+            let distance = (observed as f64 - centre).abs();
+            dist.iter()
+                .enumerate()
+                .filter(|(s, _)| (*s as f64 - centre).abs() >= distance - 1e-9)
+                .map(|(_, p)| p)
+                .sum::<f64>()
+                .min(1.0)
+        }
+
+        let cases: Vec<Vec<f64>> = vec![
+            vec![1.0, -1.0],
+            vec![1.0, 2.0, -3.0],
+            vec![2.0, 2.0, -2.0, 5.0, -5.0, 0.0],
+            vec![1.0, -2.0, 3.0, -4.0, 5.0, -6.0, 7.0, -8.0],
+            vec![-1.0, -2.0, -3.0, -4.0, -5.0, -6.0, -7.0],
+            (1..=40)
+                .map(|i| {
+                    let v = ((i * 7) % 11 + 1) as f64;
+                    if i % 3 == 0 {
+                        -v
+                    } else {
+                        v
+                    }
+                })
+                .collect(),
+        ];
+        for diffs in cases {
+            let got = signed_rank_p(&diffs).unwrap();
+            let want = reference_signed_rank_p(&diffs);
+            assert!((got - want).abs() < 1e-12, "got={got} want={want}");
+        }
     }
 }

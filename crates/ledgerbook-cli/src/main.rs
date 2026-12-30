@@ -698,8 +698,17 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
                         {
                             continue;
                         }
-                        let test =
-                            summary::compare_groups(&observation, &base.summary, &row.summary)?;
+                        let test = if let (Some(comparison), Some(number_a), Some(_)) =
+                            (&row.comparison, &base.summary.number, &row.summary.number)
+                        {
+                            summary::GroupComparison::Spread(summary::SpreadComparison {
+                                comparison: comparison.clone(),
+                                better: summary::better(comparison, number_a.better),
+                                signed_difference: None,
+                            })
+                        } else {
+                            summary::compare_groups(&observation, &base.summary, &row.summary)?
+                        };
                         verdict::compare(&mut answer, &base.summary, &row.summary, &test);
                     }
                 }

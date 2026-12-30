@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::domain::{Direction, Run, Value, COMPLETED};
+use crate::domain::{Direction, Kind, Run, Value, COMPLETED};
 use crate::error::{StoreError, SummaryError};
 use crate::store::ScanLimits;
 
@@ -226,6 +226,7 @@ struct Figures {
     runs: usize,
     not_completed: usize,
     present: bool,
+    kind: Option<Kind>,
     error: Option<SummaryError>,
     values: Vec<f64>,
     number: Option<(String, Direction)>,
@@ -254,6 +255,12 @@ impl Figures {
     }
 
     fn record(&mut self, name: &str, value: &Value) -> Result<(), SummaryError> {
+        let kind = value.kind();
+        match self.kind {
+            None => self.kind = Some(kind),
+            Some(existing) if existing == kind => {}
+            Some(_) => return Err(SummaryError::MixedKinds(name.to_string())),
+        }
         match value {
             Value::Number {
                 value,
@@ -285,7 +292,13 @@ impl Figures {
                 self.errors.push(error);
                 self.signed_errors.push(signed);
             }
-            Value::Text(text) => *self.texts.entry(text.clone()).or_default() += 1,
+            Value::Text(text) => {
+                if let Some(count) = self.texts.get_mut(text.as_str()) {
+                    *count += 1;
+                } else {
+                    self.texts.insert(text.clone(), 1);
+                }
+            }
         }
         Ok(())
     }
@@ -903,5 +916,22 @@ mod tests {
         assert!(summarise(&runs, "missing", Runs::Completed)
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn mixed_kinds_is_detected_eagerly_before_later_unit_mismatches() {
+        let mut flag_run = timed(2, "g", 0.0);
+        flag_run.data.observations[0].value = Value::Flag(true);
+        let mut other_unit = timed(3, "g", 2.0);
+        other_unit.data.observations[0].value = Value::Number {
+            value: 2.0,
+            unit: "s".into(),
+            better: Direction::LowerIsBetter,
+        };
+        let runs = vec![timed(1, "g", 1.0), flag_run, other_unit];
+        assert_eq!(
+            summarise(&runs, "prompt_ms", Runs::All),
+            Err(SummaryError::MixedKinds("prompt_ms".into()))
+        );
     }
 }

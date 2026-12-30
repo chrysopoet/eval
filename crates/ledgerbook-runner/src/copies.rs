@@ -1,6 +1,6 @@
 //! Concurrent copies execution, two-phase rendezvous gate, and per-copy observation combination.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::sync::{Condvar, Mutex};
 use std::thread;
@@ -209,37 +209,68 @@ fn combined_numbers(passing: &[Vec<Observation>]) -> Vec<Observation> {
     let Some(first) = passing.first() else {
         return Vec::new();
     };
-    let mut combined = Vec::new();
-    let mut seen = HashSet::new();
+    let copy_count = passing.len();
+    let mut order: Vec<&str> = Vec::new();
+    let mut entries: HashMap<&str, (&str, Direction, Vec<f64>)> = HashMap::new();
+    let mut seen_first = HashSet::new();
     for observation in first {
-        if !seen.insert(observation.name.as_str()) {
+        if !seen_first.insert(observation.name.as_str()) {
             continue;
         }
-        let Value::Number { unit, better, .. } = &observation.value else {
+        if let Value::Number {
+            value,
+            unit,
+            better,
+        } = &observation.value
+        {
+            let mut values = Vec::with_capacity(copy_count);
+            values.push(*value);
+            order.push(observation.name.as_str());
+            entries.insert(observation.name.as_str(), (unit.as_str(), *better, values));
+        }
+    }
+    if entries.is_empty() {
+        return Vec::new();
+    }
+    for (copy_index, copy) in passing.iter().enumerate().skip(1) {
+        for observation in copy {
+            let Some((unit, better, values)) = entries.get_mut(observation.name.as_str()) else {
+                continue;
+            };
+            // Match first-occurrence semantics: only the first observation with this name in a
+            // copy contributes; a mismatching first occurrence disqualifies the observation.
+            if values.len() > copy_index {
+                continue;
+            }
+            match &observation.value {
+                Value::Number {
+                    value,
+                    unit: other_unit,
+                    better: other_better,
+                } if other_unit.as_str() == *unit && other_better == better => {
+                    values.push(*value);
+                }
+                _ => {
+                    entries.remove(observation.name.as_str());
+                }
+            }
+        }
+        entries.retain(|_, (_, _, values)| values.len() == copy_index + 1);
+        if entries.is_empty() {
+            return Vec::new();
+        }
+    }
+    let mut combined = Vec::with_capacity(entries.len() * COMBINED.len());
+    for name in order {
+        let Some((unit, better, values)) = entries.get(name) else {
             continue;
         };
-        let values: Option<Vec<f64>> = passing
-            .iter()
-            .map(|copy| {
-                copy.iter()
-                    .find(|o| o.name == observation.name)
-                    .and_then(|o| match &o.value {
-                        Value::Number {
-                            value,
-                            unit: other_unit,
-                            better: other_better,
-                        } if other_unit == unit && other_better == better => Some(*value),
-                        _ => None,
-                    })
-            })
-            .collect();
-        let Some(values) = values else { continue };
         for row in COMBINED {
             combined.push(Observation {
-                name: format!("{}{}", observation.name, row.suffix),
+                name: format!("{name}{}", row.suffix),
                 value: Value::Number {
-                    value: (row.combine)(&values),
-                    unit: unit.clone(),
+                    value: (row.combine)(values),
+                    unit: (*unit).to_string(),
                     better: *better,
                 },
             });
