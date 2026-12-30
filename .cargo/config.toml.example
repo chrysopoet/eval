@@ -1,0 +1,14 @@
+# Copy to .cargo/config.toml (gitignored) for live side-by-side development against local sibling checkouts.
+# Keep .cargo/config.toml untracked so standalone clones always resolve the pinned Git tags in Cargo.toml.
+
+[patch."https://github.com/chrysopoet/workroom"]
+workroom = { path = "../../workroom/src/crates/workroom" }
+workroom-fs = { path = "../../workroom/src/crates/workroom-fs" }
+
+[patch."https://github.com/chrysopoet/sequester"]
+sequester = { path = "../../sequester/src/crates/sequester" }
+sequester-process = { path = "../../sequester/src/crates/sequester-process" }
+
+[patch."https://github.com/chrysopoet/touchmark"]
+touchmark = { path = "../../touchmark/src/crates/touchmark" }
+touchmark-aws-lc = { path = "../../touchmark/src/crates/touchmark-aws-lc" }

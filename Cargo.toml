@@ -22,9 +22,9 @@ publish = false
 clap = { version = "4", features = ["derive", "env"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde_json = "1"
-# workroom is another product, developed side by side; a git tag replaces the path once it is stable.
-workroom = { path = "../../workroom/src/crates/workroom" }
-workroom-fs = { path = "../../workroom/src/crates/workroom-fs" }
-# sequester is another product, developed side by side; a git tag replaces the path once it is stable.
-sequester = { path = "../../sequester/src/crates/sequester" }
-sequester-process = { path = "../../sequester/src/crates/sequester-process" }
+workroom = { git = "https://github.com/chrysopoet/workroom", tag = "v0.1.0" }
+workroom-fs = { git = "https://github.com/chrysopoet/workroom", tag = "v0.1.0" }
+sequester = { git = "https://github.com/chrysopoet/sequester", tag = "v0.1.0" }
+sequester-process = { git = "https://github.com/chrysopoet/sequester", tag = "v0.1.0" }
+touchmark = { git = "https://github.com/chrysopoet/touchmark", tag = "v0.1.0" }
+touchmark-aws-lc = { git = "https://github.com/chrysopoet/touchmark", tag = "v0.1.0" }
