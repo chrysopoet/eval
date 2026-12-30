@@ -1,12 +1,5 @@
 namespace = "chrysopoet/ledgerbook"
 
-# ---- goals
-
-[[goal]]
-id = "chrysopoet/ledgerbook/harden-ledgerbook"
-title = "Harden Ledgerbook reliability, efficiency, structure, and ergonomics"
-adr = "chrysopoet/ledgerbook/fd5h"
-
 # ---- next
 
 # ---- later

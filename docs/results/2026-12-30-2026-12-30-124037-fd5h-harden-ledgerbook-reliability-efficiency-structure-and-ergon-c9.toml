@@ -1,6 +1,6 @@
 id = "2026-12-30-2026-12-30-124037-fd5h-harden-ledgerbook-reliability-efficiency-structure-and-ergon-c9"
 date = "2026-12-30"
-rev = "feat/harden-ledgerbook"
+rev = "9d15f94b561109c2df79c1b1b8d39b1a54b5bfca"
 claim = "chrysopoet/ledgerbook/fd5h/c9"
 check = "test crates/ledgerbook-cli/tests/spec.rs::spec_check_and_run_and_paired_compare_surface_structured_diagnostics_and_recovery"
 status = "pass"

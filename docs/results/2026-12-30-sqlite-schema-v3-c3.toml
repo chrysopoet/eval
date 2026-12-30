@@ -1,6 +1,6 @@
 id = "2026-12-30-sqlite-schema-v3-c3"
 date = "2026-12-30"
-rev = "feat/harden-ledgerbook"
+rev = "9d15f94b561109c2df79c1b1b8d39b1a54b5bfca"
 claim = "chrysopoet/ledgerbook/sqlite-schema-v3/c3"
 check = "test crates/ledgerbook-cli/tests/store.rs::migrate_previews_and_upgrades_v2_store_with_0o600_backup_and_recovery_hint"
 status = "pass"

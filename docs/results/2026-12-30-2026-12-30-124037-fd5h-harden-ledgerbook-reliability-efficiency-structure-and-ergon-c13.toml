@@ -1,6 +1,6 @@
 id = "2026-12-30-2026-12-30-124037-fd5h-harden-ledgerbook-reliability-efficiency-structure-and-ergon-c13"
 date = "2026-12-30"
-rev = "feat/harden-ledgerbook"
+rev = "9d15f94b561109c2df79c1b1b8d39b1a54b5bfca"
 claim = "chrysopoet/ledgerbook/fd5h/c13"
 check = "test crates/ledgerbook-runner/tests/runner/workflow_lines.rs::setup_receives_only_fixed_env_when_other_env_entries_are_parameterized"
 status = "pass"
