@@ -35,6 +35,7 @@
 // Every public item is documented: a product that depends on ledgerbook reads this API in rustdoc.
 #![warn(missing_docs)]
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fmt;
 use std::fs::File;
@@ -43,7 +44,7 @@ use std::sync::{Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use sequester::{wait_ready, Execution, Program, Readiness, Service, Start, Stopped};
+use sequester::{wait_ready, Execution, Program, Readiness, Service, ServiceState, Start, Stopped};
 
 use ledgerbook::domain::{check_name, Conditions, Direction, Observation, RunData, RunId, Value};
 use ledgerbook::error::RecordError;
@@ -53,7 +54,7 @@ use ledgerbook::unit::{convert, convertible};
 use ledgerbook::workflow::{run_order, Order, BATCH};
 use ledgerbook_run::{command_line, read_run, LineReader};
 use ledgerbook_spec::{
-    sha256_hex, BodySource, Cell, CellRequest, Lifetime, ObserveKind, PredictionSpec, Spec,
+    sha256_reader, BodySource, Cell, CellRequest, Lifetime, ObserveKind, PredictionSpec, Spec,
     SpecError, SpecOrder, MAX_LINES, MAX_LINE_BYTES, VERSION,
 };
 
@@ -702,6 +703,102 @@ struct Shared {
     conditions: Conditions,
 }
 
+/// Pre-expanded per-cell configuration cached across warm-up runs and repeats.
+struct CellPlan {
+    position: usize,
+    argv: Option<Vec<OsString>>,
+    command_line: Option<String>,
+    env: Vec<(String, String)>,
+    prepare: Option<Vec<OsString>>,
+    cleanup: Option<Vec<OsString>>,
+    service_command: Option<Vec<OsString>>,
+    service_line: Option<String>,
+    request_template: Option<CellRequest>,
+    cached_request: Option<Result<Request, String>>,
+    body_file: Option<String>,
+    group: Option<String>,
+    conditions: Conditions,
+    copies: Option<u32>,
+    predictions: Vec<(String, Vec<OsString>, String)>,
+}
+
+impl CellPlan {
+    fn build(spec: &Spec, position: usize, cell: &Cell) -> Result<Self, SpecError> {
+        let argv = spec.command_for(cell)?.map(to_os);
+        let cmd_line = argv.as_deref().map(command_line);
+        let env = spec.env_for(cell)?;
+        let prepare = spec.prepare_for(cell)?.map(to_os);
+        let cleanup = spec.cleanup_for(cell)?.map(to_os);
+        let service_command = spec.service_command_for(cell)?.map(to_os);
+        let service_line = service_command.as_deref().map(command_line);
+        let request_template = spec.request_for(cell)?;
+        let body_file = request_template
+            .as_ref()
+            .and_then(CellRequest::body_file)
+            .map(str::to_string);
+        let group = spec.group_for(cell)?;
+        let conditions = spec.conditions_for(cell);
+        let copies = spec.copies_for(cell)?;
+        let mut predictions = Vec::with_capacity(spec.predictions.len());
+        for prediction in &spec.predictions {
+            let cmd = to_os(prediction.command_for(cell)?);
+            let line = command_line(&cmd);
+            predictions.push((prediction.condition(), cmd, line));
+        }
+        Ok(Self {
+            position,
+            argv,
+            command_line: cmd_line,
+            env,
+            prepare,
+            cleanup,
+            service_command,
+            service_line,
+            request_template,
+            cached_request: None,
+            body_file,
+            group,
+            conditions,
+            copies,
+            predictions,
+        })
+    }
+
+    fn request(&mut self) -> Option<Result<&Request, &str>> {
+        if self.cached_request.is_none() {
+            let template = self.request_template.as_ref()?;
+            self.cached_request = Some(with_bytes(template));
+        }
+        self.cached_request
+            .as_ref()
+            .map(|res| res.as_ref().map_err(String::as_str))
+    }
+}
+
+/// Checks whether a cell-lifetime service is still running; if it has exited, transitions it into
+/// `Bring::Down` so subsequent warm-ups and repeats do not run against a dead service.
+fn check_cell_service(service: &mut Option<Bring>) -> Result<(), RunnerError> {
+    let Some(Bring::Up(up)) = service.as_mut() else {
+        return Ok(());
+    };
+    match up.service.state().map_err(RunnerError::ServiceNotStarted)? {
+        ServiceState::Running => Ok(()),
+        ServiceState::Exited(code) => {
+            let reason = match code {
+                Some(code) => format!("the service exited with code {code} while running"),
+                None => "the service was killed while running".to_string(),
+            };
+            if let Some(Bring::Up(up)) = service.take() {
+                *service = Some(Bring::Down {
+                    reason,
+                    service: up.service,
+                });
+            }
+            Ok(())
+        }
+    }
+}
+
 impl Runner<'_> {
     /// Runs every cell of the spec: its warm-up runs (not recorded), then its recorded runs, cell by
     /// cell in grid order. Each recorded run is stored as soon as it finishes. `progress` gets one
@@ -728,6 +825,10 @@ impl Runner<'_> {
         check(spec)?;
         let chosen = spec.cells_named(names)?;
         let total = spec.cells()?.len();
+        let mut plans = chosen
+            .iter()
+            .map(|(position, cell)| CellPlan::build(spec, *position, cell))
+            .collect::<Result<Vec<_>, _>>()?;
         let order = match spec.order {
             SpecOrder::Cells => Order::Cells,
             SpecOrder::Interleaved => Order::Interleaved,
@@ -738,20 +839,20 @@ impl Runner<'_> {
         let shared = self.start(spec, order)?;
         let mut recorded = Vec::new();
         if order == Order::Cells {
-            for (position, cell) in &chosen {
-                let position = *position;
-                let argv = spec.command_for(cell)?.map(to_os);
+            for plan in &mut plans {
+                let position = plan.position;
                 // With a cell lifetime the service is up for the whole cell. Its runs are recorded
                 // after it has stopped, so that each carries the service's peak memory (ADR 23x5).
-                let service = match spec.service.as_ref().map(|service| service.lifetime) {
-                    Some(Lifetime::Cell) => Some(self.bring_up(spec, cell)?),
+                let mut service = match spec.service.as_ref().map(|service| service.lifetime) {
+                    Some(Lifetime::Cell) => Some(self.bring_up(spec, plan)?),
                     _ => None,
                 };
                 for warmup in 1..=spec.warmup {
+                    check_cell_service(&mut service)?;
                     if spec.has_lines() {
-                        self.lines(spec, cell, argv.as_deref(), 0, &mut |_| Ok(()))?;
+                        self.lines(spec, plan, service.as_ref(), 0, &mut |_| Ok(()))?;
                     } else {
-                        self.go_steps(spec, cell, argv.as_deref(), service.as_ref())?;
+                        self.go_steps(spec, plan, service.as_ref())?;
                     }
                     progress(&format!(
                         "cell {position}/{total} warm-up {warmup}/{}",
@@ -765,18 +866,21 @@ impl Runner<'_> {
                 let mut found = Vec::new();
                 let mut failure = None;
                 for repetition in 1..=spec.repeat {
+                    if let Err(error) = check_cell_service(&mut service) {
+                        failure = Some(error);
+                        break;
+                    }
                     if spec.has_lines() {
                         let outcome = if deferred {
-                            self.lines(spec, cell, argv.as_deref(), repetition, &mut |pending| {
+                            self.lines(spec, plan, service.as_ref(), repetition, &mut |pending| {
                                 found.push(pending);
                                 Ok(())
                             })
                         } else {
-                            self.lines(spec, cell, argv.as_deref(), repetition, &mut |pending| {
+                            self.lines(spec, plan, service.as_ref(), repetition, &mut |pending| {
                                 recorded.extend(self.keep_pending(
                                     spec,
-                                    cell,
-                                    argv.as_deref(),
+                                    plan,
                                     vec![pending],
                                     None,
                                     &shared,
@@ -796,11 +900,10 @@ impl Runner<'_> {
                     // Without a cell's service a run is recorded as soon as it ends. With one, its
                     // runs wait for the service to stop. An interruption keeps the runs that
                     // completed, and the service is still stopped below.
-                    match self.go_steps(spec, cell, argv.as_deref(), service.as_ref()) {
+                    match self.go_steps(spec, plan, service.as_ref()) {
                         Ok(attempt) if service.is_none() => recorded.push(self.keep(
                             spec,
-                            cell,
-                            argv.as_deref(),
+                            plan,
                             attempt,
                             &shared,
                             store,
@@ -834,8 +937,7 @@ impl Runner<'_> {
                     }
                     recorded.push(self.keep(
                         spec,
-                        cell,
-                        argv.as_deref(),
+                        plan,
                         attempt,
                         &shared,
                         store,
@@ -845,8 +947,7 @@ impl Runner<'_> {
                 }
                 recorded.extend(self.keep_pending(
                     spec,
-                    cell,
-                    argv.as_deref(),
+                    plan,
                     found,
                     stopped,
                     &shared,
@@ -862,50 +963,48 @@ impl Runner<'_> {
         }
         // Round by round (ADR yufv): the warm-up rounds, then the recorded ones. A service lives for
         // one run here, since a spec with a cell's service needs the cells order.
-        for (index, warmup) in run_order(chosen.len(), spec.warmup, order) {
-            let (position, cell) = &chosen[index];
-            let argv = spec.command_for(cell)?.map(to_os);
+        for (index, warmup) in run_order(plans.len(), spec.warmup, order) {
+            let plan = &mut plans[index];
+            let position = plan.position;
             if spec.has_lines() {
-                self.lines(spec, cell, argv.as_deref(), 0, &mut |_| Ok(()))?;
+                self.lines(spec, plan, None, 0, &mut |_| Ok(()))?;
             } else {
-                self.go_steps(spec, cell, argv.as_deref(), None)?;
+                self.go_steps(spec, plan, None)?;
             }
             progress(&format!(
                 "cell {position}/{total} warm-up {warmup}/{}",
                 spec.warmup
             ));
         }
-        for (index, repetition) in run_order(chosen.len(), spec.repeat, order) {
-            let (position, cell) = &chosen[index];
-            let argv = spec.command_for(cell)?.map(to_os);
+        for (index, repetition) in run_order(plans.len(), spec.repeat, order) {
+            let plan = &mut plans[index];
+            let position = plan.position;
             if spec.has_lines() {
                 // Each run is kept as soon as its line is read; an interruption keeps those before it.
-                self.lines(spec, cell, argv.as_deref(), repetition, &mut |pending| {
+                self.lines(spec, plan, None, repetition, &mut |pending| {
                     recorded.extend(self.keep_pending(
                         spec,
-                        cell,
-                        argv.as_deref(),
+                        plan,
                         vec![pending],
                         None,
                         &shared,
                         &mut *store,
                         &mut *progress,
-                        (*position, total),
+                        (position, total),
                     )?);
                     Ok(())
                 })?;
                 continue;
             }
-            let attempt = self.go_steps(spec, cell, argv.as_deref(), None)?;
+            let attempt = self.go_steps(spec, plan, None)?;
             recorded.push(self.keep(
                 spec,
-                cell,
-                argv.as_deref(),
+                plan,
                 attempt,
                 &shared,
                 store,
                 progress,
-                (*position, total, repetition),
+                (position, total, repetition),
             )?);
         }
         Ok(recorded)
@@ -916,8 +1015,7 @@ impl Runner<'_> {
     fn keep(
         &self,
         spec: &Spec,
-        cell: &Cell,
-        argv: Option<&[OsString]>,
+        plan: &CellPlan,
         attempt: Attempt,
         shared: &Shared,
         store: &mut dyn RunStore,
@@ -926,8 +1024,7 @@ impl Runner<'_> {
     ) -> Result<RecordedRun, RunnerError> {
         self.keep_as(
             spec,
-            cell,
-            argv,
+            plan,
             attempt,
             Keeping {
                 shared,
@@ -943,8 +1040,7 @@ impl Runner<'_> {
     fn keep_as(
         &self,
         spec: &Spec,
-        cell: &Cell,
-        argv: Option<&[OsString]>,
+        plan: &CellPlan,
         attempt: Attempt,
         Keeping {
             shared,
@@ -956,7 +1052,7 @@ impl Runner<'_> {
     ) -> Result<RecordedRun, RunnerError> {
         let reason = attempt.reason();
         let passed = reason.is_none();
-        let mut data = self.run_data(spec, cell, argv, attempt)?;
+        let mut data = self.run_data(spec, plan, attempt)?;
         for (key, value) in &shared.conditions {
             data.conditions
                 .entry(key.clone())
@@ -988,24 +1084,32 @@ impl Runner<'_> {
     fn lines(
         &self,
         spec: &Spec,
-        cell: &Cell,
-        argv: Option<&[OsString]>,
+        plan: &CellPlan,
+        shared: Option<&Bring>,
         repetition: u32,
         sink: &mut dyn FnMut(Pending) -> Result<(), RunnerError>,
     ) -> Result<(), RunnerError> {
         if (self.interrupted)() {
             return Err(RunnerError::Interrupted);
         }
+        if let Some(Bring::Down { reason, .. }) = shared {
+            sink(Pending {
+                repetition,
+                line: None,
+                attempt: Attempt::not_run(reason.clone(), vec![]),
+            })?;
+            return Ok(());
+        }
         // A cell without a command prints no lines.
-        let Some(argv) = argv else {
+        let Some(argv) = plan.argv.as_deref() else {
             return Ok(());
         };
-        let env = spec.env_for(cell)?;
         let mut reasons = Vec::new();
         // A run that `sink` refuses stops the giving; the error is returned once the command ended.
         let mut failure = None;
-        let prepared = match spec.prepare_for(cell)? {
-            Some(prepare) => self.step("prepare", prepare, &env, spec.timeout)?,
+        let mut fatal = None;
+        let prepared = match plan.prepare.as_deref() {
+            Some(prepare) => self.step("prepare", prepare, &plan.env, spec.timeout)?,
             None => None,
         };
         match prepared {
@@ -1027,7 +1131,7 @@ impl Runner<'_> {
                     }
                 };
                 let executed = Start::from_argv(argv)
-                    .map(|start| with_env(start, &env))
+                    .map(|start| with_env(start, &plan.env))
                     .and_then(|start| {
                         self.program
                             .execute_streaming(&start, Some(spec.timeout), &mut |bytes| {
@@ -1037,12 +1141,12 @@ impl Runner<'_> {
                 match executed {
                     Err(sequester::Error::Interrupted) => {
                         drop(each);
-                        return match failure {
-                            Some(error) => Err(error),
-                            None => Err(RunnerError::Interrupted),
-                        };
+                        fatal = Some(RunnerError::Interrupted);
                     }
-                    Err(error) => return Err(started(error)),
+                    Err(error) => {
+                        drop(each);
+                        fatal = Some(started(error));
+                    }
                     Ok(execution) => {
                         // A last line with no newline is a line only when the command ended by
                         // itself: one cut off by its limit or a signal may be cut in the middle.
@@ -1064,11 +1168,17 @@ impl Runner<'_> {
                 }
             }
         }
-        if let Some(error) = failure {
-            return Err(error);
+        if let Some(cleanup) = plan.cleanup.as_deref() {
+            match self.step("cleanup", cleanup, &plan.env, spec.timeout) {
+                Ok(Some(reason)) => reasons.push(reason),
+                Ok(None) => {}
+                Err(error) => {
+                    fatal.get_or_insert(error);
+                }
+            }
         }
-        if let Some(cleanup) = spec.cleanup_for(cell)? {
-            reasons.extend(self.step("cleanup", cleanup, &env, spec.timeout)?);
+        if let Some(error) = failure.or(fatal) {
+            return Err(error);
         }
         if !reasons.is_empty() {
             sink(Pending {
@@ -1108,8 +1218,7 @@ impl Runner<'_> {
     fn keep_pending(
         &self,
         spec: &Spec,
-        cell: &Cell,
-        argv: Option<&[OsString]>,
+        plan: &CellPlan,
         found: Vec<Pending>,
         service: Option<Stopped>,
         shared: &Shared,
@@ -1129,8 +1238,7 @@ impl Runner<'_> {
             }
             recorded.push(self.keep_as(
                 spec,
-                cell,
-                argv,
+                plan,
                 attempt,
                 Keeping {
                     shared,
@@ -1148,6 +1256,9 @@ impl Runner<'_> {
     /// `conditions_from` and `digests`, then its `setup`. Any failure but the source's stops the
     /// spec before anything is recorded.
     fn start(&self, spec: &Spec, order: Order) -> Result<Shared, RunnerError> {
+        if (self.interrupted)() {
+            return Err(RunnerError::Interrupted);
+        }
         let mut conditions = Conditions::new();
         conditions.insert(BATCH.to_string(), self.batch.clone());
         conditions.insert("order".to_string(), order.name().to_string());
@@ -1155,28 +1266,38 @@ impl Runner<'_> {
             conditions.insert("order_seed".to_string(), seed.to_string());
         }
         if let Some(dir) = &self.spec_dir {
-            let git = |args: &[&str]| -> Option<String> {
+            let git = |args: &[&str]| -> Result<Option<String>, RunnerError> {
+                if (self.interrupted)() {
+                    return Err(RunnerError::Interrupted);
+                }
                 let mut argv: Vec<OsString> = vec!["git".into(), "-C".into(), dir.into()];
                 argv.extend(args.iter().map(OsString::from));
                 // Quietly: a folder that is not a repository is not an error to show.
-                let execution = Start::from_argv(&argv)
+                let execution = match Start::from_argv(&argv)
                     .map(|start| start.stderr(sequester::Stderr::Tail))
                     .and_then(|start| self.program.execute(&start, Some(spec.timeout)))
-                    .ok()?;
-                (execution.code == Some(0)).then(|| {
+                {
+                    Ok(execution) => execution,
+                    Err(sequester::Error::Interrupted) => return Err(RunnerError::Interrupted),
+                    Err(_) => return Ok(None),
+                };
+                Ok((execution.code == Some(0)).then(|| {
                     String::from_utf8_lossy(&execution.stdout)
                         .trim()
                         .to_string()
-                })
+                }))
             };
-            if let Some(commit) = git(&["rev-parse", "HEAD"]).filter(|c| !c.is_empty()) {
+            if let Some(commit) = git(&["rev-parse", "HEAD"])?.filter(|c| !c.is_empty()) {
                 conditions.insert("git_commit".to_string(), commit);
-                if let Some(status) = git(&["status", "--porcelain"]) {
+                if let Some(status) = git(&["status", "--porcelain"])? {
                     conditions.insert("git_dirty".to_string(), (!status.is_empty()).to_string());
                 }
             }
         }
         for (name, argv) in &spec.conditions_from {
+            if (self.interrupted)() {
+                return Err(RunnerError::Interrupted);
+            }
             let execution = Start::from_argv(&to_os(argv.clone()))
                 .and_then(|start| self.program.execute(&start, Some(spec.timeout)));
             match execution {
@@ -1201,23 +1322,35 @@ impl Runner<'_> {
             }
         }
         for (name, path) in &spec.digests {
+            if (self.interrupted)() {
+                return Err(RunnerError::Interrupted);
+            }
             let path = match &self.spec_dir {
                 Some(dir) => dir.join(path),
                 None => std::path::PathBuf::from(path),
             };
-            let bytes = std::fs::read(&path).map_err(|error| {
+            let mut file = File::open(&path).map_err(|error| {
                 RunnerError::SetupFailed(format!(
                     "digests.{name}: {} cannot be read ({error})",
                     path.display()
                 ))
             })?;
-            conditions.insert(format!("{name}_sha256"), sha256_hex(&bytes));
+            let digest = sha256_reader(&mut file).map_err(|error| {
+                RunnerError::SetupFailed(format!(
+                    "digests.{name}: {} cannot be read ({error})",
+                    path.display()
+                ))
+            })?;
+            conditions.insert(format!("{name}_sha256"), digest);
         }
         if let Some(argv) = spec.setup() {
+            if (self.interrupted)() {
+                return Err(RunnerError::Interrupted);
+            }
             let start = Start::from_argv(&to_os(argv)).map_err(|error| {
                 RunnerError::SetupFailed(format!("the setup could not be started: {error}"))
             })?;
-            let start = with_env(start, &spec.env_for(&Cell { params: vec![] })?);
+            let start = with_env(start, &spec.setup_env());
             match self.program.execute(&start, Some(spec.timeout)) {
                 Err(sequester::Error::Interrupted) => return Err(RunnerError::Interrupted),
                 Err(error) => {
@@ -1242,31 +1375,39 @@ impl Runner<'_> {
     fn go_steps(
         &self,
         spec: &Spec,
-        cell: &Cell,
-        argv: Option<&[OsString]>,
+        plan: &mut CellPlan,
         shared: Option<&Bring>,
     ) -> Result<Attempt, RunnerError> {
         if (self.interrupted)() {
             return Err(RunnerError::Interrupted);
         }
-        let env = spec.env_for(cell)?;
-        let prepared = match spec.prepare_for(cell)? {
-            Some(prepare) => self.step("prepare", prepare, &env, spec.timeout)?,
+        let prepared = match plan.prepare.as_deref() {
+            Some(prepare) => self.step("prepare", prepare, &plan.env, spec.timeout)?,
             None => None,
         };
-        let mut attempt = match prepared {
-            Some(reason) => Attempt::not_run(reason, vec![]),
-            None => self.go(spec, cell, argv, shared)?,
+        let mut run_result = match prepared {
+            Some(reason) => Ok(Attempt::not_run(reason, vec![])),
+            None => self.go(spec, plan, shared),
         };
-        if let Some(cleanup) = spec.cleanup_for(cell)? {
-            if let Some(reason) = self.step("cleanup", cleanup, &env, spec.timeout)? {
-                attempt.outcome = match attempt.outcome {
-                    Ok(_) => Err(reason),
-                    Err(earlier) => Err(format!("{earlier}; {reason}")),
-                };
+        if let Some(cleanup) = plan.cleanup.as_deref() {
+            match self.step("cleanup", cleanup, &plan.env, spec.timeout) {
+                Ok(Some(reason)) => {
+                    if let Ok(attempt) = &mut run_result {
+                        attempt.outcome = match std::mem::replace(&mut attempt.outcome, Ok(None)) {
+                            Ok(_) => Err(reason),
+                            Err(earlier) => Err(format!("{earlier}; {reason}")),
+                        };
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    if run_result.is_ok() {
+                        return Err(error);
+                    }
+                }
             }
         }
-        Ok(attempt)
+        run_result
     }
 
     /// Runs an untimed step and says why it failed, or `None` when it succeeded. Only an
@@ -1274,11 +1415,11 @@ impl Runner<'_> {
     fn step(
         &self,
         what: &str,
-        argv: Vec<String>,
+        argv: &[OsString],
         env: &[(String, String)],
         limit: Duration,
     ) -> Result<Option<String>, RunnerError> {
-        let executed = Start::from_argv(&to_os(argv))
+        let executed = Start::from_argv(argv)
             .map(|start| with_env(start, env))
             .and_then(|start| self.program.execute(&start, Some(limit)));
         Ok(match executed {
@@ -1296,23 +1437,22 @@ impl Runner<'_> {
     fn go(
         &self,
         spec: &Spec,
-        cell: &Cell,
-        argv: Option<&[OsString]>,
+        plan: &mut CellPlan,
         shared: Option<&Bring>,
     ) -> Result<Attempt, RunnerError> {
         if (self.interrupted)() {
             return Err(RunnerError::Interrupted);
         }
-        let predictions = self.predict(spec, cell)?;
+        let predictions = self.predict(spec, plan)?;
         match shared {
             Some(Bring::Down { reason, .. }) => {
                 return Ok(Attempt::not_run(reason.clone(), predictions))
             }
-            Some(_) => return self.attempt(spec, cell, argv, None, predictions),
+            Some(_) => return self.attempt(spec, plan, None, predictions),
             None => {}
         }
-        match self.bring_up(spec, cell)? {
-            Bring::NoService => self.attempt(spec, cell, argv, None, predictions),
+        match self.bring_up(spec, plan)? {
+            Bring::NoService => self.attempt(spec, plan, None, predictions),
             Bring::Down {
                 reason,
                 mut service,
@@ -1322,7 +1462,7 @@ impl Runner<'_> {
                 Ok(attempt)
             }
             Bring::Up(mut up) => {
-                let attempt = self.attempt(spec, cell, argv, Some(up.ready_after), predictions);
+                let attempt = self.attempt(spec, plan, Some(up.ready_after), predictions);
                 // On an error the service is stopped when `up` is dropped.
                 let mut attempt = attempt?;
                 attempt.service = Some(stop(up.service.as_mut())?);
@@ -1333,12 +1473,15 @@ impl Runner<'_> {
 
     /// Runs each predictor of the spec, and reads its number. A predictor that fails gives the
     /// reason instead; only an interruption stops the spec.
-    fn predict(&self, spec: &Spec, cell: &Cell) -> Result<Vec<Result<f64, String>>, RunnerError> {
+    fn predict(
+        &self,
+        spec: &Spec,
+        plan: &CellPlan,
+    ) -> Result<Vec<Result<f64, String>>, RunnerError> {
         let mut numbers = Vec::new();
-        for prediction in &spec.predictions {
-            let argv = to_os(prediction.command_for(cell)?);
+        for (prediction, (_, argv, _)) in spec.predictions.iter().zip(&plan.predictions) {
             let name = &prediction.name;
-            let executed = Start::from_argv(&argv)
+            let executed = Start::from_argv(argv)
                 .and_then(|start| self.program.execute(&start, Some(spec.timeout)));
             let number = match executed {
                 Err(sequester::Error::Interrupted) => return Err(RunnerError::Interrupted),
@@ -1361,14 +1504,12 @@ impl Runner<'_> {
     }
 
     /// Starts the spec's service for the cell and waits until its `ready` URL answers 2xx.
-    fn bring_up(&self, spec: &Spec, cell: &Cell) -> Result<Bring, RunnerError> {
-        let (Some(service), Some(command)) = (&spec.service, spec.service_command_for(cell)?)
-        else {
+    fn bring_up(&self, spec: &Spec, plan: &CellPlan) -> Result<Bring, RunnerError> {
+        let (Some(service), Some(argv)) = (&spec.service, plan.service_command.as_deref()) else {
             return Ok(Bring::NoService);
         };
-        let argv = to_os(command);
         let ready = Request::get(&service.ready);
-        let start = Start::from_argv(&argv).map_err(RunnerError::ServiceNotStarted)?;
+        let start = Start::from_argv(argv).map_err(RunnerError::ServiceNotStarted)?;
         let since = Instant::now();
         let mut running = self
             .program
@@ -1421,8 +1562,7 @@ impl Runner<'_> {
     fn attempt(
         &self,
         spec: &Spec,
-        cell: &Cell,
-        argv: Option<&[OsString]>,
+        plan: &mut CellPlan,
         service_ready: Option<Duration>,
         predictions: Vec<Result<f64, String>>,
     ) -> Result<Attempt, RunnerError> {
@@ -1438,18 +1578,16 @@ impl Runner<'_> {
             copies: None,
             recorded_at_ms: None,
         };
-        match (argv, spec.copies_for(cell)?) {
+        match (plan.argv.as_deref(), plan.copies) {
             (Some(argv), Some(copies)) => {
-                let env = spec.env_for(cell)?;
-                let (wall, outcome, copied) = self.copies(spec, argv, copies, &env)?;
+                let (wall, outcome, copied) = self.copies(spec, argv, copies, &plan.env)?;
                 attempt.elapsed = Some(wall);
                 attempt.outcome = outcome;
                 attempt.copies = Some(copied);
             }
             (Some(argv), None) => {
-                let env = spec.env_for(cell)?;
                 let execution = Start::from_argv(argv)
-                    .map(|start| for_output(spec, with_env(start, &env)))
+                    .map(|start| for_output(spec, with_env(start, &plan.env)))
                     .and_then(|start| self.program.execute(&start, Some(spec.timeout)))
                     .map_err(started)?;
                 attempt.elapsed = Some(execution.elapsed);
@@ -1460,16 +1598,16 @@ impl Runner<'_> {
             (None, _) => {}
         }
         if attempt.outcome.is_ok() {
-            if let Some(request) = spec.request_for(cell)? {
+            if let Some(request) = plan.request() {
                 if (self.interrupted)() {
                     return Err(RunnerError::Interrupted);
                 }
-                attempt.outcome = match with_bytes(request) {
-                    Err(reason) => Err(reason),
+                attempt.outcome = match request {
+                    Err(reason) => Err(reason.to_string()),
                     Ok(request) => {
                         match self
                             .http
-                            .send_interruptible(&request, spec.timeout, self.interrupted)
+                            .send_interruptible(request, spec.timeout, self.interrupted)
                         {
                             Ok(reply) if (200..300).contains(&reply.status) => {
                                 attempt.http = Some(reply);
@@ -1488,9 +1626,10 @@ impl Runner<'_> {
         Ok(attempt)
     }
 
-    /// Starts `copies` copies of the command, each on a thread of its own, releases them together,
-    /// and waits until every one has ended or been stopped at the spec's time limit (ADR dz8c). A copy
-    /// that cannot be started stops the spec, as a command does; an interruption stops it too.
+    /// Starts `copies` copies of the command, each on a thread of its own, waits until every copy
+    /// has reached the rendezvous gate, releases them together, and waits until every one has ended
+    /// or been stopped at the spec's time limit (ADR dz8c). A copy that cannot be started stops the
+    /// spec, as a command does; an interruption stops it too.
     fn copies(
         &self,
         spec: &Spec,
@@ -1498,7 +1637,7 @@ impl Runner<'_> {
         copies: u32,
         env: &[(String, String)],
     ) -> Result<Copies, RunnerError> {
-        let gate = Gate::default();
+        let gate = Gate::new(copies as usize);
         let program = self.program;
         let limit = spec.timeout;
         let (released, ended) = thread::scope(|scope| {
@@ -1507,7 +1646,7 @@ impl Runner<'_> {
                 let spawned = thread::Builder::new().spawn_scoped(scope, || {
                     let start =
                         Start::from_argv(argv).map(|start| for_output(spec, with_env(start, env)));
-                    if !gate.wait() {
+                    if !gate.arrive_and_wait() {
                         return None;
                     }
                     let execution = start.and_then(|start| program.execute(&start, Some(limit)));
@@ -1521,6 +1660,7 @@ impl Runner<'_> {
                     }
                 }
             }
+            gate.wait_all_arrived();
             let released = Instant::now();
             gate.open(true);
             let ended: Vec<(Result<Execution, sequester::Error>, Instant)> = copies_running
@@ -1556,8 +1696,7 @@ impl Runner<'_> {
     fn run_data(
         &self,
         spec: &Spec,
-        cell: &Cell,
-        argv: Option<&[OsString]>,
+        plan: &CellPlan,
         attempt: Attempt,
     ) -> Result<RunData, RunnerError> {
         let passed = attempt.reason().is_none();
@@ -1571,25 +1710,18 @@ impl Runner<'_> {
         let copied = attempt.copies.unwrap_or_default();
         observations.extend(copied.combined);
         conditions.extend(self.machine.clone());
-        conditions.extend(spec.conditions_for(cell));
-        if let Some(argv) = argv {
-            conditions.insert("command".to_string(), command_line(argv));
+        conditions.extend(plan.conditions.clone());
+        if let Some(line) = &plan.command_line {
+            conditions.insert("command".to_string(), line.clone());
         }
-        if let Some(service) = spec.service_command_for(cell)? {
-            conditions.insert("service".to_string(), command_line(&to_os(service)));
+        if let Some(line) = &plan.service_line {
+            conditions.insert("service".to_string(), line.clone());
         }
-        if let Some(path) = spec
-            .request_for(cell)?
-            .as_ref()
-            .and_then(CellRequest::body_file)
-        {
-            conditions.insert(HTTP_BODY_FILE.to_string(), path.to_string());
+        if let Some(path) = &plan.body_file {
+            conditions.insert(HTTP_BODY_FILE.to_string(), path.clone());
         }
-        for prediction in &spec.predictions {
-            conditions.insert(
-                prediction.condition(),
-                command_line(&to_os(prediction.command_for(cell)?)),
-            );
+        for (condition_key, _, line) in &plan.predictions {
+            conditions.insert(condition_key.clone(), line.clone());
         }
         conditions.insert("spec_sha256".to_string(), self.spec_sha256.clone());
         conditions.insert("spec_version".to_string(), VERSION.to_string());
@@ -1630,7 +1762,7 @@ impl Runner<'_> {
         observations.extend(paired);
         Ok(RunData {
             measurement: spec.measurement.clone(),
-            group: spec.group_for(cell)?,
+            group: plan.group.clone(),
             recorded_at_ms: recorded_at_ms.unwrap_or_else(|| (self.clock)()),
             conditions,
             observations,
@@ -1639,34 +1771,68 @@ impl Runner<'_> {
     }
 }
 
-/// A gate the copies wait at, so that they are released together. It opens once: to run them, or,
-/// when a copy could not be given a thread, to let the others end without running.
-#[derive(Default)]
+/// Two-phase rendezvous gate for `copies` workers: every worker signals arrival before the
+/// coordinator timestamps release and opens the gate, or aborts cleanly if spawning failed.
+struct GateState {
+    arrived: usize,
+    open: Option<bool>,
+}
+
 struct Gate {
-    open: Mutex<Option<bool>>,
-    opened: Condvar,
+    expected: usize,
+    state: Mutex<GateState>,
+    condvar: Condvar,
 }
 
 impl Gate {
-    /// Waits until the gate opens, and says whether to run.
-    fn wait(&self) -> bool {
-        let state = self
-            .open
+    fn new(expected: usize) -> Self {
+        Self {
+            expected,
+            state: Mutex::new(GateState {
+                arrived: 0,
+                open: None,
+            }),
+            condvar: Condvar::new(),
+        }
+    }
+
+    /// Signals that this worker is ready and waits until the gate opens, returning whether to run.
+    fn arrive_and_wait(&self) -> bool {
+        let mut state = self
+            .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.arrived += 1;
+        if state.arrived == self.expected {
+            self.condvar.notify_all();
+        }
         let state = self
-            .opened
-            .wait_while(state, |open| open.is_none())
+            .condvar
+            .wait_while(state, |state| state.open.is_none())
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        state.unwrap_or(false)
+        state.open.unwrap_or(false)
+    }
+
+    /// Waits until all `expected` workers have arrived at the gate.
+    fn wait_all_arrived(&self) {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        drop(
+            self.condvar
+                .wait_while(state, |state| state.arrived < self.expected)
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        );
     }
 
     fn open(&self, run: bool) {
-        *self
-            .open
+        let mut state = self
+            .state
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(run);
-        self.opened.notify_all();
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.open = Some(run);
+        self.condvar.notify_all();
     }
 }
 
@@ -1730,7 +1896,11 @@ fn combined_numbers(passing: &[Vec<Observation>]) -> Vec<Observation> {
         return Vec::new();
     };
     let mut combined = Vec::new();
+    let mut seen = HashSet::new();
     for observation in first {
+        if !seen.insert(observation.name.as_str()) {
+            continue;
+        }
         let Value::Number { unit, better, .. } = &observation.value else {
             continue;
         };
@@ -1803,6 +1973,8 @@ fn read_output(spec: &Spec, stdout: &[u8], now_ms: i64) -> Result<Printed, Strin
     }
     let data =
         read_run(stdout, now_ms).map_err(|error| format!("its output is not a run: {error}"))?;
+    data.validate()
+        .map_err(|error| format!("its output is not a valid run: {error}"))?;
     if let Some(reason) = data
         .observations
         .iter()
@@ -1867,20 +2039,20 @@ fn stop(service: &mut dyn Service) -> Result<Stopped, RunnerError> {
 
 /// The request with its body's bytes: the text of `body`, or the contents of `body_file`, read
 /// now. A file that cannot be read, or is larger than [`MAX_BODY_FILE`], gives the reason instead.
-fn with_bytes(request: CellRequest) -> Result<Request, String> {
-    let body = match request.body {
+fn with_bytes(request: &CellRequest) -> Result<Request, String> {
+    let body = match &request.body {
         None => None,
         Some(body) => Some(Body {
-            content_type: body.content_type,
-            bytes: match body.source {
-                BodySource::Text(text) => text.into_bytes(),
-                BodySource::File(path) => read_body_file(&path)?,
+            content_type: body.content_type.clone(),
+            bytes: match &body.source {
+                BodySource::Text(text) => text.as_bytes().to_vec(),
+                BodySource::File(path) => read_body_file(path)?,
             },
         }),
     };
     Ok(Request {
         method: request.method,
-        url: request.url,
+        url: request.url.clone(),
         body,
     })
 }
@@ -2053,6 +2225,11 @@ mod tests {
         Up,
         /// It has already exited with this code when it is first asked.
         Exits(Option<i32>),
+        /// It stays running for `after` state checks, then reports exited with `code`.
+        ExitsAfter {
+            after: usize,
+            code: Option<i32>,
+        },
         CannotStart,
         /// It runs, but its memory cannot be read when it stops.
         Unreadable,
@@ -2071,6 +2248,8 @@ mod tests {
     /// A service that logs its own stop, so the order of starts, runs and stops can be checked.
     struct FakeService {
         exit: Option<Option<i32>>,
+        exit_after: Option<(usize, Option<i32>)>,
+        state_checks: usize,
         events: Arc<Mutex<Vec<String>>>,
         stopped: bool,
         /// Its memory cannot be read when it is stopped.
@@ -2083,6 +2262,12 @@ mod tests {
 
     impl Service for FakeService {
         fn state(&mut self) -> Result<ServiceState, sequester::Error> {
+            self.state_checks += 1;
+            if let Some((after, code)) = self.exit_after {
+                if self.state_checks > after {
+                    return Ok(ServiceState::Exited(code));
+                }
+            }
             Ok(match self.exit {
                 Some(code) => ServiceState::Exited(code),
                 None => ServiceState::Running,
@@ -2268,6 +2453,11 @@ mod tests {
                     Svc::Exits(code) => Some(code),
                     _ => None,
                 },
+                exit_after: match behaviour {
+                    Svc::ExitsAfter { after, code } => Some((after, code)),
+                    _ => None,
+                },
+                state_checks: 0,
                 events: self.events.clone(),
                 stopped: false,
                 unreadable: matches!(behaviour, Svc::Unreadable),
@@ -3003,8 +3193,9 @@ mod tests {
     #[test]
     fn an_interruption_while_the_service_starts_stops_it() {
         let program = Scripted::default();
+        let interrupted = || !program.events().is_empty();
         let mut runner = runner_with(&program, &NeverReady);
-        runner.interrupted = &|| true;
+        runner.interrupted = &interrupted;
         let mut store = InMemoryStore::default();
         let error = runner
             .run(&spec_with_service("cell"), &mut store, &mut |_| {})
@@ -5120,5 +5311,429 @@ mod tests {
         let result = runner.run(&spec, &mut store, &mut |_| {});
         assert!(matches!(result, Err(RunnerError::Interrupted)));
         assert!(store.list(&Filter::default()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn setup_receives_only_fixed_env_when_other_env_entries_are_parameterized() {
+        let parsed = Spec::parse(
+            r#"
+            spec = 1
+            measurement = "m"
+            command = ["bench", "{model}"]
+            setup = ["init"]
+            timeout = "5s"
+            repeat = 1
+            [env]
+            FIXED = "global"
+            MODEL = "{model}"
+            [grid]
+            model = ["a"]
+            "#,
+        )
+        .unwrap();
+        let program = Scripted::with(vec![ok(""), ok(OUTPUT)]);
+        let mut store = InMemoryStore::default();
+        let recorded = run_all(&parsed, &program, &mut store).unwrap();
+        assert_eq!(recorded.len(), 1);
+        let envs = program.envs.lock().unwrap();
+        assert_eq!(envs[0], vec![("FIXED".to_string(), "global".to_string())]);
+        assert_eq!(
+            envs[1],
+            vec![
+                ("FIXED".to_string(), "global".to_string()),
+                ("MODEL".to_string(), "a".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn cell_service_mid_cell_crash_marks_remaining_repeats_not_completed_without_running_command() {
+        // First state() check happens during wait_ready (1), then before warmup (2), then before
+        // repeat 1 (3), then before repeat 2 (4 -> exits with code 9).
+        let parsed = Spec::parse(
+            r#"
+            spec = 1
+            measurement = "m"
+            command = ["bench"]
+            timeout = "5s"
+            warmup = 1
+            repeat = 3
+            [service]
+            command = ["srv"]
+            ready = "http://127.0.0.1/ready"
+            ready_timeout = "5s"
+            lifetime = "cell"
+            "#,
+        )
+        .unwrap();
+        let program =
+            Scripted::with(vec![ok(OUTPUT), ok(OUTPUT)]).with_services(vec![Svc::ExitsAfter {
+                after: 3,
+                code: Some(9),
+            }]);
+        let mut store = InMemoryStore::default();
+        let mut progress = Vec::new();
+        let recorded = runner_with(&program, &FixedHttp(200))
+            .run(&parsed, &mut store, &mut |line| {
+                progress.push(line.to_string())
+            })
+            .unwrap();
+        assert_eq!(program.calls.lock().unwrap().len(), 2);
+        assert_eq!(
+            recorded.iter().map(|r| r.completed).collect::<Vec<_>>(),
+            [true, false, false]
+        );
+        assert!(progress[2].contains("exited with code 9 while running"));
+        assert!(progress[3].contains("exited with code 9 while running"));
+    }
+
+    #[test]
+    fn cell_service_failure_and_mid_cell_crash_work_with_output_lines() {
+        struct LinesWithService {
+            printer: Printer,
+            services: Mutex<VecDeque<Svc>>,
+            events: Arc<Mutex<Vec<String>>>,
+        }
+
+        impl Program for LinesWithService {
+            fn execute(
+                &self,
+                start: &Start,
+                limit: Option<Duration>,
+            ) -> Result<Execution, sequester::Error> {
+                self.printer.execute(start, limit)
+            }
+
+            fn execute_streaming(
+                &self,
+                start: &Start,
+                limit: Option<Duration>,
+                on_bytes: &mut dyn FnMut(&[u8]),
+            ) -> Result<Execution, sequester::Error> {
+                self.printer.execute_streaming(start, limit, on_bytes)
+            }
+
+            fn start(&self, start: &Start) -> Result<Box<dyn Service>, sequester::Error> {
+                let words = words(start);
+                let behaviour = self.services.lock().unwrap().pop_front().unwrap_or(Svc::Up);
+                self.events
+                    .lock()
+                    .unwrap()
+                    .push(format!("start {}", words.join(" ")));
+                Ok(Box::new(FakeService {
+                    exit: match behaviour {
+                        Svc::Exits(code) => Some(code),
+                        _ => None,
+                    },
+                    exit_after: match behaviour {
+                        Svc::ExitsAfter { after, code } => Some((after, code)),
+                        _ => None,
+                    },
+                    state_checks: 0,
+                    events: self.events.clone(),
+                    stopped: false,
+                    unreadable: false,
+                    footprint: Some(FOOTPRINT_BYTES),
+                    peak_memory: Some(SERVICE_BYTES),
+                }))
+            }
+        }
+
+        let parsed = Spec::parse(
+            r#"
+            spec = 1
+            measurement = "m"
+            command = ["emit"]
+            output = "lines"
+            timeout = "5s"
+            repeat = 2
+            [service]
+            command = ["srv"]
+            ready = "http://127.0.0.1/ready"
+            ready_timeout = "5s"
+            lifetime = "cell"
+            "#,
+        )
+        .unwrap();
+
+        // Case 1: service exits before ready -> command never runs, both repeats recorded failed.
+        let down = LinesWithService {
+            printer: Printer::with(vec![]),
+            services: Mutex::new(vec![Svc::Exits(Some(7))].into()),
+            events: Arc::new(Mutex::new(Vec::new())),
+        };
+        let mut store = InMemoryStore::default();
+        let recorded = runner_with(&down, &FixedHttp(200))
+            .run(&parsed, &mut store, &mut |_| {})
+            .unwrap();
+        assert_eq!(recorded.len(), 2);
+        assert!(recorded.iter().all(|r| !r.completed));
+
+        // Case 2: service is ready for repeat 1, then crashes before repeat 2.
+        let one = case(true);
+        let crash = LinesWithService {
+            printer: Printer::with(vec![(vec![&one], End::Exit(0))]),
+            services: Mutex::new(
+                vec![Svc::ExitsAfter {
+                    after: 2,
+                    code: Some(11),
+                }]
+                .into(),
+            ),
+            events: Arc::new(Mutex::new(Vec::new())),
+        };
+        let mut store = InMemoryStore::default();
+        let recorded = runner_with(&crash, &FixedHttp(200))
+            .run(&parsed, &mut store, &mut |_| {})
+            .unwrap();
+        assert_eq!(
+            recorded.iter().map(|r| r.completed).collect::<Vec<_>>(),
+            [true, false]
+        );
+    }
+
+    #[test]
+    fn invalid_command_json_and_duplicate_copy_observations_record_not_completed_without_aborting_batch(
+    ) {
+        let dup_obs = r#"{"measurement":"x","observations":[{"name":"t","kind":"number","value":1,"unit":"ms","better":"lower"},{"name":"t","kind":"number","value":2,"unit":"ms","better":"lower"}]}"#;
+        let bad_cond = r#"{"measurement":"x","conditions":{"bad key":"v"},"observations":[{"name":"t","kind":"number","value":1,"unit":"ms","better":"lower"}]}"#;
+        let parsed = Spec::parse(
+            r#"
+            spec = 1
+            measurement = "m"
+            command = ["bench"]
+            timeout = "5s"
+            repeat = 3
+            "#,
+        )
+        .unwrap();
+        let program = Scripted::with(vec![ok(dup_obs), ok(bad_cond), ok(OUTPUT)]);
+        let mut store = InMemoryStore::default();
+        let recorded = run_all(&parsed, &program, &mut store).unwrap();
+        assert_eq!(
+            recorded.iter().map(|r| r.completed).collect::<Vec<_>>(),
+            [false, false, true]
+        );
+
+        // With copies, a copy with duplicate observations fails that copy instead of aborting batch.
+        let copy_spec = Spec::parse(
+            r#"
+            spec = 1
+            measurement = "m"
+            command = ["bench"]
+            timeout = "5s"
+            repeat = 2
+            copies = 2
+            "#,
+        )
+        .unwrap();
+        let program = Scripted::with(vec![ok(dup_obs), ok(OUTPUT), ok(OUTPUT), ok(OUTPUT)]);
+        let mut store = InMemoryStore::default();
+        let recorded = run_all(&copy_spec, &program, &mut store).unwrap();
+        assert_eq!(
+            recorded.iter().map(|r| r.completed).collect::<Vec<_>>(),
+            [false, true]
+        );
+    }
+
+    #[test]
+    fn streaming_digests_hash_multi_chunk_file_into_conditions() {
+        let dir = tempfile::tempdir().unwrap();
+        let payload: Vec<u8> = (0..(140 * 1024)).map(|i| (i % 241) as u8).collect();
+        std::fs::write(dir.path().join("blob.bin"), &payload).unwrap();
+        let parsed = Spec::parse(
+            r#"
+            spec = 1
+            measurement = "m"
+            command = ["bench"]
+            timeout = "5s"
+            repeat = 1
+            [digests]
+            blob = "blob.bin"
+            "#,
+        )
+        .unwrap();
+        // Supply git failure for non-git dir by letting Scripted handle git rev-parse first.
+        let program = Scripted::with(vec![
+            Reply::Finished {
+                stdout: "",
+                code: Some(128),
+                timed_out: false,
+            },
+            ok(OUTPUT),
+        ]);
+        let mut r = runner(&program);
+        r.spec_dir = Some(dir.path().to_path_buf());
+        let mut store = InMemoryStore::default();
+        let recorded = r.run(&parsed, &mut store, &mut |_| {}).unwrap();
+        let run = store.get(recorded[0].id).unwrap();
+        assert_eq!(
+            run.data.conditions.get("blob_sha256").map(String::as_str),
+            Some(ledgerbook_spec::sha256_hex(&payload).as_str())
+        );
+    }
+
+    #[test]
+    fn two_phase_gate_waits_for_every_worker_before_opening() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let gate = Gate::new(3);
+        let arrived = AtomicUsize::new(0);
+        let ran = AtomicUsize::new(0);
+        let gate = &gate;
+        let arrived = &arrived;
+        let ran = &ran;
+        thread::scope(|scope| {
+            for i in 0..3 {
+                scope.spawn(move || {
+                    if i == 2 {
+                        thread::sleep(Duration::from_millis(20));
+                    }
+                    arrived.fetch_add(1, Ordering::SeqCst);
+                    if gate.arrive_and_wait() {
+                        ran.fetch_add(1, Ordering::SeqCst);
+                    }
+                });
+            }
+            gate.wait_all_arrived();
+            assert_eq!(
+                arrived.load(Ordering::SeqCst),
+                3,
+                "all workers must arrive before release"
+            );
+            gate.open(true);
+        });
+        assert_eq!(ran.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn cleanup_runs_after_interrupt_in_standard_and_lines_runs() {
+        let standard = Spec::parse(
+            r#"
+            spec = 1
+            measurement = "m"
+            command = ["bench"]
+            prepare = ["prep"]
+            cleanup = ["clean"]
+            timeout = "5s"
+            repeat = 1
+            "#,
+        )
+        .unwrap();
+        // prepare succeeds -> command is interrupted -> cleanup still runs.
+        let program = Scripted::with(vec![ok(""), Reply::Interrupted, ok("")]);
+        let mut store = InMemoryStore::default();
+        let err = run_all(&standard, &program, &mut store).unwrap_err();
+        assert!(matches!(err, RunnerError::Interrupted));
+        let called: Vec<String> = program
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(w, _)| w[0].clone())
+            .collect();
+        assert_eq!(called, ["prep", "bench", "clean"]);
+
+        let lines = Spec::parse(
+            r#"
+            spec = 1
+            measurement = "m"
+            command = ["emit"]
+            output = "lines"
+            prepare = ["prep"]
+            cleanup = ["clean"]
+            timeout = "5s"
+            repeat = 1
+            "#,
+        )
+        .unwrap();
+        let printer = Printer::with(vec![(vec![], End::Interrupted)]);
+        let mut store = InMemoryStore::default();
+        let err = run_printing(&lines, &printer, &mut store).unwrap_err();
+        assert!(matches!(err, RunnerError::Interrupted));
+        assert!(
+            printer.events().iter().any(|e| e == "step clean"),
+            "cleanup must run after interrupted streaming command: {:?}",
+            printer.events()
+        );
+    }
+
+    #[test]
+    fn interrupted_stops_runner_start_and_git_discovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let parsed = Spec::parse(
+            r#"
+            spec = 1
+            measurement = "m"
+            command = ["bench"]
+            timeout = "5s"
+            repeat = 1
+            "#,
+        )
+        .unwrap();
+        // Git discovery returning Interrupted must propagate RunnerError::Interrupted, not be swallowed.
+        let program = Scripted::with(vec![Reply::Interrupted]);
+        let mut r = runner(&program);
+        r.spec_dir = Some(dir.path().to_path_buf());
+        let mut store = InMemoryStore::default();
+        let err = r.run(&parsed, &mut store, &mut |_| {}).unwrap_err();
+        assert!(matches!(err, RunnerError::Interrupted));
+        assert_eq!(program.calls.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn body_file_is_cached_across_repeats_of_a_cell() {
+        struct DeletingAfterFirstHttp {
+            path: std::path::PathBuf,
+            calls: StdCell<usize>,
+        }
+
+        impl HttpClient for DeletingAfterFirstHttp {
+            fn send(&self, request: &Request, _: Duration) -> io::Result<HttpReply> {
+                assert_eq!(request.body.as_ref().unwrap().bytes, b"payload-bytes");
+                let count = self.calls.get() + 1;
+                self.calls.set(count);
+                if count == 1 {
+                    std::fs::remove_file(&self.path).unwrap();
+                }
+                Ok(HttpReply {
+                    status: 200,
+                    first_byte: Duration::from_millis(1),
+                    total: Duration::from_millis(2),
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let body_path = dir.path().join("body.json");
+        std::fs::write(&body_path, b"payload-bytes").unwrap();
+        let parsed = Spec::parse(&format!(
+            r#"
+            spec = 1
+            measurement = "m"
+            command = ["bench"]
+            output = "none"
+            timeout = "5s"
+            repeat = 2
+            [http]
+            url = "http://127.0.0.1/work"
+            method = "POST"
+            body_file = "{}"
+            "#,
+            body_path.display()
+        ))
+        .unwrap();
+        let program = Scripted::with(vec![ok(""), ok("")]);
+        let http = DeletingAfterFirstHttp {
+            path: body_path,
+            calls: StdCell::new(0),
+        };
+        let mut store = InMemoryStore::default();
+        let recorded = runner_with(&program, &http)
+            .run(&parsed, &mut store, &mut |_| {})
+            .unwrap();
+        assert_eq!(recorded.len(), 2);
+        assert!(recorded.iter().all(|r| r.completed));
+        assert_eq!(http.calls.get(), 2);
     }
 }

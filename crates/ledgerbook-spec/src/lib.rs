@@ -78,7 +78,13 @@ pub const CELL: &str = "cell";
 
 /// Condition names the runner sets for every run of a spec (ADR yufv), which a spec may not use as a
 /// condition or a grid parameter.
-pub const RESERVED_CONDITIONS: &[&str] = &["batch", "order", "order_seed"];
+pub const RESERVED_CONDITIONS: &[&str] = &[
+    "batch",
+    "order",
+    "order_seed",
+    "spec_sha256",
+    "spec_version",
+];
 
 /// The order in which a spec runs its cells (ADR yufv), as the spec writes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -881,6 +887,8 @@ impl Spec {
                 if RESERVED_CONDITIONS.contains(&key.as_str())
                     || raw.grid.contains_key(key)
                     || key == CELL
+                    || (copies.is_some() && key == COPIES)
+                    || raw.conditions_from.contains_key(key)
                 {
                     return Err(SpecError::NameClash(key.clone()));
                 }
@@ -930,6 +938,7 @@ impl Spec {
                     .to_string(),
             ));
         }
+        let empty_cell = Cell { params: Vec::new() };
         let mut conditions_from = Vec::new();
         for (name, argv) in &raw.conditions_from {
             check_name(name).map_err(|e| invalid(format!("conditions_from: {e}")))?;
@@ -938,15 +947,25 @@ impl Spec {
                     "conditions_from.{name} must name a program"
                 )));
             }
-            if raw.conditions.contains_key(name) || raw.grid.contains_key(name) {
+            if raw.conditions.contains_key(name)
+                || raw.grid.contains_key(name)
+                || (!cell_specs.is_empty() && name == CELL)
+                || (copies.is_some() && name == COPIES)
+                || cell_specs.iter().any(|c| c.conditions.contains_key(name))
+            {
                 return Err(SpecError::NameClash(name.clone()));
             }
-            if templates(argv)?.iter().any(|t| t.params().next().is_some()) {
+            let parsed = templates(argv)?;
+            if parsed.iter().any(|t| t.params().next().is_some()) {
                 return Err(invalid(format!(
                     "conditions_from.{name} runs once for the spec, so it has no placeholders"
                 )));
             }
-            conditions_from.push((name.clone(), argv.clone()));
+            let unescaped = parsed
+                .iter()
+                .map(|t| t.fill(&empty_cell))
+                .collect::<Result<Vec<_>, _>>()?;
+            conditions_from.push((name.clone(), unescaped));
         }
         let mut digests = Vec::new();
         for (name, path) in &raw.digests {
@@ -955,9 +974,17 @@ impl Spec {
             if path.is_empty() {
                 return Err(invalid(format!("digests.{name} names no file")));
             }
+            if RESERVED_CONDITIONS.contains(&key.as_str()) {
+                return Err(invalid(format!(
+                    "'{key}' is a condition the runner sets; use another name"
+                )));
+            }
             if raw.conditions.contains_key(&key)
                 || raw.grid.contains_key(&key)
                 || raw.conditions_from.contains_key(&key)
+                || (!cell_specs.is_empty() && key == CELL)
+                || (copies.is_some() && key == COPIES)
+                || cell_specs.iter().any(|c| c.conditions.contains_key(&key))
             {
                 return Err(SpecError::NameClash(key));
             }
@@ -1157,6 +1184,15 @@ impl Spec {
         Ok(env.into_iter().collect())
     }
 
+    /// Fixed (placeholder-free) top-level `[env]` entries passed to `setup`, which runs once for
+    /// the spec before any grid cell. Entries that depend on grid parameters are omitted.
+    pub fn setup_env(&self) -> Vec<(String, String)> {
+        self.env
+            .iter()
+            .filter_map(|(name, value)| value.fixed().map(|fixed| (name.clone(), fixed)))
+            .collect()
+    }
+
     /// The spec's request for one cell, with the placeholders of its body or of its body's path
     /// filled in, when the spec has one.
     pub fn request_for(&self, cell: &Cell) -> Result<Option<CellRequest>, SpecError> {
@@ -1180,11 +1216,10 @@ impl Spec {
         }))
     }
 
-    /// Whether the spec has a command. Without one, a run is its service, its request and its
-    /// predictions.
+    /// Whether the spec has a command (top-level or on any `[[cell]]`). Without one, a run is its
+    /// service, its request and its predictions.
     pub fn has_command(&self) -> bool {
-        self.command.is_some()
-            || (!self.cell_specs.is_empty() && self.cell_specs.iter().all(|c| c.command.is_some()))
+        self.command.is_some() || self.cell_specs.iter().any(|c| c.command.is_some())
     }
 
     /// The service command for one cell, with its placeholders filled in, when the spec has a service.
@@ -1324,6 +1359,20 @@ impl Spec {
 /// The SHA-256 of a spec's bytes, in lower-case hex. It identifies the spec a run came from.
 pub fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
+}
+
+/// Streams a reader through SHA-256 in constant memory and returns the digest in lower-case hex.
+pub fn sha256_reader(reader: &mut dyn std::io::Read) -> std::io::Result<String> {
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
 }
 
 fn invalid(detail: String) -> SpecError {
@@ -3397,5 +3446,81 @@ command = ["./guest.sh"]
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn setup_env_returns_only_fixed_entries() {
+        let spec = Spec::parse(&format!(
+            "{BASE}setup = [\"./init.sh\"]\n[env]\nFIXED = \"yes\"\nESCAPED = \"{{{{lit}}}}\"\nPER_CELL = \"{{model}}\"\n[grid]\nmodel = [\"a\"]\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            spec.setup_env(),
+            vec![
+                ("ESCAPED".to_string(), "{lit}".to_string()),
+                ("FIXED".to_string(), "yes".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn conditions_from_unescapes_doubled_braces() {
+        let spec = Spec::parse(&format!(
+            "{BASE}[conditions_from]\nfmt = [\"git\", \"log\", \"-1\", \"--format={{{{H}}}}\"]\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            &spec
+                .conditions_from
+                .iter()
+                .find(|(k, _)| k == "fmt")
+                .unwrap()
+                .1,
+            &vec![
+                "git".to_string(),
+                "log".to_string(),
+                "-1".to_string(),
+                "--format={H}".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn remaining_condition_name_clashes_are_refused() {
+        for bad in [
+            format!("{BASE}[digests]\nspec = \"file.bin\"\n"),
+            format!("{BASE}[conditions]\nspec_sha256 = \"abc\"\n"),
+            format!("{BASE}[conditions]\nspec_version = \"1\"\n"),
+            format!("{BASE}[conditions_from]\nspec_sha256 = [\"echo\", \"x\"]\n"),
+            "spec = 1\nmeasurement = \"m\"\ntimeout = \"5s\"\nrepeat = 1\n[digests]\nbin = \"a\"\n[[cell]]\nname = \"a\"\ncommand = [\"./a\"]\nconditions = { bin_sha256 = \"x\" }\n".to_string(),
+            "spec = 1\nmeasurement = \"m\"\ntimeout = \"5s\"\nrepeat = 1\n[conditions_from]\nrev = [\"echo\", \"1\"]\n[[cell]]\nname = \"a\"\ncommand = [\"./a\"]\nconditions = { rev = \"x\" }\n".to_string(),
+            "spec = 1\nmeasurement = \"m\"\ntimeout = \"5s\"\nrepeat = 1\ncopies = 2\n[[cell]]\nname = \"a\"\ncommand = [\"./a\"]\nconditions = { copies = \"2\" }\n".to_string(),
+            "spec = 1\nmeasurement = \"m\"\ntimeout = \"5s\"\nrepeat = 1\n[[cell]]\nname = \"a\"\ncommand = [\"./a\"]\nconditions = { spec_sha256 = \"x\" }\n".to_string(),
+        ] {
+            assert!(Spec::parse(&bad).is_err(), "expected error for:\n{bad}");
+        }
+    }
+
+    #[test]
+    fn has_command_detects_command_in_any_cell() {
+        let svc = "[service]\ncommand = [\"./srv\"]\nready = \"http://127.0.0.1/health\"\nready_timeout = \"5s\"\n";
+        let mixed = Spec::parse(&format!(
+            "spec = 1\nmeasurement = \"m\"\ntimeout = \"5s\"\nrepeat = 1\n{svc}[[cell]]\nname = \"no_cmd\"\n[[cell]]\nname = \"with_cmd\"\ncommand = [\"./run\"]\n"
+        ))
+        .unwrap();
+        assert!(mixed.has_command());
+
+        let none = Spec::parse(&format!(
+            "spec = 1\nmeasurement = \"m\"\ntimeout = \"5s\"\nrepeat = 1\n{svc}[[cell]]\nname = \"a\"\n[[cell]]\nname = \"b\"\n"
+        ))
+        .unwrap();
+        assert!(!none.has_command());
+    }
+
+    #[test]
+    fn sha256_reader_matches_sha256_hex_across_multiple_chunks() {
+        let data: Vec<u8> = (0..(150 * 1024)).map(|i| (i % 251) as u8).collect();
+        let mut cursor = std::io::Cursor::new(&data);
+        assert_eq!(sha256_reader(&mut cursor).unwrap(), sha256_hex(&data));
     }
 }
