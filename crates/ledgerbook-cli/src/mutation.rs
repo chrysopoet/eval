@@ -1,8 +1,11 @@
 //! Preview on a read snapshot. Re-resolve the same request under a SQLite write transaction.
-use crate::{
-    batch_locations, confirmed, filter_from, inspection_file, output, resolve_batch, Answer,
-    CliError, CommonNarrowArgs, FilterArgs, ReadStore, RunId, RunStore, SqliteStore,
-};
+use crate::cmd::{batch_locations, confirmed, filter_from, inspection_file, resolve_batch};
+use crate::error::CliError;
+use crate::render::{self, Answer};
+use crate::{CommonNarrowArgs, FilterArgs};
+use ledgerbook::domain::RunId;
+use ledgerbook::store::{ReadStore, RunStore};
+use ledgerbook_sqlite::SqliteStore;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -177,9 +180,9 @@ impl Scope {
                     } else {
                         store.tag(&ids, &tag)?
                     };
-                    Ok(output::tagged(&tag, remove, ids.len(), changed, as_json))
+                    Ok(render::tagged(&tag, remove, ids.len(), changed, as_json))
                 }
-                Action::Remove { .. } => Ok(output::removed(store.delete(&ids)?, as_json)),
+                Action::Remove { .. } => Ok(render::removed(store.delete(&ids)?, as_json)),
             }
         })
     }

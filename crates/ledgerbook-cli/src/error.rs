@@ -60,7 +60,7 @@ pub enum CliError {
     VerdictNotMet(Box<Unmet>),
     /// `summary --require-completed` or `--require-one-value` found that what it required did not
     /// hold (ADR j3at). It carries the summary, which is still printed.
-    RequirementNotMet(Box<crate::output::Answer>),
+    RequirementNotMet(Box<crate::render::Answer>),
 }
 
 /// A required verdict that did not hold: the group that was to be better, and the whole
@@ -68,7 +68,7 @@ pub enum CliError {
 #[derive(Debug)]
 pub struct Unmet {
     pub group: String,
-    pub answer: crate::output::Answer,
+    pub answer: crate::render::Answer,
 }
 
 impl CliError {
@@ -370,8 +370,8 @@ error_codes! {
     CliError::NotConfirmed => "not_confirmed", CliError::NotConfirmed;
     CliError::NoBatch | CliError::BatchMissing(..) => "no_batch", CliError::NoBatch;
     CliError::NoSuchJob(_) => "no_such_job", CliError::NoSuchJob("x".into());
-    CliError::VerdictNotMet(_) => "verdict_not_met", CliError::VerdictNotMet(Box::new(Unmet { group: "x".into(), answer: crate::output::Answer::Text(String::new()) }));
-    CliError::RequirementNotMet(_) => "requirement_not_met", CliError::RequirementNotMet(Box::new(crate::output::Answer::Text(String::new())));
+    CliError::VerdictNotMet(_) => "verdict_not_met", CliError::VerdictNotMet(Box::new(Unmet { group: "x".into(), answer: crate::render::Answer::Text(String::new()) }));
+    CliError::RequirementNotMet(_) => "requirement_not_met", CliError::RequirementNotMet(Box::new(crate::render::Answer::Text(String::new())));
     CliError::Measure(MeasureError::Interrupted) => "interrupted", CliError::Measure(MeasureError::Interrupted);
     CliError::Measure(MeasureError::NoCommand) => "no_command", CliError::Measure(MeasureError::NoCommand);
     CliError::Measure(MeasureError::NotStarted(_)) => "command_not_started", CliError::Measure(MeasureError::NotStarted(sequester::Error::Machine(io::Error::other("x"))));

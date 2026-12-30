@@ -6,12 +6,12 @@ needs = ["chrysopoet/ledgerbook/bdbx", "chrysopoet/ledgerbook/dz8c"]
 [[claim]]
 id = "c1"
 text = "list shows the newest 1,000 runs by default and says what it left out"
-check = "test crates/ledgerbook-cli/tests/cli.rs::list_shows_the_newest_1000_by_default_and_says_what_it_left_out"
+check = "test crates/ledgerbook-cli/tests/record_and_list.rs::list_shows_the_newest_1000_by_default_and_says_what_it_left_out"
 
 [[claim]]
 id = "c2"
 text = "The store returns no more runs than the limit"
-check = "test crates/ledgerbook-cli/tests/cli.rs::the_store_itself_holds_no_more_than_the_limit"
+check = "test crates/ledgerbook-cli/tests/record_and_list.rs::the_store_itself_holds_no_more_than_the_limit"
 
 [[claim]]
 id = "c3"
@@ -21,12 +21,12 @@ check = "test crates/ledgerbook/src/summary.rs::the_error_is_in_percent_of_the_p
 [[claim]]
 id = "c4"
 text = "summary reports the spread of a predicted observation's error and signed error"
-check = "test crates/ledgerbook-cli/tests/cli.rs::summary_gives_the_error_and_the_signed_error_of_predictions"
+check = "test crates/ledgerbook-cli/tests/summary.rs::summary_gives_the_error_and_the_signed_error_of_predictions"
 
 [[claim]]
 id = "c5"
 text = "A predicted value of 0 is refused with its own error code"
-check = "test crates/ledgerbook-cli/tests/cli.rs::a_prediction_of_zero_is_refused_with_its_own_code"
+check = "test crates/ledgerbook-cli/tests/summary.rs::a_prediction_of_zero_is_refused_with_its_own_code"
 
 [[claim]]
 id = "c6"
@@ -41,7 +41,7 @@ check = "test crates/ledgerbook/src/summary.rs::all_runs_read_gives_what_it_gave
 [[claim]]
 id = "c8"
 text = "A group whose every run failed is listed with no figures"
-check = "test crates/ledgerbook-cli/tests/cli.rs::a_group_whose_every_run_failed_is_listed_and_not_compared"
+check = "test crates/ledgerbook-cli/tests/summary.rs::a_group_whose_every_run_failed_is_listed_and_not_compared"
 
 [[claim]]
 id = "c9"
@@ -76,27 +76,27 @@ check = "test crates/ledgerbook/src/summary.rs::the_verdict_names_the_better_sid
 [[claim]]
 id = "c15"
 text = "A required verdict that holds exits 0 and the comparison says so"
-check = "test crates/ledgerbook-cli/tests/cli.rs::a_required_verdict_that_holds_exits_0_and_says_so"
+check = "test crates/ledgerbook-cli/tests/compare.rs::a_required_verdict_that_holds_exits_0_and_says_so"
 
 [[claim]]
 id = "c16"
 text = "A required verdict that does not hold prints the comparison, then exits 3 with the code verdict_not_met, and a verdict within the noise does not hold it"
-check = "test crates/ledgerbook-cli/tests/cli.rs::a_required_verdict_that_fails_prints_the_comparison_then_exits_3_with_its_code"
+check = "test crates/ledgerbook-cli/tests/compare.rs::a_required_verdict_that_fails_prints_the_comparison_then_exits_3_with_its_code"
 
 [[claim]]
 id = "c17"
 text = "A required group that is neither --a nor --b is a usage error and nothing is judged"
-check = "test crates/ledgerbook-cli/tests/cli.rs::a_required_group_that_is_neither_a_nor_b_is_a_usage_error_and_nothing_is_judged"
+check = "test crates/ledgerbook-cli/tests/compare.rs::a_required_group_that_is_neither_a_nor_b_is_a_usage_error_and_nothing_is_judged"
 
 [[claim]]
 id = "c18"
 text = "Without a requirement the answer's required field is null and the exit code is 0 whatever the verdict"
-check = "test crates/ledgerbook-cli/tests/cli.rs::compare_without_a_requirement_says_none_in_json_and_exits_0_whatever_the_verdict"
+check = "test crates/ledgerbook-cli/tests/compare.rs::compare_without_a_requirement_says_none_in_json_and_exits_0_whatever_the_verdict"
 
 [[claim]]
 id = "c19"
 text = "For flags the group with the larger share of true is the better one"
-check = "test crates/ledgerbook-cli/tests/cli.rs::for_flags_the_group_with_the_larger_share_of_true_is_the_better_one"
+check = "test crates/ledgerbook-cli/tests/compare.rs::for_flags_the_group_with_the_larger_share_of_true_is_the_better_one"
 
 [[claim]]
 id = "c20"
@@ -116,17 +116,17 @@ check = "test crates/ledgerbook/src/summary.rs::one_value_leaves_out_failed_runs
 [[claim]]
 id = "c23"
 text = "summary --require-completed exits 0 only when none failed, prints the summary either way, and exits 3 with requirement_not_met"
-check = "test crates/ledgerbook-cli/tests/cli.rs::summary_requiring_every_run_completed_exits_0_only_when_none_failed_and_prints_the_summary_either_way"
+check = "test crates/ledgerbook-cli/tests/summary.rs::summary_requiring_every_run_completed_exits_0_only_when_none_failed_and_prints_the_summary_either_way"
 
 [[claim]]
 id = "c24"
 text = "summary --require-one-value exits 0 only when every run read, across groups, gave the same value"
-check = "test crates/ledgerbook-cli/tests/cli.rs::summary_requiring_one_value_exits_0_only_when_every_run_gave_the_same_value"
+check = "test crates/ledgerbook-cli/tests/summary.rs::summary_requiring_one_value_exits_0_only_when_every_run_gave_the_same_value"
 
 [[claim]]
 id = "c25"
 text = "A required observation the measurement lacks is unknown_observation"
-check = "test crates/ledgerbook-cli/tests/cli.rs::summary_requiring_one_value_of_an_observation_the_measurement_lacks_is_refused_by_its_code"
+check = "test crates/ledgerbook-cli/tests/summary.rs::summary_requiring_one_value_of_an_observation_the_measurement_lacks_is_refused_by_its_code"
 
 [[claim]]
 id = "c26"
@@ -136,7 +136,7 @@ check = "test crates/ledgerbook-consumer/tests/consumer.rs::a_program_checks_thr
 [[claim]]
 id = "c27"
 text = "compare --require-not-worse exits 0 for a group that is better or within the noise and 3 for one the other group beats, says its rule in the JSON, and refuses to be given with --require-better"
-check = "test crates/ledgerbook-cli/tests/cli.rs::a_group_that_is_better_or_within_the_noise_is_not_worse_and_only_a_worse_one_exits_3"
+check = "test crates/ledgerbook-cli/tests/compare.rs::a_group_that_is_better_or_within_the_noise_is_not_worse_and_only_a_worse_one_exits_3"
 
 [[claim]]
 id = "c28"
@@ -161,7 +161,7 @@ check = "test crates/ledgerbook/src/summary.rs::groups_of_three_that_the_rank_te
 [[claim]]
 id = "c32"
 text = "compare gives p_value for numbers and names the better group when the ranges overlap but the ranks are shifted"
-check = "test crates/ledgerbook-cli/tests/cli.rs::compare_groups_whose_ranges_overlap_but_whose_ranks_are_shifted_name_the_better_one"
+check = "test crates/ledgerbook-cli/tests/compare.rs::compare_groups_whose_ranges_overlap_but_whose_ranks_are_shifted_name_the_better_one"
 
 [[claim]]
 id = "c33"

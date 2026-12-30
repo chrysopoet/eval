@@ -9,6 +9,8 @@ use ledgerbook_runner::{COMBINED, RECORDED};
 use serde_json::{json, Value as Json};
 
 use crate::error::CODES;
+use crate::jobs::JOB_STATES;
+use crate::render::{COMPARE_KINDS, MUTATION_OPERATIONS, RULE_NAMES, SPEC_OUTPUTS, STORE_SOURCES};
 use crate::verdict::{DECISION_ACCEPTANCES, DECISION_METHODS, DECISION_REASONS};
 
 fn commands() -> Json {
@@ -80,7 +82,7 @@ pub fn document() -> Json {
         "$defs": definitions(),
         "outputs": {
             "store":{"type":"object","additionalProperties":false,"required":["source","workspace","path","exists"],
-                "properties":{"source":{"enum":["standalone","workspace"]},"workspace":{"type":["string","null"]},"path":{"type":"string"},"exists":{"type":"boolean"}}},
+                "properties":{"source":{"enum":STORE_SOURCES},"workspace":{"type":["string","null"]},"path":{"type":"string"},"exists":{"type":"boolean"}}},
             "migrate":{"type":"object","additionalProperties":false,
                 "required":["dry_run","store","from_version","to_version","needs_migration","migrated","backup","runs","tags","raw_rows"],
                 "properties":{
@@ -126,7 +128,7 @@ pub fn document() -> Json {
                     "observation": { "type": "string" },
                     "a": { "$ref": "#/$defs/group" },
                     "b": { "$ref": "#/$defs/group" },
-                    "kind": { "enum": ["number", "predicted", "flag"], "description": "What the groups hold: numbers, predictions, or flags." },
+                    "kind": { "enum": COMPARE_KINDS, "description": "What the groups hold: numbers, predictions, or flags." },
                     "difference": { "type": "number", "description": "b minus a: the difference of the medians of the numbers, or of the errors for a predicted observation; for flags, of the shares of true, in percentage points." },
                     "within_spread": { "type": ["boolean", "null"], "description": "Whether the difference may be noise: for numbers and predictions, p_value is above 0.05 and the ranges of the two groups overlap. Null for flags." },
                     "better": { "type": ["string", "null"], "description": "The group that is better, or null when no direction is set or the difference is within the noise. For a predicted observation, the group with the lower error. Null for flags." },
@@ -197,7 +199,7 @@ pub fn document() -> Json {
     document["streams"] = json!({"stdout":"result","stderr":"error JSON on failure","progress":"stderr in text mode, spec_run.progress_tail in JSON","recovery":"error.recovery"});
     document["outputs"]["mutation_preview"] = json!({"type":"object","additionalProperties":false,
         "required":["operation","tag","store","batch","measurement","measurements","ids","count"],
-        "properties":{"operation":{"enum":["tag","untag","rm"]},"tag":{"type":["string","null"]},"store":{"type":"string"},
+        "properties":{"operation":{"enum":MUTATION_OPERATIONS},"tag":{"type":["string","null"]},"store":{"type":"string"},
             "batch":{"type":["string","null"]},"measurement":{"type":["string","null"]},"measurements":{"type":"array","items":{"type":"string"}},
             "ids":{"type":"array","uniqueItems":true,"items":{"type":"integer"}},"count":{"type":"integer"}}});
     let count = json!({"type": "integer", "minimum": 0});
@@ -264,7 +266,7 @@ fn required_verdict() -> Json {
         "additionalProperties": false,
         "properties": {
             "group": { "type": "string", "description": "The group the rule is about: for better, the one the verdict was to name (for numbers and predictions the better side, for flags the side with the larger share of true); for not_worse, the one the verdict must not name the other side better than." },
-            "rule": { "enum": ["better", "not_worse"], "description": "What was required: the verdict names the group as better, or does not name the other group as better." },
+            "rule": { "enum": RULE_NAMES, "description": "What was required: the verdict names the group as better, or does not name the other group as better." },
             "met": { "type": "boolean", "description": "Whether the verdict held the rule. When false the exit code is 3." },
             "tolerance_percent": { "type": ["number", "null"], "exclusiveMinimum": 0, "description": "--tolerance, with not_worse (ADR 2etn): the group may be worse than the other by at most this percent of the other's median. Null when not given." }
         }
@@ -392,7 +394,7 @@ fn definitions() -> Json {
                 "measurement": { "type": "string" },
                 "warmup": { "type": "integer" },
                 "repeat": { "type": "integer" },
-                "output": { "enum": ["one", "lines", "none"], "description": "What the command prints: one run (one), one run per line (lines), or discarded output with only runner measurements recorded (none) (ADR dz8c)." },
+                "output": { "enum": SPEC_OUTPUTS, "description": "What the command prints: one run (one), one run per line (lines), or discarded output with only runner measurements recorded (none) (ADR dz8c)." },
                 "execution":{"type":"object","additionalProperties":false,
                     "required":["working_directory","spec_sha256","order","timeout_ms","warmups","recorded_executions","setup_once","service","http","group_matches"],
                     "properties":{"working_directory":{"type":"string"},"spec_sha256":{"type":"string"},"order":{"type":"string"},
@@ -432,7 +434,7 @@ fn definitions() -> Json {
                 "spec": { "type": "string", "description": "The spec file's path." },
                 "log": { "type": "string", "description": "The file with the job's output." },
                 "started_ms": { "type": "integer" },
-                "state": { "enum": ["starting","active","finished","interrupted","unknown"], "description": "The worker lock proves current activity. Unknown indicates insufficient metadata." },
+                "state": { "enum": JOB_STATES, "description": "The worker lock proves current activity. Unknown indicates insufficient metadata." },
                 "recovery":{"type":"string"},
                 "exit": nullable(json!({ "type": "integer", "description": "The job's exit code, once finished." })),
                 "last": nullable(json!({ "type": "string", "description": "The last line of its output." })),
@@ -510,4 +512,95 @@ fn definitions() -> Json {
                     "known": { "type": "array", "items": { "type": "string" }, "description": "For unknown_measurement, unknown_observation, no_such_group, no_such_cell, and spec_placeholder only: the names that are there, sorted, to choose from." },
                 } } } },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn schema_has_zero_drift_against_clap_and_shared_enum_tables() {
+        let doc = document();
+
+        // Every leaf clap subcommand appears in schema.commands with matching visible long flags.
+        let mut root = crate::Cli::command();
+        root.build();
+        let mut expected_cmds = std::collections::BTreeMap::<String, Vec<String>>::new();
+        fn collect(
+            out: &mut std::collections::BTreeMap<String, Vec<String>>,
+            parent: &clap::Command,
+            prefix: &str,
+        ) {
+            for sub in parent.get_subcommands().filter(|c| c.get_name() != "help") {
+                let name = format!("{prefix}{}", sub.get_name());
+                if sub.has_subcommands() {
+                    collect(out, sub, &format!("{name} "));
+                    continue;
+                }
+                let flags = sub
+                    .get_arguments()
+                    .filter(|a| {
+                        !a.is_hide_set() && !matches!(a.get_id().as_str(), "help" | "version")
+                    })
+                    .filter_map(|a| a.get_long().map(|s| format!("--{s}")))
+                    .collect();
+                out.insert(name, flags);
+            }
+        }
+        collect(&mut expected_cmds, &root, "");
+
+        let schema_cmds = doc["commands"].as_object().unwrap();
+        assert_eq!(schema_cmds.len(), expected_cmds.len());
+        for (name, expected_flags) in expected_cmds {
+            let entry = schema_cmds
+                .get(&name)
+                .unwrap_or_else(|| panic!("missing command '{name}' in schema"));
+            let actual_flags: Vec<String> = entry["arguments"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|a| a["flag"].as_str().map(str::to_string))
+                .collect();
+            assert_eq!(actual_flags, expected_flags, "flag drift in '{name}'");
+        }
+
+        // Every closed enum in schema matches its shared constant table.
+        assert_eq!(
+            doc["$defs"]["error"]["properties"]["error"]["properties"]["code"]["enum"],
+            json!(CODES)
+        );
+        assert_eq!(
+            doc["$defs"]["job"]["properties"]["state"]["enum"],
+            json!(JOB_STATES)
+        );
+        assert_eq!(
+            doc["$defs"]["spec_checked"]["properties"]["output"]["enum"],
+            json!(SPEC_OUTPUTS)
+        );
+        assert_eq!(
+            doc["outputs"]["store"]["properties"]["source"]["enum"],
+            json!(STORE_SOURCES)
+        );
+        assert_eq!(
+            doc["outputs"]["compare"]["properties"]["kind"]["enum"],
+            json!(COMPARE_KINDS)
+        );
+        assert_eq!(
+            doc["outputs"]["compare"]["properties"]["required"]["properties"]["rule"]["enum"],
+            json!(RULE_NAMES)
+        );
+        assert_eq!(
+            doc["outputs"]["mutation_preview"]["properties"]["operation"]["enum"],
+            json!(MUTATION_OPERATIONS)
+        );
+        let decision = &doc["$defs"]["selection"]["properties"]["decisions"]["items"]["properties"];
+        assert_eq!(decision["method"]["enum"], json!(DECISION_METHODS));
+        assert_eq!(decision["reason"]["enum"], json!(DECISION_REASONS));
+        assert_eq!(
+            decision["acceptance"]["anyOf"][1]["enum"],
+            json!(DECISION_ACCEPTANCES)
+        );
+        assert_eq!(decision["direction"]["enum"], json!(DIRECTIONS));
+    }
 }

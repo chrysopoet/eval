@@ -6,22 +6,22 @@ needs = ["chrysopoet/ledgerbook/bdbx"]
 [[claim]]
 id = "c1"
 text = "A run with no command exits 2 with no_command"
-check = "test crates/ledgerbook-cli/tests/cli.rs::run_without_a_command_exits_2"
+check = "test crates/ledgerbook-cli/tests/record_and_list.rs::run_without_a_command_exits_2"
 
 [[claim]]
 id = "c2"
 text = "A command that cannot be started exits 1 with command_not_started"
-check = "test crates/ledgerbook-cli/tests/cli.rs::run_of_a_missing_program_exits_1_with_its_own_code"
+check = "test crates/ledgerbook-cli/tests/record_and_list.rs::run_of_a_missing_program_exits_1_with_its_own_code"
 
 [[claim]]
 id = "c3"
 text = "A failed command exits 1 with command_failed and stores nothing"
-check = "test crates/ledgerbook-cli/tests/cli.rs::run_stores_nothing_when_the_command_fails_and_exits_1"
+check = "test crates/ledgerbook-cli/tests/record_and_list.rs::run_stores_nothing_when_the_command_fails_and_exits_1"
 
 [[claim]]
 id = "c4"
 text = "Output that is not a run exits 1 with command_output_invalid and stores nothing"
-check = "test crates/ledgerbook-cli/tests/cli.rs::run_refuses_output_that_is_not_a_run_and_stores_nothing"
+check = "test crates/ledgerbook-cli/tests/record_and_list.rs::run_refuses_output_that_is_not_a_run_and_stores_nothing"
 
 [[claim]]
 id = "c5"
@@ -56,7 +56,7 @@ check = "test crates/ledgerbook-runner/src/lib.rs::observe_entries_read_the_comm
 [[claim]]
 id = "c11"
 text = "A renamed field fails the run rather than leaving a gap"
-check = "test crates/ledgerbook-cli/tests/cli.rs::a_spec_with_observe_alone_reads_the_commands_json_and_fails_on_a_renamed_field"
+check = "test crates/ledgerbook-cli/tests/spec.rs::a_spec_with_observe_alone_reads_the_commands_json_and_fails_on_a_renamed_field"
 
 [[claim]]
 id = "c12"
@@ -106,7 +106,7 @@ check = "test crates/ledgerbook-runner/src/lib.rs::a_failed_execution_keeps_its_
 [[claim]]
 id = "c21"
 text = "output = \"lines\" is refused with copies, a service of lifetime run, http or a prediction, and read with a service of lifetime cell"
-check = "test crates/ledgerbook-cli/tests/cli.rs::spec_check_refuses_lines_with_copies_a_run_service_http_or_a_prediction"
+check = "test crates/ledgerbook-cli/tests/spec.rs::spec_check_refuses_lines_with_copies_a_run_service_http_or_a_prediction"
 
 [[claim]]
 id = "c22"
@@ -136,7 +136,7 @@ check = "test crates/ledgerbook-spec/src/lib.rs::copies_refuse_a_service_a_reque
 [[claim]]
 id = "c27"
 text = "An optional recorded_at_ms is kept as the run's own time in show output"
-check = "test crates/ledgerbook-cli/tests/cli.rs::a_run_measured_earlier_is_recorded_with_its_own_time"
+check = "test crates/ledgerbook-cli/tests/record_and_list.rs::a_run_measured_earlier_is_recorded_with_its_own_time"
 
 [[claim]]
 id = "c28"

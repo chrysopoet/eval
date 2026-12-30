@@ -6,12 +6,12 @@ needs = ["chrysopoet/ledgerbook/bdbx", "chrysopoet/ledgerbook/dz8c", "chrysopoet
 [[claim]]
 id = "c1"
 text = "setup, prepare and cleanup are not timed, and a failing setup records nothing"
-check = "test crates/ledgerbook-cli/tests/cli.rs::setup_prepare_and_cleanup_are_not_timed_and_a_failing_setup_records_nothing"
+check = "test crates/ledgerbook-cli/tests/spec.rs::setup_prepare_and_cleanup_are_not_timed_and_a_failing_setup_records_nothing"
 
 [[claim]]
 id = "c2"
 text = "Every spec run is one batch, selected by --batch last"
-check = "test crates/ledgerbook-cli/tests/cli.rs::a_spec_run_is_one_batch_that_report_and_list_select"
+check = "test crates/ledgerbook-cli/tests/spec.rs::a_spec_run_is_one_batch_that_report_and_list_select"
 
 [[claim]]
 id = "c3"
@@ -46,7 +46,7 @@ check = "test crates/ledgerbook/src/overview.rs::a_wrong_name_is_refused_with_th
 [[claim]]
 id = "c9"
 text = "Filters that leave no run give an empty answer, with exit 0"
-check = "test crates/ledgerbook-cli/tests/cli.rs::names_that_exist_with_filters_that_leave_no_run_are_an_empty_answer"
+check = "test crates/ledgerbook-cli/tests/record_and_list.rs::names_that_exist_with_filters_that_leave_no_run_are_an_empty_answer"
 
 [[claim]]
 id = "c10"
@@ -56,7 +56,7 @@ check = "test crates/ledgerbook/src/workflow.rs::a_batch_id_is_its_start_in_utc_
 [[claim]]
 id = "c11"
 text = "The schema document matches its snapshot"
-check = "test crates/ledgerbook-cli/tests/cli.rs::the_schema_document_matches_its_snapshot"
+check = "test crates/ledgerbook-cli/tests/store.rs::the_schema_document_matches_its_snapshot"
 
 [[claim]]
 id = "c12"
@@ -71,22 +71,22 @@ check = "test crates/ledgerbook/src/workflow.rs::unchanged_runs_are_flagged_by_c
 [[claim]]
 id = "c14"
 text = "A report flags drift from eight numbers, with its size"
-check = "test crates/ledgerbook-cli/tests/cli.rs::a_report_flags_drift_from_eight_numbers_with_its_size"
+check = "test crates/ledgerbook-cli/tests/summary.rs::a_report_flags_drift_from_eight_numbers_with_its_size"
 
 [[claim]]
 id = "c15"
 text = "measurement list shows each measurement's batch count and last batch"
-check = "test crates/ledgerbook-cli/tests/cli.rs::measurement_list_names_the_last_batch_of_a_spec_run"
+check = "test crates/ledgerbook-cli/tests/record_and_list.rs::measurement_list_names_the_last_batch_of_a_spec_run"
 
 [[claim]]
 id = "c16"
 text = "status counts a job's runs from the store by its batch, not from its log"
-check = "test crates/ledgerbook-cli/tests/cli.rs::a_background_run_is_followed_with_status_until_it_ends"
+check = "test crates/ledgerbook-cli/tests/jobs.rs::a_background_run_is_followed_with_status_until_it_ends"
 
 [[claim]]
 id = "c17"
 text = "status lists the jobs newest first, at most ten unless --all"
-check = "test crates/ledgerbook-cli/tests/cli.rs::status_lists_the_jobs_newest_first_at_most_ten_unless_all"
+check = "test crates/ledgerbook-cli/tests/jobs.rs::status_lists_the_jobs_newest_first_at_most_ten_unless_all"
 +++
 # A measurement workflow without wrappers: steps, batches, reports and discovery
 

@@ -1,5 +1,5 @@
 //! Separate statistical evidence from the optional acceptance rule.
-use crate::output::{number_text, p_text, Answer};
+use crate::render::{number_text, p_text, Answer};
 use ledgerbook::domain::Direction;
 use ledgerbook::summary::{GroupComparison, GroupSummary, Side, SIGNIFICANCE};
 use ledgerbook_json::direction_name;

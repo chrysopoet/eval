@@ -16,6 +16,9 @@ use crate::error::CliError;
 const HANDOFF: Duration = Duration::from_secs(15);
 const TAIL: u64 = 8192;
 
+/// Closed enum values for `job.state` in `status` and `spec run --background` JSON.
+pub const JOB_STATES: &[&str] = &["starting", "active", "finished", "interrupted", "unknown"];
+
 #[cfg(test)]
 static METADATA_IO_COUNT: AtomicU64 = AtomicU64::new(0);
 
@@ -870,8 +873,8 @@ mod tests {
         fs::write(dir.path().join("bad.done"), "0").unwrap();
         let job = read(dir.path(), "bad").unwrap();
         assert_eq!(job.state, "unknown");
-        let rendered = crate::output::job(&job, false);
-        let crate::output::Answer::Text(text) = rendered else {
+        let rendered = crate::render::job(&job, false);
+        let crate::render::Answer::Text(text) = rendered else {
             panic!("expected text answer");
         };
         assert!(

@@ -11,22 +11,22 @@ check = "test crates/ledgerbook/src/pairing.rs::every_difference_one_sided_gives
 [[claim]]
 id = "c2"
 text = "compare --pair-by KEY pairs the runs of the two groups by the value of KEY, reports the pairs, their median difference and p-value, and exits 0 for the verdict in text"
-check = "test crates/ledgerbook-cli/tests/cli.rs::compare_paired_tests_the_differences_of_the_pairs_and_names_the_better_group"
+check = "test crates/ledgerbook-cli/tests/compare.rs::compare_paired_tests_the_differences_of_the_pairs_and_names_the_better_group"
 
 [[claim]]
 id = "c3"
 text = "compare --pair-by with --require-better or --require-not-worse exits 0 when the requirement holds and 3 when it does not"
-check = "test crates/ledgerbook-cli/tests/cli.rs::compare_paired_requirement_is_an_exit_code"
+check = "test crates/ledgerbook-cli/tests/compare.rs::compare_paired_requirement_is_an_exit_code"
 
 [[claim]]
 id = "c4"
 text = "compare --pair-by --json matches the compare_paired output schema, with its required result"
-check = "test crates/ledgerbook-cli/tests/cli.rs::compare_paired_json_has_the_schema_shape"
+check = "test crates/ledgerbook-cli/tests/compare.rs::compare_paired_json_has_the_schema_shape"
 
 [[claim]]
 id = "c5"
 text = "compare --pair-by refuses, with a usage error, fewer than six pairs that differ, because the exact two-sided test cannot reach the significance level with fewer"
-check = "test crates/ledgerbook-cli/tests/cli.rs::compare_paired_refuses_fewer_than_six_differing_pairs"
+check = "test crates/ledgerbook-cli/tests/compare.rs::compare_paired_refuses_fewer_than_six_differing_pairs"
 +++
 # pair the runs of two groups by a condition
 

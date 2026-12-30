@@ -16,12 +16,12 @@ check = "test crates/ledgerbook/src/summary.rs::a_tolerance_allows_the_other_gro
 [[claim]]
 id = "c3"
 text = "summary --require-median-at-most exits 0 when met and 3 when not, with its result in required.median_at_most, matching the schema"
-check = "test crates/ledgerbook-cli/tests/cli.rs::summary_requires_a_median_at_most_a_bound"
+check = "test crates/ledgerbook-cli/tests/summary.rs::summary_requires_a_median_at_most_a_bound"
 
 [[claim]]
 id = "c4"
 text = "compare --tolerance with --require-not-worse exits 0 within the tolerance and 3 beyond it; without --require-not-worse, or not above 0, it is a usage error"
-check = "test crates/ledgerbook-cli/tests/cli.rs::compare_allows_a_tolerance_with_require_not_worse"
+check = "test crates/ledgerbook-cli/tests/compare.rs::compare_allows_a_tolerance_with_require_not_worse"
 
 [[claim]]
 id = "c5"
@@ -31,7 +31,7 @@ check = "test crates/ledgerbook/src/summary.rs::a_median_bound_on_a_memory_size_
 [[claim]]
 id = "c6"
 text = "summary --require-median-at-most takes NUMBER with a unit, exits 2 with unit_required or unit_mismatch, and a bound in bytes against figures in MiB is judged in MiB"
-check = "test crates/ledgerbook-cli/tests/cli.rs::a_median_bound_on_a_memory_size_needs_its_unit"
+check = "test crates/ledgerbook-cli/tests/summary.rs::a_median_bound_on_a_memory_size_needs_its_unit"
 +++
 # Checks with a bound: a median at most a number, and a tolerance for not worse
 

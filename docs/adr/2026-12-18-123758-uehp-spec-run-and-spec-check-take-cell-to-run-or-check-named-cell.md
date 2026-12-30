@@ -6,17 +6,17 @@ needs = ["chrysopoet/ledgerbook/dz8c", "chrysopoet/ledgerbook/yufv"]
 [[claim]]
 id = "c1"
 text = "spec run --cell NAME runs only the named cell, with its whole grid of warm-up and recorded runs, and records its runs with the cell's grid position"
-check = "test crates/ledgerbook-cli/tests/cli.rs::spec_run_with_a_cell_records_only_that_cells_runs"
+check = "test crates/ledgerbook-cli/tests/spec.rs::spec_run_with_a_cell_records_only_that_cells_runs"
 
 [[claim]]
 id = "c2"
 text = "spec check --cell NAME lists only the named cells, with their grid positions, and counts only their recorded runs"
-check = "test crates/ledgerbook-cli/tests/cli.rs::spec_check_with_a_cell_lists_only_that_cell"
+check = "test crates/ledgerbook-cli/tests/spec.rs::spec_check_with_a_cell_lists_only_that_cell"
 
 [[claim]]
 id = "c3"
 text = "a name no cell has is refused with exit 2 and the code no_such_cell, with the names there are, for spec run, spec check and a background run, and nothing is recorded"
-check = "test crates/ledgerbook-cli/tests/cli.rs::a_cell_no_spec_has_is_refused_before_anything_runs"
+check = "test crates/ledgerbook-cli/tests/spec.rs::a_cell_no_spec_has_is_refused_before_anything_runs"
 
 [[claim]]
 id = "c4"
@@ -41,12 +41,12 @@ check = "test crates/ledgerbook-runner/src/lib.rs::only_the_named_cell_runs_and_
 [[claim]]
 id = "c7"
 text = "a spec run without --cell records every recorded run of every cell, as before"
-check = "test crates/ledgerbook-cli/tests/cli.rs::spec_run_records_every_recorded_run_and_no_warm_up_run"
+check = "test crates/ledgerbook-cli/tests/spec.rs::spec_run_records_every_recorded_run_and_no_warm_up_run"
 
 [[claim]]
 id = "c8"
 text = "the schema document names the cell field of each checked cell and the no_such_cell code, and matches its snapshot"
-check = "test crates/ledgerbook-cli/tests/cli.rs::the_schema_document_matches_its_snapshot"
+check = "test crates/ledgerbook-cli/tests/store.rs::the_schema_document_matches_its_snapshot"
 +++
 # spec run and spec check take --cell to run or check named cells
 

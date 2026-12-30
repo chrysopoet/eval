@@ -6,7 +6,7 @@ needs = ["chrysopoet/ledgerbook/bdbx", "chrysopoet/ledgerbook/dz8c", "chrysopoet
 [[claim]]
 id = "c1"
 text = "Every run records peak_memory, and a passing command with a URL records request times"
-check = "test crates/ledgerbook-cli/tests/cli.rs::a_spec_with_a_url_records_request_times_and_peak_memory"
+check = "test crates/ledgerbook-cli/tests/spec.rs::a_spec_with_a_url_records_request_times_and_peak_memory"
 
 [[claim]]
 id = "c2"
@@ -41,7 +41,7 @@ check = "test crates/ledgerbook-runner/src/lib.rs::a_service_that_is_never_ready
 [[claim]]
 id = "c8"
 text = "Ctrl-C stops the command and the service and exits 130"
-check = "test crates/ledgerbook-cli/tests/cli.rs::ctrl_c_stops_the_command_and_the_service_and_exits_130"
+check = "test crates/ledgerbook-cli/tests/spec.rs::ctrl_c_stops_the_command_and_the_service_and_exits_130"
 
 [[claim]]
 id = "c9"

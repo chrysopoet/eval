@@ -6,22 +6,22 @@ needs = ["chrysopoet/ledgerbook/bdbx", "chrysopoet/ledgerbook/dz8c"]
 [[claim]]
 id = "c1"
 text = "Data lives under the home directory's workspace folder, not in the workspace"
-check = "test crates/ledgerbook-cli/tests/cli.rs::a_workspace_stores_its_data_in_the_home_directory_under_its_name"
+check = "test crates/ledgerbook-cli/tests/store.rs::a_workspace_stores_its_data_in_the_home_directory_under_its_name"
 
 [[claim]]
 id = "c2"
 text = "With no workspace, a command stops, names the init command, and creates nothing"
-check = "test crates/ledgerbook-cli/tests/cli.rs::without_a_workspace_commands_say_to_run_workroom_init_and_create_nothing"
+check = "test crates/ledgerbook-cli/tests/store.rs::without_a_workspace_commands_say_to_run_workroom_init_and_create_nothing"
 
 [[claim]]
 id = "c3"
 text = "An explicit --db file overrides the workspace and needs none"
-check = "test crates/ledgerbook-cli/tests/cli.rs::db_still_overrides_the_workspace_without_one"
+check = "test crates/ledgerbook-cli/tests/store.rs::db_still_overrides_the_workspace_without_one"
 
 [[claim]]
 id = "c4"
 text = "Renaming a workspace keeps its ledgerbook data under the new name"
-check = "test crates/ledgerbook-cli/tests/cli.rs::a_workspace_renamed_with_workroom_keeps_ledgerbooks_data"
+check = "test crates/ledgerbook-cli/tests/store.rs::a_workspace_renamed_with_workroom_keeps_ledgerbooks_data"
 
 [[claim]]
 id = "c7"
@@ -31,12 +31,12 @@ check = "test crates/ledgerbook-run/src/lib.rs::only_the_program_is_recorded_as_
 [[claim]]
 id = "c8"
 text = "A secret passed as a run argument is neither stored, shown, nor in the database"
-check = "test crates/ledgerbook-cli/tests/cli.rs::a_secret_argument_of_run_is_neither_stored_nor_shown"
+check = "test crates/ledgerbook-cli/tests/store.rs::a_secret_argument_of_run_is_neither_stored_nor_shown"
 
 [[claim]]
 id = "c9"
 text = "Data directories are 0700 and the store file is 0600"
-check = "test crates/ledgerbook-cli/tests/cli.rs::the_data_directories_and_the_store_are_private_to_the_owner"
+check = "test crates/ledgerbook-cli/tests/store.rs::the_data_directories_and_the_store_are_private_to_the_owner"
 +++
 # The store lives in a workroom workspace, and nothing secret is recorded
 
