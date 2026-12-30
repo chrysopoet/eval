@@ -3,6 +3,8 @@ name = "ledgerbook-json"
 description = "The JSON form of ledgerbook runs: input, output and stored observations."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [dependencies]

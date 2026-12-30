@@ -3,6 +3,8 @@ name = "ledgerbook-run"
 description = "Command adapter of ledgerbook: runs a measurement command through sequester and reads its run from standard output."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [dependencies]

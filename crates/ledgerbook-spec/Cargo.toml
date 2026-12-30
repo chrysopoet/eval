@@ -3,6 +3,8 @@ name = "ledgerbook-spec"
 description = "Measurement specs of ledgerbook: a TOML file naming a command, a grid of parameters and the runs per cell."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [dependencies]

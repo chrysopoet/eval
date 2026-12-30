@@ -3,6 +3,8 @@ name = "ledgerbook-http"
 description = "HTTP adapter of ledgerbook: times an HTTP request, a GET or a POST with a body, for the runner's HTTP observers."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [dependencies]

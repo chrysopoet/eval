@@ -2,9 +2,9 @@
 
 Measure a command, keep every run with its conditions, and compare the results with their spread, so you know when a difference is real and when it is noise.
 
-Part of the [chrysopoet](https://github.com/chrysopoet) family.
+Part of the [chrysopoet](https://github.com/chrysopoet) family. See runnable recipes in [chrysopoet/examples](https://github.com/chrysopoet/examples).
 
-Stage: incubating.
+Stage: public.
 
 ## Why ledgerbook
 
@@ -29,15 +29,14 @@ Use `ledgerbook store --json` to see the absolute destination and whether a work
 ## Quick start
 
 ### Install
-Use Rust and the sibling checkouts below. Ledgerbook uses [workroom](https://github.com/chrysopoet/workroom) for project storage. It supports macOS, Linux and Windows. Behaviour was verified on macOS.
+
+You need Rust 1.89 or later. Supports macOS, Linux and Windows; behaviour was verified on macOS.
 
 ```sh
-git clone https://github.com/chrysopoet/workroom workroom/src
-git clone https://github.com/chrysopoet/sequester sequester/src
-git clone https://github.com/chrysopoet/touchmark touchmark/src
-git clone https://github.com/chrysopoet/ledgerbook ledgerbook/src
-cargo install --locked --path workroom/src/crates/workroom-cli
-cargo install --locked --path ledgerbook/src/crates/ledgerbook-cli
+git clone https://github.com/chrysopoet/ledgerbook
+cd ledgerbook && cargo install --locked --path crates/ledgerbook-cli
+# Optional, for workspace-backed storage (or pass --db / LEDGERBOOK_DB):
+cargo install --locked --git https://github.com/chrysopoet/workroom --tag v0.1.0 workroom-cli
 ```
 
 ### Use
@@ -75,13 +74,7 @@ verdict: qwen is better, and p is at most 0.05
 
 ## Streaming observations
 
-Use the [prompt module](crates/ledgerbook/src/prompt.rs) to observe a
-generation without recording content. Supply a monotonic timestamp and
-the number of output bytes in each chunk. Declare whether the provider
-counts supplied or evaluated prompt tokens. Reconcile model steps with
-independent totals and zero or more tool links per step. Missing readings
-remain unknown. The [consumer](crates/ledgerbook-consumer/tests/prompt.rs)
-includes examples of cancellation, gaps and duplicate IDs.
+Use the [prompt module](crates/ledgerbook/src/prompt.rs) to observe a generation without recording content. Supply a monotonic timestamp and the number of output bytes in each chunk, declare whether the provider counts supplied or evaluated prompt tokens, and reconcile model steps with independent totals and tool links per step. Missing readings remain unknown; the [consumer](crates/ledgerbook-consumer/tests/prompt.rs) shows cancellation, gaps and duplicate IDs.
 
 ## Check the evidence
 
@@ -97,4 +90,6 @@ The exact two-sided signed-rank test drops zero differences and averages tied ra
 - **Decisions and parts:** the design is in [`docs/adr/`](docs/adr/), starting with [ADR bdbx](docs/adr/2026-12-03-095415-bdbx-ledgerbook-product.md). Each crate in [`crates/`](crates/) has its own README.
 
 ## License
+
+Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
 
