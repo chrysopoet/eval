@@ -73,18 +73,6 @@ acceptance = "ledgerbook-http tests pass including draining a >10 MiB response w
 evidence = ["crates/ledgerbook-http/src/lib.rs constructs a fresh ureq::Agent inside Instant::now() on every call (including 10 Hz readiness polling), buffers the full body with read_to_vec() (hitting ureq's 10 MiB limit just to discard it), flattens all errors to ErrorKind::Other, and cannot cancel long spec HTTP requests on Ctrl-C."]
 
 [[item]]
-id = "chrysopoet/ledgerbook/agent-schema-and-diagnostics"
-horizon = "next"
-title = "Align ledgerbook schema with behavior and make spec, runner, and CLI errors actionable"
-delivers = ["chrysopoet/ledgerbook/fd5h/c9"]
-category = "usability"
-impact = "high"
-effort = "medium"
-design = "Fix all ledgerbook schema and input_schema inaccuracies (status ordering/limit, completed vs passed, 128-char limit, observations minItems=1, required recovery/execution/tags/progress_tail, closed enums on selection.decisions, dead 'dir' arg, 'none' output description, redaction disclosure). Collect all spec validation errors with field paths and valid parameter/observation lists, fix misleading NameClash text, reject {placeholder} in literal URLs, and deserialize [http] directly to retain TOML line/column info. Surface last readiness probe error/HTTP status and bounded service stderr tail in Runner::bring_up, include cell group names and warm-up failure status in progress lines, emit progress during setup/digests/bring_up, and distinguish empty vs non-JSON stdout. Replace String errors in pairing::analyse/signed_rank_p with typed variants, implement Display/Error on phases::Refusal, include group/unit/kind/field context in SummaryError, ValidationError, and ledgerbook-json, fix CliError::Io messages, and provide per-code JSON error.recovery hints.\n"
-acceptance = "Schema snapshot and property tests validate every corrected constraint and required/enum field; CLI tests verify multi-error spec reporting with field paths, typed error codes and known lists on compare --pair-by, readiness probe failure diagnostics, and accurate error.recovery hints."
-evidence = ["schema.rs contradicts status ordering/limit, references stale 'passed', leaves literal MAX_NAME_LEN and missing minItems/required/enum constraints; spec validation fails on first error without field paths or valid-value suggestions; bring_up drops readiness probe status/errors and service stderr; pairing::analyse returns String errors that collapse into code='usage' without known lists; CliError::Io always prints 'could not read input:'."]
-
-[[item]]
 id = "chrysopoet/ledgerbook/cli-ergonomics-and-output-hygiene"
 horizon = "next"
 title = "Fix CLI flag bugs, repeatable summary filters, and text/JSON output parity"
