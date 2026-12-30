@@ -9,18 +9,6 @@ adr = "chrysopoet/ledgerbook/fd5h"
 
 # ---- next
 
-[[item]]
-id = "chrysopoet/ledgerbook/restructure-spec-and-runner-modules"
-horizon = "next"
-title = "Decompose monolithic ledgerbook-spec and ledgerbook-runner crates into stage-oriented modules"
-delivers = ["chrysopoet/ledgerbook/fd5h/c13"]
-category = "architecture"
-impact = "high"
-effort = "medium"
-design = "Split ledgerbook-spec into raw (direct typed TOML including [http] to preserve spans), template, validate (multi-error collector with a single condition-ownership table), grid, observe, and schema (sharing constants/enums with validate). Split ledgerbook-runner into catalog, hooks (start/setup/prepare/cleanup/git/digests), service, copies, lines, assemble (with a CellPlan/RunContext struct replacing 8-9 arg helpers and precomputing per-cell argv/env/body once), and a unified order execution loop; move large inline test blocks to module/integration test files while preserving the architecture.rs crate graph.\n"
-acceptance = "Both crates compile with identical public APIs and pass all architecture, property, and runner tests; no single source file exceeds ~800 production lines; Order::Cells and interleaved/shuffled share one execution core and schema/parser validation constants have one source of truth."
-evidence = ["crates/ledgerbook-runner/src/lib.rs (5,043 lines) and crates/ledgerbook-spec/src/lib.rs (3,401 lines) combine unrelated stages and 4,547 lines of inline tests in two files; duplicated Order::Cells vs non-Cells loops caused the output='lines' + Bring::Down bug, helpers take 8-9 arguments, and handwritten schema() drifts from Spec::parse."]
-
 # ---- later
 
 # ---- inbox
