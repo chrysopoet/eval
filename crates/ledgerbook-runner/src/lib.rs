@@ -449,6 +449,26 @@ pub trait HttpClient {
     /// Sends `request` with its method, and its body with its content type, for at most `limit`, and
     /// reads the whole reply. An error means the request did not complete.
     fn send(&self, request: &Request, limit: Duration) -> io::Result<HttpReply>;
+
+    /// Sends a readiness probe request. Implementations may isolate probes from the connection
+    /// pool used by timed measurement requests.
+    fn probe(&self, request: &Request, limit: Duration) -> io::Result<HttpReply> {
+        self.send(request, limit)
+    }
+
+    /// Sends a timed request while honoring `interrupted`. Returns an [`io::ErrorKind::Interrupted`]
+    /// error if cancellation is requested before or during the request.
+    fn send_interruptible(
+        &self,
+        request: &Request,
+        limit: Duration,
+        interrupted: &dyn Fn() -> bool,
+    ) -> io::Result<HttpReply> {
+        if interrupted() {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "interrupted"));
+        }
+        self.send(request, limit)
+    }
 }
 
 /// Checks what a spec says about the runner's own observations, which the spec's parser cannot know:
@@ -1357,7 +1377,7 @@ impl Runner<'_> {
         // Ready when the `ready` URL answers 2xx. A request waits no longer than the time left.
         let mut probe = |within: Duration| {
             matches!(
-                self.http.send(&ready, within.min(READY_REQUEST_LIMIT)),
+                self.http.probe(&ready, within.min(READY_REQUEST_LIMIT)),
                 Ok(reply) if (200..300).contains(&reply.status)
             )
         };
@@ -1441,16 +1461,27 @@ impl Runner<'_> {
         }
         if attempt.outcome.is_ok() {
             if let Some(request) = spec.request_for(cell)? {
+                if (self.interrupted)() {
+                    return Err(RunnerError::Interrupted);
+                }
                 attempt.outcome = match with_bytes(request) {
                     Err(reason) => Err(reason),
-                    Ok(request) => match self.http.send(&request, spec.timeout) {
-                        Ok(reply) if (200..300).contains(&reply.status) => {
-                            attempt.http = Some(reply);
-                            attempt.outcome
+                    Ok(request) => {
+                        match self
+                            .http
+                            .send_interruptible(&request, spec.timeout, self.interrupted)
+                        {
+                            Ok(reply) if (200..300).contains(&reply.status) => {
+                                attempt.http = Some(reply);
+                                attempt.outcome
+                            }
+                            Ok(reply) => Err(format!("HTTP status {}", reply.status)),
+                            Err(error) if error.kind() == io::ErrorKind::Interrupted => {
+                                return Err(RunnerError::Interrupted);
+                            }
+                            Err(error) => Err(format!("the HTTP request failed: {error}")),
                         }
-                        Ok(reply) => Err(format!("HTTP status {}", reply.status)),
-                        Err(error) => Err(format!("the HTTP request failed: {error}")),
-                    },
+                    }
                 };
             }
         }
@@ -5049,5 +5080,45 @@ mod tests {
             .map(|r| r.name)
             .collect();
         assert_eq!(listed, ["completed"]);
+    }
+
+    #[test]
+    fn an_interrupted_http_request_stops_the_spec_without_recording_a_failed_run() {
+        struct InterruptingHttp;
+        impl HttpClient for InterruptingHttp {
+            fn send(&self, _: &Request, _: Duration) -> io::Result<HttpReply> {
+                unreachable!("runner should call send_interruptible")
+            }
+
+            fn send_interruptible(
+                &self,
+                _: &Request,
+                _: Duration,
+                _: &dyn Fn() -> bool,
+            ) -> io::Result<HttpReply> {
+                Err(io::Error::new(io::ErrorKind::Interrupted, "interrupted"))
+            }
+        }
+
+        let spec = Spec::parse(
+            r#"
+            spec = 1
+            measurement = "m"
+            command = ["true"]
+            output = "none"
+            repeat = 2
+            timeout = "5s"
+            [http]
+            url = "http://127.0.0.1:1/work"
+            "#,
+        )
+        .unwrap();
+        let program = Scripted::with(vec![ok("")]);
+        let http = InterruptingHttp;
+        let runner = runner_with(&program, &http);
+        let mut store = InMemoryStore::default();
+        let result = runner.run(&spec, &mut store, &mut |_| {});
+        assert!(matches!(result, Err(RunnerError::Interrupted)));
+        assert!(store.list(&Filter::default()).unwrap().is_empty());
     }
 }

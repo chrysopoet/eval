@@ -1442,12 +1442,13 @@ fn spec_command(
                 let spec_dir = fs::canonicalize(&file)
                     .ok()
                     .and_then(|path| path.parent().map(Path::to_path_buf));
+                let http = ledgerbook_http::Client::new();
                 let runner = Runner {
                     program: &program,
                     clock: &clock,
                     machine,
                     spec_sha256: revision,
-                    http: &ledgerbook_http::System,
+                    http: &http,
                     poll: READY_POLL,
                     interrupted: &is_interrupted,
                     batch: batch.clone(),
