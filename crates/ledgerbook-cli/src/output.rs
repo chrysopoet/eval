@@ -34,6 +34,93 @@ pub fn recorded(id: RunId) -> Answer {
     }
 }
 
+pub fn migration_preview(preview: &ledgerbook_sqlite::MigrationPreview) -> Answer {
+    let text = if preview.needs_migration {
+        format!(
+            "migrate preview: {} schema v{} -> v{} (runs={}, tags={}, raw_rows={}, backup={})\n",
+            preview.store.display(),
+            preview.from_version,
+            preview.to_version,
+            preview.runs,
+            preview.tags,
+            preview.raw_rows,
+            preview
+                .default_backup
+                .as_ref()
+                .map_or_else(|| "-".into(), |p| p.display().to_string())
+        )
+    } else {
+        format!(
+            "migrate preview: {} already at schema v{} (runs={}, tags={}, raw_rows={})\n",
+            preview.store.display(),
+            preview.from_version,
+            preview.runs,
+            preview.tags,
+            preview.raw_rows
+        )
+    };
+    Answer {
+        text,
+        json: json!({
+            "dry_run": true,
+            "store": preview.store.display().to_string(),
+            "from_version": preview.from_version,
+            "to_version": preview.to_version,
+            "needs_migration": preview.needs_migration,
+            "migrated": false,
+            "backup": preview.default_backup.as_ref().map(|p| p.display().to_string()),
+            "runs": preview.runs,
+            "tags": preview.tags,
+            "raw_rows": preview.raw_rows,
+        }),
+    }
+}
+
+pub fn migration_report(report: &ledgerbook_sqlite::MigrationReport) -> Answer {
+    let text = if report.migrated {
+        format!(
+            "migrated {} from schema v{} to v{} (runs={}, tags={}, condition_sets={}, batches={}, raw_rows={}, backup={})\n",
+            report.store.display(),
+            report.from_version,
+            report.to_version,
+            report.runs,
+            report.tags,
+            report.condition_sets,
+            report.batches,
+            report.raw_rows,
+            report
+                .backup
+                .as_ref()
+                .map_or_else(|| "-".into(), |p| p.display().to_string())
+        )
+    } else {
+        format!(
+            "store {} is already at schema v{} (runs={}, tags={})\n",
+            report.store.display(),
+            report.to_version,
+            report.runs,
+            report.tags
+        )
+    };
+    Answer {
+        text,
+        json: json!({
+            "dry_run": false,
+            "store": report.store.display().to_string(),
+            "from_version": report.from_version,
+            "to_version": report.to_version,
+            "needs_migration": false,
+            "migrated": report.migrated,
+            "backup": report.backup.as_ref().map(|p| p.display().to_string()),
+            "runs": report.runs,
+            "tags": report.tags,
+            "condition_sets": report.condition_sets,
+            "batches": report.batches,
+            "raw_rows": report.raw_rows,
+        }),
+    }
+}
+
 /// A run's JSON with its tags (ADR yufv).
 fn with_tags(run: &Run, tags: &std::collections::BTreeSet<String>) -> Json {
     let mut value = run_json::run_to_json(run);

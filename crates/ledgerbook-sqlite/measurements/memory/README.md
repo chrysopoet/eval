@@ -92,3 +92,28 @@ and peak RSS were: `batch-last` 12.66 ms / 6.72 MiB, `gated-summary`
 37.76 ms / 6.16 MiB (matching streaming `scan` at 38.51 ms / 6.16 MiB),
 and `list-tags` 42.50 ms / 31.64 MiB (single bulk tag lookup after
 loading all 20000 rows).
+
+## Schema v3 comparison
+
+Seed both fixtures in disposable scratch with `"$bin" schema-seed`:
+`raw20k.sqlite` (20000 runs, each with a 4 KiB `raw` payload) and
+`scale100k.sqlite` (100000 runs across 100 batches with 6 repeated
+conditions). Run `ledgerbook spec check "$folder/schema_v3.toml"` and
+`ledgerbook spec run "$folder/schema_v3.toml"`.
+
+| Workload / metric | Schema v2 (`20261230T163548-1bd1`) | Schema v3 (`20261230T164515-15f6`) | Change |
+|---|---:|---:|---:|
+| `scale100k.sqlite` file size | 38.426 MiB | 32.898 MiB | -14.4% |
+| `raw20k.sqlite` file size | 89.102 MiB | 93.953 MiB | +5.4% |
+| `raw-scan` wall time (median, 20k runs) | 65.056 ms | 34.048 ms | 1.91x faster |
+| `cond-filter-100k` wall time (1% selectivity) | 84.097 ms | 19.920 ms | 4.22x faster |
+| `batch-counts-100k` wall time (100 batches) | 93.947 ms | 7.333 ms | 12.81x faster |
+| `batch-last-100k` wall time | 50.538 ms | 5.007 ms | 10.09x faster |
+| `batch-counts-100k` peak RSS | 5.562 MiB | 3.203 MiB | -42.4% |
+| `batch-last-100k` peak RSS | 7.672 MiB | 3.172 MiB | -58.7% |
+
+Separating `run_raw` adds 5.4% on-disk overhead when every row carries a
+4 KiB raw payload, while cutting non-raw scan time nearly in half by
+keeping overflow pages out of `runs`. Deduplicating conditions into
+`condition_sets` shrinks the 100k-row store by 14.4% even with all v3
+indexes and derived tables (`condition_entries`, `batches`).

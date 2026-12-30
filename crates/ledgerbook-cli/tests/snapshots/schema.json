@@ -1494,6 +1494,80 @@
       "prompt": null,
       "writes": false
     },
+    "migrate": {
+      "arguments": [
+        {
+          "conflicts": [],
+          "flag": "--dry-run",
+          "help": "Preview the migration without modifying the store or creating a backup",
+          "id": "dry_run",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--backup",
+          "help": "Path for the 0o600 pre-migration backup snapshot (defaults to `<db>.v<from>.bak`)",
+          "id": "backup",
+          "repeatable": false,
+          "required": false,
+          "type": "path"
+        },
+        {
+          "conflicts": [],
+          "flag": "--db",
+          "help": "The store file. By default: ~/.chrysopoet/workspaces/<workspace>/ledgerbook/ledgerbook.db, for the workspace this directory belongs to. Create a workspace with `workroom init`",
+          "id": "db",
+          "repeatable": false,
+          "required": false,
+          "type": "path"
+        },
+        {
+          "conflicts": [],
+          "flag": "--json",
+          "help": "Print the result, or the error, as JSON",
+          "id": "json",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--non-interactive",
+          "help": "Refuse any operation requiring terminal confirmation unless --yes was supplied",
+          "id": "non_interactive",
+          "repeatable": false,
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-scan-rows",
+          "help": "Maximum candidate rows a read command may scan before refusing (0 for unlimited)",
+          "id": "max_scan_rows",
+          "repeatable": false,
+          "required": false,
+          "type": "integer"
+        },
+        {
+          "conflicts": [],
+          "flag": "--max-memory",
+          "help": "Maximum approximate memory a read command may retain, such as 256MiB or 64KiB (0 for unlimited)",
+          "id": "max_memory",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
+        }
+      ],
+      "constraints": [],
+      "effect": "Upgrade an older store file transactionally to the current SQLite schema with a 0o600 backup",
+      "outputs": [
+        "migrate"
+      ],
+      "prompt": null,
+      "writes": true
+    },
     "record": {
       "arguments": [
         {
@@ -4310,6 +4384,68 @@
       },
       "required": [
         "measurements"
+      ],
+      "type": "object"
+    },
+    "migrate": {
+      "additionalProperties": false,
+      "properties": {
+        "backup": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "batches": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "condition_sets": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "from_version": {
+          "type": "integer"
+        },
+        "migrated": {
+          "type": "boolean"
+        },
+        "needs_migration": {
+          "type": "boolean"
+        },
+        "raw_rows": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "runs": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "store": {
+          "type": "string"
+        },
+        "tags": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "to_version": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "dry_run",
+        "store",
+        "from_version",
+        "to_version",
+        "needs_migration",
+        "migrated",
+        "backup",
+        "runs",
+        "tags",
+        "raw_rows"
       ],
       "type": "object"
     },

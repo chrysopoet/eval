@@ -98,6 +98,15 @@ struct Cli {
 enum Command {
     /// Show the selected store path and source without creating a database or running work.
     Store,
+    /// Upgrade an older store file transactionally to the current SQLite schema with a 0o600 backup.
+    Migrate {
+        /// Preview the migration without modifying the store or creating a backup.
+        #[arg(long)]
+        dry_run: bool,
+        /// Path for the 0o600 pre-migration backup snapshot (defaults to `<db>.v<from>.bak`).
+        #[arg(long, value_name = "PATH")]
+        backup: Option<PathBuf>,
+    },
     /// Record one run from JSON, read from a file or from standard input.
     ///
     /// The format is in `ledgerbook schema`, under input.run.
@@ -461,6 +470,11 @@ fn report(error: &CliError, as_json: bool) {
             | CliError::Record(ledgerbook::error::RecordError::Store(
                 StoreError::LimitExceeded { hint, .. },
             )) => hint.as_str(),
+            CliError::Store(StoreError::UnsupportedSchema { found, supported })
+                if found < supported =>
+            {
+                "Run `ledgerbook migrate --dry-run` to preview, then `ledgerbook migrate` to upgrade the store."
+            }
             _ => "Check the error code and ledgerbook store before retrying.",
         });
         if let CliError::BatchMissing(id, places) = error {
@@ -582,6 +596,17 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
     };
     match command {
         Command::Spec { action } => spec_command(action, db.as_deref(), machine_output),
+        Command::Migrate { dry_run, backup } => {
+            let (file, held) = inspection_file(db.as_deref())?;
+            *hold.borrow_mut() = held;
+            if dry_run {
+                let preview = SqliteStore::inspect_migration(&file)?;
+                Ok(output::migration_preview(&preview))
+            } else {
+                let report = SqliteStore::migrate(&file, backup.as_deref())?;
+                Ok(output::migration_report(&report))
+            }
+        }
         Command::Store => {
             let (source, workspace, path) = if let Some(path) = db {
                 ("standalone", None, std::path::absolute(path)?)

@@ -22,7 +22,7 @@ fn commands() -> Json {
             let args:Vec<_>=command.get_arguments().filter(|a|!a.is_hide_set() && !matches!(a.get_id().as_str(),"help"|"version")).map(|arg|{
                 let id=arg.get_id().as_str();
                 let kind=if !arg.get_action().takes_values(){"boolean"}else{match id{
-                    "dir"|"db"|"file"|"expect"=>"path","ids"|"id"|"limit"|"max_scan_rows"=>"integer","tolerance"=>"percent",_=>"string"
+                    "dir"|"db"|"file"|"expect"|"backup"=>"path","ids"|"id"|"limit"|"max_scan_rows"=>"integer","tolerance"=>"percent",_=>"string"
                 }};
                 let conflicts:Vec<_>=command.get_arg_conflicts_with(arg).iter().filter(|a|!a.is_hide_set()).map(|a|a.get_id().to_string()).collect();
                 json!({"id":id,"flag":arg.get_long().map(|s|format!("--{s}")),"type":kind,"required":arg.is_required_set(),
@@ -52,7 +52,7 @@ fn commands() -> Json {
             };
             result[&name] = json!({"arguments":args,"constraints":constraints,"outputs":outputs,
                 "effect":command.get_about().map(ToString::to_string),
-                "writes":matches!(name.as_str(),"run"|"record"|"spec run"|"rm"|"tag"),
+                "writes":matches!(name.as_str(),"run"|"record"|"spec run"|"rm"|"tag"|"migrate"),
                 "prompt":if name=="rm"{Some("Type the count on a terminal or pass --yes. Dry runs skip confirmation.")}else{None}});
         }
     }
@@ -80,6 +80,22 @@ pub fn document() -> Json {
         "outputs": {
             "store":{"type":"object","additionalProperties":false,"required":["source","workspace","path","exists"],
                 "properties":{"source":{"enum":["standalone","workspace"]},"workspace":{"type":["string","null"]},"path":{"type":"string"},"exists":{"type":"boolean"}}},
+            "migrate":{"type":"object","additionalProperties":false,
+                "required":["dry_run","store","from_version","to_version","needs_migration","migrated","backup","runs","tags","raw_rows"],
+                "properties":{
+                    "dry_run":{"type":"boolean"},
+                    "store":{"type":"string"},
+                    "from_version":{"type":"integer"},
+                    "to_version":{"type":"integer"},
+                    "needs_migration":{"type":"boolean"},
+                    "migrated":{"type":"boolean"},
+                    "backup":{"type":["string","null"]},
+                    "runs":{"type":"integer","minimum":0},
+                    "tags":{"type":"integer","minimum":0},
+                    "condition_sets":{"type":"integer","minimum":0},
+                    "batches":{"type":"integer","minimum":0},
+                    "raw_rows":{"type":"integer","minimum":0},
+                }},
             "record": { "$ref": "#/$defs/recorded" },
             "run": { "$ref": "#/$defs/recorded" },
             "show": { "$ref": "#/$defs/run" },

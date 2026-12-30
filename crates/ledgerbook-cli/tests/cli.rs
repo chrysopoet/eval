@@ -5212,7 +5212,7 @@ fn query_bounds_fail_loudly_with_actionable_hint_and_selection_reports_scan_stat
     );
     assert_eq!(code(&summary_json), Some(0), "{}", stderr(&summary_json));
     let sel = &json_of(&stdout(&summary_json))["selection"];
-    assert_eq!(sel["scanned"], 12);
+    assert_eq!(sel["scanned"], 4);
     assert_eq!(sel["matched"], 4);
     assert_eq!(sel["selected"], 4);
     assert_eq!(sel["truncated"], false);
@@ -5230,7 +5230,7 @@ fn query_bounds_fail_loudly_with_actionable_hint_and_selection_reports_scan_stat
     );
     assert_eq!(code(&summary_text), Some(0), "{}", stderr(&summary_text));
     assert!(
-        stdout(&summary_text).contains("scanned=12 matched=4 selected=4 truncated=false"),
+        stdout(&summary_text).contains("scanned=4 matched=4 selected=4 truncated=false"),
         "{}",
         stdout(&summary_text)
     );
@@ -5252,7 +5252,7 @@ fn query_bounds_fail_loudly_with_actionable_hint_and_selection_reports_scan_stat
     );
     assert_eq!(code(&report_json), Some(0), "{}", stderr(&report_json));
     let rsel = &json_of(&stdout(&report_json))["selection"];
-    assert_eq!(rsel["scanned"], 12);
+    assert_eq!(rsel["scanned"], 4);
     assert_eq!(rsel["matched"], 4);
     assert_eq!(rsel["truncated"], false);
 
@@ -5302,4 +5302,113 @@ fn query_bounds_fail_loudly_with_actionable_hint_and_selection_reports_scan_stat
             .contains("--max-memory"),
         "{mem_err}"
     );
+}
+
+#[test]
+fn migrate_previews_and_upgrades_v2_store_with_0o600_backup_and_recovery_hint() {
+    let store = Store::new("migrate-v2");
+    {
+        let conn = rusqlite::Connection::open(&store.path).expect("create v2 db");
+        conn.execute_batch(
+            "CREATE TABLE runs (
+                id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                measurement    TEXT NOT NULL,
+                grp            TEXT NOT NULL,
+                recorded_at_ms INTEGER NOT NULL,
+                conditions     TEXT NOT NULL,
+                observations   TEXT NOT NULL,
+                raw            TEXT
+            );
+            CREATE TABLE tags (
+                run_id  INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+                tag     TEXT NOT NULL,
+                PRIMARY KEY (run_id, tag)
+            );
+            CREATE TABLE reserved_batches (
+                id TEXT PRIMARY KEY
+            );
+            INSERT INTO runs (id, measurement, grp, recorded_at_ms, conditions, observations, raw) VALUES
+              (7, 'm', 'g', 1700000000000, '{\"batch\":\"b1\",\"env\":\"prod\"}',
+               '[{\"name\":\"ms\",\"kind\":\"number\",\"value\":12.5,\"unit\":\"ms\",\"better\":\"lower\"}]',
+               'raw-payload-7');
+            INSERT INTO tags (run_id, tag) VALUES (7, 'keep');
+            PRAGMA user_version = 2;",
+        )
+        .expect("seed v2 db");
+    }
+
+    // Read-only commands refuse a v2 store with an actionable recovery hint.
+    let blocked = store.run(&["--json", "list", "--measurement", "m"], "");
+    assert_eq!(code(&blocked), Some(1), "{}", stdout(&blocked));
+    let err = json_of(&stderr(&blocked));
+    assert_eq!(err["error"]["code"], "store_schema_unsupported");
+    assert!(
+        err["error"]["recovery"]
+            .as_str()
+            .unwrap()
+            .contains("ledgerbook migrate"),
+        "{err}"
+    );
+
+    // Dry-run previews the migration without modifying user_version or creating a backup.
+    let preview = store.run(&["--json", "migrate", "--dry-run"], "");
+    assert_eq!(code(&preview), Some(0), "{}", stderr(&preview));
+    assert_matches(&schema_document(), "migrate", &stdout(&preview));
+    let preview_doc = json_of(&stdout(&preview));
+    assert_eq!(preview_doc["dry_run"], true);
+    assert_eq!(preview_doc["from_version"], 2);
+    assert_eq!(preview_doc["to_version"], 3);
+    assert_eq!(preview_doc["needs_migration"], true);
+    assert_eq!(preview_doc["runs"], 1);
+    assert_eq!(preview_doc["tags"], 1);
+    assert_eq!(preview_doc["raw_rows"], 1);
+    let backup_path = PathBuf::from(preview_doc["backup"].as_str().unwrap());
+    assert!(!backup_path.exists(), "dry-run must not write backup");
+
+    // Apply migration.
+    let migrated = store.run(&["--json", "migrate"], "");
+    assert_eq!(code(&migrated), Some(0), "{}", stderr(&migrated));
+    assert_matches(&schema_document(), "migrate", &stdout(&migrated));
+    let report = json_of(&stdout(&migrated));
+    assert_eq!(report["dry_run"], false);
+    assert_eq!(report["migrated"], true);
+    assert_eq!(report["from_version"], 2);
+    assert_eq!(report["to_version"], 3);
+    assert_eq!(report["runs"], 1);
+    assert_eq!(report["tags"], 1);
+    assert_eq!(report["raw_rows"], 1);
+    assert_eq!(report["batches"], 1);
+    assert!(backup_path.exists(), "backup snapshot must exist");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&backup_path)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    // Re-running migrate is a clean no-op.
+    let noop = store.run(&["--json", "migrate"], "");
+    assert_eq!(code(&noop), Some(0), "{}", stderr(&noop));
+    assert_matches(&schema_document(), "migrate", &stdout(&noop));
+    let noop_doc = json_of(&stdout(&noop));
+    assert_eq!(noop_doc["migrated"], false);
+    assert_eq!(noop_doc["from_version"], 3);
+
+    // Migrated store serves reads, condition pushdown, tags, and raw payload intact.
+    let shown = store.run(&["--json", "show", "7"], "");
+    assert_eq!(code(&shown), Some(0), "{}", stderr(&shown));
+    let shown_doc = json_of(&stdout(&shown));
+    assert_eq!(shown_doc["id"], 7);
+    assert_eq!(shown_doc["tags"], serde_json::json!(["keep"]));
+    assert_eq!(shown_doc["conditions"]["env"], "prod");
+
+    let conn = rusqlite::Connection::open(&store.path).expect("reopen migrated db");
+    let raw: String = conn
+        .query_row("SELECT raw FROM run_raw WHERE run_id = 7", [], |r| r.get(0))
+        .expect("migrated run_raw row");
+    assert_eq!(raw, "raw-payload-7");
 }

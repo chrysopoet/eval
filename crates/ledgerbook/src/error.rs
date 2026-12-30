@@ -71,7 +71,8 @@ impl fmt::Display for StoreError {
             Self::Unreachable(detail) => write!(f, "the store could not be used: {detail}"),
             Self::CorruptData(detail) => write!(f, "the store holds data this version cannot read: {detail}"),
             Self::UnsupportedSchema { found, supported } if found < supported => write!(
-                f,"store schema {found} is uninitialized or needs migration. Inspection requires schema {supported} and makes no changes"
+                f,
+                "store schema {found} is uninitialized or needs migration to schema {supported}. Inspection makes no changes; run `ledgerbook migrate --dry-run` to preview and `ledgerbook migrate` to upgrade"
             ),
             Self::UnsupportedSchema { found, supported } => write!(
                 f,

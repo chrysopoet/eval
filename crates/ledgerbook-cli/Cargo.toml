@@ -28,4 +28,5 @@ workroom-fs.workspace = true
 [dev-dependencies]
 jsonschema.workspace = true
 ledgerbook-testkit = { path = "../ledgerbook-testkit" }
+rusqlite.workspace = true
 tempfile.workspace = true

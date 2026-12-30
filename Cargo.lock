@@ -803,6 +803,7 @@ dependencies = [
  "ledgerbook-spec",
  "ledgerbook-sqlite",
  "ledgerbook-testkit",
+ "rusqlite",
  "sequester",
  "sequester-process",
  "serde_json",

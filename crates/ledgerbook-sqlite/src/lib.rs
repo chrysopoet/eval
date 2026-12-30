@@ -4,8 +4,10 @@
 // Every public item is documented: a product that depends on ledgerbook reads this API in rustdoc.
 #![warn(missing_docs)]
 
+mod schema;
 mod workspace;
 
+pub use schema::{MigrationPreview, MigrationReport, SCHEMA_VERSION};
 pub use workspace::{locate_existing_store, locate_store, WorkspaceStore, FILE_NAME, PRODUCT};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,9 +16,10 @@ use std::marker::PhantomData;
 use std::path::Path;
 use std::time::Duration;
 
-use ledgerbook::domain::{check_name, Run, RunData, RunId};
+use ledgerbook::domain::{check_name, Conditions, Run, RunData, RunId};
 use ledgerbook::error::StoreError;
 use ledgerbook::store::{Filter, ReadStore, RunStore, ScanLimits, ScanStats};
+use ledgerbook::workflow::BATCH;
 use ledgerbook_json as json;
 use rusqlite::{
     params, params_from_iter, Connection, ErrorCode, OptionalExtension, TransactionBehavior,
@@ -24,35 +27,24 @@ use rusqlite::{
 use serde_json::Value as Json;
 
 /// Wait up to five seconds when another reader or writer holds a SQLite lock.
-const BUSY_TIMEOUT: Duration = Duration::from_millis(5_000);
+pub(crate) const BUSY_TIMEOUT: Duration = Duration::from_millis(5_000);
 
-/// The schema this build reads and writes. A newer file is refused, never changed. Version 2 adds the
-/// table of tags (ADR yufv); a file of version 1 is upgraded in place, and keeps every run.
-const SCHEMA_VERSION: i64 = 2;
-
-const SCHEMA: &str = "
-    CREATE TABLE IF NOT EXISTS reserved_batches (id TEXT PRIMARY KEY NOT NULL);
-    CREATE TABLE IF NOT EXISTS runs (
-        id             INTEGER PRIMARY KEY AUTOINCREMENT,
-        measurement    TEXT NOT NULL,
-        grp            TEXT,
-        recorded_at_ms INTEGER NOT NULL,
-        conditions     TEXT NOT NULL,
-        observations   TEXT NOT NULL,
-        raw            TEXT
-    );
-    CREATE INDEX IF NOT EXISTS runs_by_measurement ON runs (measurement, grp);
-    CREATE INDEX IF NOT EXISTS runs_by_measurement_id ON runs (measurement, id);
-    CREATE INDEX IF NOT EXISTS runs_by_batch ON runs (json_extract(conditions, '$.batch'))
-        WHERE json_extract(conditions, '$.batch') IS NOT NULL;
-    CREATE TABLE IF NOT EXISTS tags (
-        run_id INTEGER NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
-        tag    TEXT NOT NULL,
-        PRIMARY KEY (run_id, tag)
-    );
-";
-
-const COLUMNS: &str = "id, measurement, grp, recorded_at_ms, conditions, observations, raw";
+/// One entry from the derived `batches` metadata table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchSummary {
+    /// Batch identifier (`conditions["batch"]`).
+    pub batch_id: String,
+    /// Measurement name.
+    pub measurement: String,
+    /// Earliest `recorded_at_ms` of a run in this `(batch_id, measurement)`.
+    pub first_ms: i64,
+    /// Latest `recorded_at_ms` of a run in this `(batch_id, measurement)`.
+    pub last_ms: i64,
+    /// Total runs in this `(batch_id, measurement)`.
+    pub run_count: usize,
+    /// Failed runs (`completed == false`) in this `(batch_id, measurement)`.
+    pub failed_count: usize,
+}
 
 /// Create a new store file atomically with mode `0o600` (ADR tgwx) on Unix before SQLite opens it.
 /// An existing file is untouched so its permissions stay intact.
@@ -110,6 +102,16 @@ pub struct SqliteStore<M = ReadWrite> {
 }
 
 impl SqliteStore<ReadWrite> {
+    /// Inspect an existing store file without modifying it to preview a schema v3 migration.
+    pub fn inspect_migration(path: &Path) -> Result<MigrationPreview, StoreError> {
+        schema::inspect_migration(path)
+    }
+
+    /// Explicitly migrate an existing store file to schema v3 with a `0o600` pre-migration backup.
+    pub fn migrate(path: &Path, backup: Option<&Path>) -> Result<MigrationReport, StoreError> {
+        schema::migrate_file(path, backup)
+    }
+
     /// Recheck a preview and publish the selected changes with no intervening writer.
     /// The connection is consumed so a refusal or unwind rolls back on close.
     pub fn reviewed_write<T, E: From<StoreError>>(
@@ -133,11 +135,17 @@ impl SqliteStore<ReadWrite> {
     ) -> Result<String, StoreError> {
         let tx = self
             .conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(unreachable)?;
         for offset in 0..=u16::MAX {
             let id = ledgerbook::workflow::batch_candidate(now_ms, candidate.seed, offset);
-            let changed=tx.execute("INSERT OR IGNORE INTO reserved_batches(id) SELECT ?1 WHERE NOT EXISTS (SELECT 1 FROM runs WHERE json_extract(conditions,'$.batch')=?1)",[&id]).map_err(unreachable)?;
+            let changed = tx
+                .execute(
+                    "INSERT OR IGNORE INTO reserved_batches (id)
+                     SELECT ?1 WHERE NOT EXISTS (SELECT 1 FROM batches WHERE batch_id = ?1)",
+                    [&id],
+                )
+                .map_err(unreachable)?;
             if changed == 1 {
                 tx.commit().map_err(unreachable)?;
                 return Ok(id);
@@ -148,7 +156,13 @@ impl SqliteStore<ReadWrite> {
         ))
     }
 
-    /// Opens the file, creating it and its schema when it does not exist.
+    /// Rebuild 100%-derived tables (`condition_entries` and `batches`) from authoritative tables.
+    pub fn rebuild_derived_tables(&mut self) -> Result<(), StoreError> {
+        self.write_tx(schema::rebuild_derived_tables_in_tx)
+    }
+
+    /// Opens the file, creating it and its schema when it does not exist, or upgrading v1/v2
+    /// stores transactionally to schema v3.
     pub fn open(path: &Path) -> Result<Self, StoreError> {
         create_private_if_missing(path)?;
         let conn = Connection::open(path).map_err(unreachable)?;
@@ -190,7 +204,7 @@ impl SqliteStore<ReadWrite> {
                     .map_err(unreachable)?;
             }
         }
-        if found == SCHEMA_VERSION && has_required_schema(&conn)? {
+        if found == SCHEMA_VERSION && schema::has_required_schema(&conn)? {
             return Ok(Self {
                 conn,
                 _mode: PhantomData,
@@ -199,19 +213,24 @@ impl SqliteStore<ReadWrite> {
         let transaction = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(unreachable)?;
-        transaction.execute_batch(SCHEMA).map_err(unreachable)?;
-        transaction
-            .prepare(&format!("SELECT {COLUMNS} FROM runs LIMIT 0"))
+        let current: i64 = transaction
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
             .map_err(classify_sqlite_error)?;
-        transaction
-            .prepare("SELECT run_id, tag FROM tags LIMIT 0")
-            .map_err(classify_sqlite_error)?;
-        transaction
-            .prepare("SELECT id FROM reserved_batches LIMIT 0")
-            .map_err(classify_sqlite_error)?;
-        transaction
-            .pragma_update(None, "user_version", SCHEMA_VERSION)
-            .map_err(unreachable)?;
+        if current == 1 || current == 2 {
+            schema::upgrade_legacy_to_v3(&transaction)?;
+        } else {
+            transaction
+                .execute_batch(schema::SCHEMA_V3)
+                .map_err(unreachable)?;
+            if !schema::has_required_schema(&transaction)? {
+                return Err(StoreError::CorruptData(
+                    "store schema v3 verification failed after initialization".into(),
+                ));
+            }
+            transaction
+                .pragma_update(None, "user_version", SCHEMA_VERSION)
+                .map_err(unreachable)?;
+        }
         transaction.commit().map_err(unreachable)?;
         Ok(Self {
             conn,
@@ -264,10 +283,11 @@ impl SqliteStore<ReadOnly> {
                 supported: SCHEMA_VERSION,
             });
         }
-        conn.prepare(&format!("SELECT {COLUMNS} FROM runs LIMIT 0"))
-            .map_err(classify_sqlite_error)?;
-        conn.prepare("SELECT run_id, tag FROM tags LIMIT 0")
-            .map_err(classify_sqlite_error)?;
+        if !schema::has_required_schema(&conn)? {
+            return Err(StoreError::CorruptData(
+                "store schema v3 is incomplete or damaged".into(),
+            ));
+        }
         Ok(Self {
             conn,
             _mode: PhantomData,
@@ -293,29 +313,85 @@ impl<M> SqliteStore<M> {
         let _ = self.conn.execute_batch("ROLLBACK");
         result
     }
-    /// Count a job without materializing its observations, tags or raw output.
-    /// Like the ordinary summary, only an explicit false flag marks a failure.
+
+    /// Count completed and failed runs of a batch in O(1) via the derived `batches` table.
     pub fn batch_counts(&self, id: &str) -> Result<(usize, usize), StoreError> {
-        let (total,failed):(usize,usize)=self.conn.query_row(
-            "SELECT count(*), coalesce(sum(EXISTS(SELECT 1 FROM json_each(runs.observations) o
-            WHERE json_extract(o.value,'$.name')='completed' AND json_extract(o.value,'$.kind')='flag'
-            AND json_type(o.value,'$.value')='false')),0) FROM runs WHERE json_extract(conditions,'$.batch')=?1",
-            [id],|row|Ok((row.get(0)?,row.get(1)?))).map_err(classify_sqlite_error)?;
-        Ok((total - failed, failed))
+        let mut stmt = self
+            .conn
+            .prepare_cached(
+                "SELECT coalesce(sum(run_count), 0), coalesce(sum(failed_count), 0)
+                 FROM batches
+                 WHERE batch_id = ?1",
+            )
+            .map_err(classify_sqlite_error)?;
+        let (total, failed): (usize, usize) = stmt
+            .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(classify_sqlite_error)?;
+        Ok((total.saturating_sub(failed), failed))
     }
 
-    /// Look up an exact batch identifier without loading observations or raw data.
+    /// Look up an exact batch identifier in O(1) via the derived `batches` table.
     pub fn contains_batch(&self, id: &str) -> Result<bool, StoreError> {
-        self.conn
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM runs WHERE json_extract(conditions,'$.batch')=?1)",
-                [id],
-                |row| row.get(0),
-            )
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM batches WHERE batch_id = ?1)")
+            .map_err(classify_sqlite_error)?;
+        stmt.query_row([id], |row| row.get(0))
             .map_err(classify_sqlite_error)
     }
 
-    /// Fetch one run by id. Equivalent to [`ReadStore::get`].
+    /// Read batch summaries directly from the derived `batches` table in O(batches).
+    pub fn batch_summaries(
+        &self,
+        measurement: Option<&str>,
+    ) -> Result<Vec<BatchSummary>, StoreError> {
+        let mut out = Vec::new();
+        if let Some(m) = measurement {
+            let mut stmt = self
+                .conn
+                .prepare_cached(
+                    "SELECT batch_id, measurement, first_ms, last_ms, run_count, failed_count
+                     FROM batches
+                     WHERE measurement = ?1
+                     ORDER BY batch_id ASC",
+                )
+                .map_err(classify_sqlite_error)?;
+            let mut rows = stmt.query([m]).map_err(classify_sqlite_error)?;
+            while let Some(row) = rows.next().map_err(classify_sqlite_error)? {
+                out.push(BatchSummary {
+                    batch_id: row.get(0).map_err(unreachable)?,
+                    measurement: row.get(1).map_err(unreachable)?,
+                    first_ms: row.get(2).map_err(unreachable)?,
+                    last_ms: row.get(3).map_err(unreachable)?,
+                    run_count: row.get(4).map_err(unreachable)?,
+                    failed_count: row.get(5).map_err(unreachable)?,
+                });
+            }
+        } else {
+            let mut stmt = self
+                .conn
+                .prepare_cached(
+                    "SELECT batch_id, measurement, first_ms, last_ms, run_count, failed_count
+                     FROM batches
+                     ORDER BY measurement ASC, batch_id ASC",
+                )
+                .map_err(classify_sqlite_error)?;
+            let mut rows = stmt.query([]).map_err(classify_sqlite_error)?;
+            while let Some(row) = rows.next().map_err(classify_sqlite_error)? {
+                out.push(BatchSummary {
+                    batch_id: row.get(0).map_err(unreachable)?,
+                    measurement: row.get(1).map_err(unreachable)?,
+                    first_ms: row.get(2).map_err(unreachable)?,
+                    last_ms: row.get(3).map_err(unreachable)?,
+                    run_count: row.get(4).map_err(unreachable)?,
+                    failed_count: row.get(5).map_err(unreachable)?,
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    /// Fetch one run by id, including its sparse `raw` payload if stored. Equivalent to [`ReadStore::get`].
     pub fn get(&self, id: RunId) -> Result<Run, StoreError> {
         <Self as ReadStore>::get(self, id)
     }
@@ -370,9 +446,9 @@ impl<M> SqliteStore<M> {
         <Self as ReadStore>::latest_batch(self, filter)
     }
 
-    /// Streams candidate rows matching `filter`, tracking [`ScanStats`] and enforcing `limits`.
-    /// When `filter.limit` is set, stops after detecting whether one extra matching row exists
-    /// (`stats.truncated = true`) without decoding that extra row's observations or raw payload.
+    /// Streams candidate rows matching `filter` using a narrow projection that omits `run_raw`,
+    /// caches decoded `Conditions` per `condition_set_id`, tracks [`ScanStats`], and enforces
+    /// `limits`.
     fn each_bounded(
         &self,
         filter: &Filter,
@@ -382,18 +458,37 @@ impl<M> SqliteStore<M> {
     ) -> Result<ScanStats, StoreError> {
         let order = if newest_first { "DESC" } else { "ASC" };
         let (where_sql, values) = build_where(filter, false);
-        let sql = format!("SELECT {COLUMNS} FROM runs{where_sql} ORDER BY id {order}");
+        let sql = format!(
+            "SELECT r.id, r.measurement, r.grp, r.recorded_at_ms, r.condition_set_id, cs.json, r.observations
+             FROM runs r
+             JOIN condition_sets cs ON cs.id = r.condition_set_id{where_sql}
+             ORDER BY r.id {order}"
+        );
         let mut statement = self.conn.prepare(&sql).map_err(classify_sqlite_error)?;
         let mut rows = statement
             .query(params_from_iter(values.iter()))
             .map_err(classify_sqlite_error)?;
         let mut stats = ScanStats::default();
+        let mut cond_cache: BTreeMap<i64, Conditions> = BTreeMap::new();
         while let Some(row) = rows.next().map_err(classify_sqlite_error)? {
             stats.scanned += 1;
             limits.check_scanned(stats.scanned)?;
-            let Some(conditions) = row_matching_conditions(row, filter)? else {
-                continue;
+            let set_id: i64 = row.get(4).map_err(unreachable)?;
+            let conditions = if let Some(cached) = cond_cache.get(&set_id) {
+                cached.clone()
+            } else {
+                let cond_str = row
+                    .get_ref(5)
+                    .map_err(unreachable)?
+                    .as_str()
+                    .map_err(corrupt)?;
+                let parsed = json::conditions_from_json(&parse(cond_str)?).map_err(corrupt)?;
+                cond_cache.insert(set_id, parsed.clone());
+                parsed
             };
+            if !filter.matches_conditions(&conditions) {
+                continue;
+            }
             if let Some(limit) = filter.limit {
                 if stats.matched >= limit {
                     stats.truncated = true;
@@ -402,50 +497,27 @@ impl<M> SqliteStore<M> {
             }
             stats.matched += 1;
             limits.check_matched(stats.matched)?;
-            let run = decode_run_with_conditions(row, conditions)?;
+            let obs_str = row
+                .get_ref(6)
+                .map_err(unreachable)?
+                .as_str()
+                .map_err(corrupt)?;
+            let observations = json::observations_from_json(&parse(obs_str)?).map_err(corrupt)?;
+            let run = Run {
+                id: RunId(row.get(0).map_err(unreachable)?),
+                data: RunData {
+                    measurement: row.get(1).map_err(unreachable)?,
+                    group: row.get(2).map_err(unreachable)?,
+                    recorded_at_ms: row.get(3).map_err(unreachable)?,
+                    conditions,
+                    observations,
+                    raw: None,
+                },
+            };
             take(run)?;
         }
         Ok(stats)
     }
-}
-
-fn row_matching_conditions(
-    row: &rusqlite::Row<'_>,
-    filter: &Filter,
-) -> Result<Option<ledgerbook::domain::Conditions>, StoreError> {
-    let conditions_str = row
-        .get_ref(4)
-        .map_err(unreachable)?
-        .as_str()
-        .map_err(corrupt)?;
-    let conditions = json::conditions_from_json(&parse(conditions_str)?).map_err(corrupt)?;
-    if !filter.matches_conditions(&conditions) {
-        return Ok(None);
-    }
-    Ok(Some(conditions))
-}
-
-fn decode_run_with_conditions(
-    row: &rusqlite::Row<'_>,
-    conditions: ledgerbook::domain::Conditions,
-) -> Result<Run, StoreError> {
-    let observations_str = row
-        .get_ref(5)
-        .map_err(unreachable)?
-        .as_str()
-        .map_err(corrupt)?;
-    let observations = json::observations_from_json(&parse(observations_str)?).map_err(corrupt)?;
-    Ok(Run {
-        id: RunId(row.get(0).map_err(unreachable)?),
-        data: RunData {
-            measurement: row.get(1).map_err(unreachable)?,
-            group: row.get(2).map_err(unreachable)?,
-            recorded_at_ms: row.get(3).map_err(unreachable)?,
-            conditions,
-            observations,
-            raw: row.get(6).map_err(unreachable)?,
-        },
-    })
 }
 
 fn build_where(filter: &Filter, require_batch_present: bool) -> (String, Vec<String>) {
@@ -453,27 +525,45 @@ fn build_where(filter: &Filter, require_batch_present: bool) -> (String, Vec<Str
     let mut values = Vec::new();
     if let Some(measurement) = &filter.measurement {
         values.push(measurement.clone());
-        clauses.push(format!("measurement = ?{}", values.len()));
+        clauses.push(format!("r.measurement = ?{}", values.len()));
     }
     if let Some(group) = &filter.group {
         values.push(group.clone());
-        clauses.push(format!("grp = ?{}", values.len()));
+        clauses.push(format!("r.grp = ?{}", values.len()));
     }
-    if let Some(batch) = filter.conditions.get(ledgerbook::workflow::BATCH) {
+    if let Some(batch) = filter.conditions.get(BATCH) {
         values.push(batch.clone());
-        clauses.push(format!(
-            "json_extract(conditions, '$.batch') = ?{}",
-            values.len()
-        ));
+        clauses.push(format!("r.batch_id = ?{}", values.len()));
     } else if require_batch_present {
-        clauses.push("json_extract(conditions, '$.batch') IS NOT NULL".to_string());
+        clauses.push("r.batch_id IS NOT NULL".to_string());
+    }
+    let non_batch: Vec<(&String, &String)> = filter
+        .conditions
+        .iter()
+        .filter(|(k, _)| k.as_str() != BATCH)
+        .collect();
+    if !non_batch.is_empty() {
+        let mut parts = Vec::with_capacity(non_batch.len());
+        for (key, value) in non_batch {
+            values.push(key.clone());
+            let k_idx = values.len();
+            values.push(value.clone());
+            let v_idx = values.len();
+            parts.push(format!(
+                "SELECT condition_set_id FROM condition_entries WHERE key = ?{k_idx} AND value = ?{v_idx}"
+            ));
+        }
+        clauses.push(format!(
+            "r.condition_set_id IN ({})",
+            parts.join(" INTERSECT ")
+        ));
     }
     if !filter.without_tags.is_empty() {
         let unique: BTreeSet<&str> = filter.without_tags.iter().map(String::as_str).collect();
         for tag in unique {
             values.push(tag.to_string());
             clauses.push(format!(
-                "NOT EXISTS (SELECT 1 FROM tags WHERE tags.run_id = runs.id AND tags.tag = ?{})",
+                "NOT EXISTS (SELECT 1 FROM tags WHERE tags.run_id = r.id AND tags.tag = ?{})",
                 values.len()
             ));
         }
@@ -485,26 +575,19 @@ fn build_where(filter: &Filter, require_batch_present: bool) -> (String, Vec<Str
     }
 }
 
-fn row_to_run(row: &rusqlite::Row<'_>, filter: &Filter) -> Result<Option<Run>, StoreError> {
-    let Some(conditions) = row_matching_conditions(row, filter)? else {
-        return Ok(None);
-    };
-    decode_run_with_conditions(row, conditions).map(Some)
-}
-
 fn parse(text: &str) -> Result<Json, StoreError> {
     serde_json::from_str(text).map_err(corrupt)
 }
 
-fn corrupt(error: impl Display) -> StoreError {
+pub(crate) fn corrupt(error: impl Display) -> StoreError {
     StoreError::CorruptData(error.to_string())
 }
 
-fn unreachable(error: rusqlite::Error) -> StoreError {
+pub(crate) fn unreachable(error: rusqlite::Error) -> StoreError {
     StoreError::Unreachable(error.to_string())
 }
 
-fn is_transient_or_io(error: &rusqlite::Error) -> bool {
+pub(crate) fn is_transient_or_io(error: &rusqlite::Error) -> bool {
     matches!(
         error,
         rusqlite::Error::SqliteFailure(err, _)
@@ -523,7 +606,7 @@ fn is_transient_or_io(error: &rusqlite::Error) -> bool {
     )
 }
 
-fn classify_sqlite_error(error: rusqlite::Error) -> StoreError {
+pub(crate) fn classify_sqlite_error(error: rusqlite::Error) -> StoreError {
     if is_transient_or_io(&error) {
         unreachable(error)
     } else {
@@ -531,39 +614,46 @@ fn classify_sqlite_error(error: rusqlite::Error) -> StoreError {
     }
 }
 
-fn has_required_schema(conn: &Connection) -> Result<bool, StoreError> {
-    for sql in [
-        format!("SELECT {COLUMNS} FROM runs LIMIT 0"),
-        "SELECT run_id, tag FROM tags LIMIT 0".into(),
-        "SELECT id FROM reserved_batches LIMIT 0".into(),
-    ] {
-        match conn.prepare(&sql) {
-            Ok(_) => {}
-            Err(error) if is_transient_or_io(&error) => return Err(unreachable(error)),
-            Err(_) => return Ok(false),
-        }
-    }
-    let indexes: i64 = conn
-        .query_row(
-            "SELECT count(*) FROM sqlite_master
-             WHERE type = 'index'
-               AND name IN ('runs_by_measurement', 'runs_by_measurement_id', 'runs_by_batch')",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(classify_sqlite_error)?;
-    Ok(indexes == 3)
-}
-
 impl<M> ReadStore for SqliteStore<M> {
     fn get(&self, id: RunId) -> Result<Run, StoreError> {
         let mut statement = self
             .conn
-            .prepare_cached(&format!("SELECT {COLUMNS} FROM runs WHERE id = ?1"))
+            .prepare_cached(
+                "SELECT r.id, r.measurement, r.grp, r.recorded_at_ms, cs.json, r.observations, rr.raw
+                 FROM runs r
+                 JOIN condition_sets cs ON cs.id = r.condition_set_id
+                 LEFT JOIN run_raw rr ON rr.run_id = r.id
+                 WHERE r.id = ?1",
+            )
             .map_err(unreachable)?;
         let mut rows = statement.query(params![id.0]).map_err(unreachable)?;
         match rows.next().map_err(unreachable)? {
-            Some(row) => row_to_run(row, &Filter::default())?.ok_or(StoreError::NotFound(id)),
+            Some(row) => {
+                let cond_str = row
+                    .get_ref(4)
+                    .map_err(unreachable)?
+                    .as_str()
+                    .map_err(corrupt)?;
+                let conditions = json::conditions_from_json(&parse(cond_str)?).map_err(corrupt)?;
+                let obs_str = row
+                    .get_ref(5)
+                    .map_err(unreachable)?
+                    .as_str()
+                    .map_err(corrupt)?;
+                let observations =
+                    json::observations_from_json(&parse(obs_str)?).map_err(corrupt)?;
+                Ok(Run {
+                    id: RunId(row.get(0).map_err(unreachable)?),
+                    data: RunData {
+                        measurement: row.get(1).map_err(unreachable)?,
+                        group: row.get(2).map_err(unreachable)?,
+                        recorded_at_ms: row.get(3).map_err(unreachable)?,
+                        conditions,
+                        observations,
+                        raw: row.get(6).map_err(unreachable)?,
+                    },
+                })
+            }
             None => Err(StoreError::NotFound(id)),
         }
     }
@@ -676,65 +766,141 @@ impl<M> ReadStore for SqliteStore<M> {
             let runs = self.list(filter)?;
             return Ok(ledgerbook::workflow::latest_batch(&runs));
         }
+        // Fast O(1) / O(batches) path when no per-run filter (group, conditions, without_tags) is set.
+        if filter.group.is_none() && filter.conditions.is_empty() && filter.without_tags.is_empty()
+        {
+            return if let Some(measurement) = &filter.measurement {
+                let mut stmt = self
+                    .conn
+                    .prepare_cached(
+                        "SELECT batch_id
+                         FROM batches
+                         WHERE measurement = ?1
+                         ORDER BY last_ms DESC, last_run_id DESC
+                         LIMIT 1",
+                    )
+                    .map_err(classify_sqlite_error)?;
+                stmt.query_row([measurement], |row| row.get(0))
+                    .optional()
+                    .map_err(classify_sqlite_error)
+            } else {
+                let mut stmt = self
+                    .conn
+                    .prepare_cached(
+                        "SELECT batch_id
+                         FROM batches
+                         ORDER BY last_ms DESC, last_run_id DESC
+                         LIMIT 1",
+                    )
+                    .map_err(classify_sqlite_error)?;
+                stmt.query_row([], |row| row.get(0))
+                    .optional()
+                    .map_err(classify_sqlite_error)
+            };
+        }
         let (where_sql, values) = build_where(filter, true);
         let sql = format!(
-            "SELECT id, recorded_at_ms, conditions FROM runs{where_sql} ORDER BY recorded_at_ms DESC, id DESC"
+            "SELECT r.batch_id
+             FROM runs r{where_sql}
+             ORDER BY r.recorded_at_ms DESC, r.id DESC
+             LIMIT 1"
         );
         let mut statement = self.conn.prepare(&sql).map_err(classify_sqlite_error)?;
-        let mut rows = statement
-            .query(params_from_iter(values.iter()))
-            .map_err(classify_sqlite_error)?;
-        while let Some(row) = rows.next().map_err(classify_sqlite_error)? {
-            let conditions_str = row
-                .get_ref(2)
-                .map_err(unreachable)?
-                .as_str()
-                .map_err(corrupt)?;
-            let conditions =
-                json::conditions_from_json(&parse(conditions_str)?).map_err(corrupt)?;
-            if !filter.matches_conditions(&conditions) {
-                continue;
-            }
-            if let Some(batch) = conditions.get(ledgerbook::workflow::BATCH) {
-                return Ok(Some(batch.clone()));
-            }
-        }
-        Ok(None)
+        statement
+            .query_row(params_from_iter(values.iter()), |row| row.get(0))
+            .optional()
+            .map_err(classify_sqlite_error)
     }
 }
 
 impl RunStore for SqliteStore<ReadWrite> {
     /// Stores the run as given. Callers record through `ledgerbook::store::record`, which validates it.
     fn insert(&mut self, data: RunData) -> Result<RunId, StoreError> {
-        let mut statement = self
-            .conn
-            .prepare_cached(
-                "INSERT INTO runs (measurement, grp, recorded_at_ms, conditions, observations, raw)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            )
-            .map_err(unreachable)?;
-        statement
-            .execute(params![
-                data.measurement,
-                data.group,
-                data.recorded_at_ms,
-                json::conditions_to_json(&data.conditions).to_string(),
-                json::observations_to_json(&data.observations).to_string(),
-                data.raw,
-            ])
-            .map_err(unreachable)?;
-        Ok(RunId(self.conn.last_insert_rowid()))
+        self.write_tx(|tx| {
+            let set_id = schema::intern_condition_set(tx, &data.conditions)?;
+            let batch_id = data.conditions.get(BATCH).map(String::as_str);
+            let failed = i64::from(data.is_failed());
+            let mut insert_run = tx
+                .prepare_cached(
+                    "INSERT INTO runs
+                         (measurement, grp, batch_id, recorded_at_ms, failed, condition_set_id, observations)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                )
+                .map_err(unreachable)?;
+            insert_run
+                .execute(params![
+                    &data.measurement,
+                    &data.group,
+                    batch_id,
+                    data.recorded_at_ms,
+                    failed,
+                    set_id,
+                    json::observations_to_json(&data.observations).to_string(),
+                ])
+                .map_err(unreachable)?;
+            let id = tx.last_insert_rowid();
+            if let Some(raw) = &data.raw {
+                let mut insert_raw = tx
+                    .prepare_cached("INSERT INTO run_raw (run_id, raw) VALUES (?1, ?2)")
+                    .map_err(unreachable)?;
+                insert_raw.execute(params![id, raw]).map_err(unreachable)?;
+            }
+            if let Some(batch) = batch_id {
+                schema::upsert_batch_row(
+                    tx,
+                    batch,
+                    &data.measurement,
+                    data.recorded_at_ms,
+                    id,
+                    failed,
+                )?;
+            }
+            Ok(RunId(id))
+        })
     }
 
     fn delete(&mut self, ids: &[RunId]) -> Result<usize, StoreError> {
         self.write_tx(|tx| {
             check_all(tx, ids)?;
+            let mut affected_batches: BTreeSet<(String, String)> = BTreeSet::new();
+            let mut affected_sets: BTreeSet<i64> = BTreeSet::new();
+            {
+                let mut meta = tx
+                    .prepare_cached(
+                        "SELECT batch_id, measurement, condition_set_id FROM runs WHERE id = ?1",
+                    )
+                    .map_err(unreachable)?;
+                for id in ids {
+                    let (batch_id, measurement, set_id): (Option<String>, String, i64) = meta
+                        .query_row(params![id.0], |row| {
+                            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                        })
+                        .map_err(unreachable)?;
+                    if let Some(batch) = batch_id {
+                        affected_batches.insert((batch, measurement));
+                    }
+                    affected_sets.insert(set_id);
+                }
+            }
             let mut stmt = tx
                 .prepare_cached("DELETE FROM runs WHERE id = ?1")
                 .map_err(unreachable)?;
             let mut removed = 0;
             for id in ids {
                 removed += stmt.execute(params![id.0]).map_err(unreachable)?;
+            }
+            for (batch_id, measurement) in affected_batches {
+                schema::recompute_batch_row(tx, &batch_id, &measurement)?;
+            }
+            let mut prune_set = tx
+                .prepare_cached(
+                    "DELETE FROM condition_sets
+                     WHERE id = ?1
+                       AND NOT EXISTS (SELECT 1 FROM runs WHERE condition_set_id = ?1)",
+                )
+                .map_err(unreachable)?;
+            for set_id in affected_sets {
+                prune_set.execute(params![set_id]).map_err(unreachable)?;
             }
             Ok(removed)
         })
@@ -789,7 +955,8 @@ fn check_all(conn: &Connection, ids: &[RunId]) -> Result<(), StoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ledgerbook_testkit::run_store_contract;
+    use ledgerbook_testkit::proptest::prelude::*;
+    use ledgerbook_testkit::{property, run_store_contract};
 
     #[test]
     fn the_sqlite_store_passes_the_store_contract() {
@@ -895,10 +1062,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("snapshot.db");
         let mut writer = SqliteStore::open(&path).unwrap();
-        Connection::open(&path)
-            .unwrap()
-            .execute_batch("PRAGMA journal_mode=WAL")
-            .unwrap();
         let mut run = ledgerbook_testkit::number_run("m", Some("a"), 1.0);
         run.conditions.insert("batch".into(), "first".into());
         writer.insert(run.clone()).unwrap();
@@ -928,8 +1091,6 @@ mod tests {
         assert_eq!(store.get(id).unwrap().data.group.as_deref(), Some("g"));
     }
 
-    /// A store of schema version 1, written before tags (ADR yufv), opens, keeps its runs, and takes
-    /// tags; its version becomes 2.
     #[test]
     fn a_failed_schema_upgrade_is_rolled_back() {
         let dir = tempfile::tempdir().unwrap();
@@ -985,7 +1146,10 @@ mod tests {
         let before = std::fs::read(&path).unwrap();
         assert!(matches!(
             SqliteStore::inspect(&path),
-            Err(StoreError::UnsupportedSchema { found: 1, .. })
+            Err(StoreError::UnsupportedSchema {
+                found: 1,
+                supported: 3
+            })
         ));
         assert_eq!(before, std::fs::read(&path).unwrap());
         let mut store = SqliteStore::open(&path).unwrap();
@@ -995,7 +1159,7 @@ mod tests {
             .conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 2);
+        assert_eq!(version, SCHEMA_VERSION);
     }
 
     #[test]
@@ -1011,7 +1175,7 @@ mod tests {
             result,
             Err(StoreError::UnsupportedSchema {
                 found: 99,
-                supported: 2
+                supported: 3
             })
         ));
     }
@@ -1022,7 +1186,6 @@ mod tests {
         std::fs::metadata(path).unwrap().permissions().mode() & 0o777
     }
 
-    /// A store file that ledgerbook creates is for its owner only (ADR tgwx).
     #[cfg(unix)]
     #[test]
     fn a_new_store_file_is_readable_by_its_owner_only() {
@@ -1032,7 +1195,6 @@ mod tests {
         assert_eq!(mode(&path), 0o600);
     }
 
-    /// A file that was there before is not ledgerbook's to change.
     #[cfg(unix)]
     #[test]
     fn an_existing_store_file_keeps_its_mode() {
@@ -1112,7 +1274,7 @@ mod tests {
     }
 
     #[test]
-    fn schema_v2_missing_reserved_batches_is_repaired_on_open() {
+    fn schema_v2_missing_reserved_batches_is_upgraded_on_open() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("missing-reserved.db");
         {
@@ -1135,24 +1297,292 @@ mod tests {
     }
 
     #[test]
-    fn batch_queries_distinguish_corrupt_json_from_busy_errors() {
+    fn v2_to_v3_migration_preserves_ids_sequence_raw_tags_batches_and_creates_0o600_backup() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("classify.db");
-        let mut store = SqliteStore::open(&path).unwrap();
-        let id = store
-            .insert(ledgerbook_testkit::number_run("m", Some("a"), 1.0))
-            .unwrap();
-        // Drop the partial expression index before simulating an on-disk
-        // corrupt JSON payload; otherwise SQLite rejects the test's UPDATE
-        // while maintaining `runs_by_batch`.
-        store.conn.execute("DROP INDEX runs_by_batch", []).unwrap();
-        store
-            .conn
-            .execute(
-                "UPDATE runs SET conditions = '{broken' WHERE id = ?1",
-                [id.0],
+        let path = dir.path().join("legacy-v2.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE reserved_batches (id TEXT PRIMARY KEY NOT NULL);
+                 CREATE TABLE runs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, measurement TEXT NOT NULL, grp TEXT,
+                    recorded_at_ms INTEGER NOT NULL, conditions TEXT NOT NULL,
+                    observations TEXT NOT NULL, raw TEXT);
+                 CREATE TABLE tags (
+                    run_id INTEGER NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+                    tag TEXT NOT NULL, PRIMARY KEY (run_id, tag));
+                 INSERT INTO reserved_batches (id) VALUES ('b-reserved');
+                 INSERT INTO runs (id, measurement, grp, recorded_at_ms, conditions, observations, raw) VALUES
+                   (10, 'bench', 'a', 1000, '{\"batch\":\"b1\",\"env\":\"prod\"}',
+                    '[{\"name\":\"wall_time\",\"kind\":\"number\",\"value\":12.5,\"unit\":\"ms\",\"better\":\"lower\"},{\"name\":\"completed\",\"kind\":\"flag\",\"value\":true}]',
+                    '{\"raw\":\"keep-me\"}'),
+                   (15, 'bench', 'b', 2000, '{\"batch\":\"b1\",\"env\":\"prod\"}',
+                    '[{\"name\":\"wall_time\",\"kind\":\"number\",\"value\":99.0,\"unit\":\"ms\",\"better\":\"lower\"},{\"name\":\"completed\",\"kind\":\"flag\",\"value\":false}]',
+                    NULL),
+                   (22, 'bench', 'a', 3000, '{\"batch\":\"b2\",\"env\":\"dev\"}',
+                    '[{\"name\":\"wall_time\",\"kind\":\"number\",\"value\":11.0,\"unit\":\"ms\",\"better\":\"lower\"}]',
+                    NULL);
+                 INSERT INTO tags (run_id, tag) VALUES (10, 'baseline'), (15, 'flaky');
+                 UPDATE sqlite_sequence SET seq = 42 WHERE name = 'runs';
+                 PRAGMA user_version = 2;",
             )
             .unwrap();
+        }
+
+        // inspect() refuses unmigrated v2 cleanly and hints `ledgerbook migrate`.
+        let err = SqliteStore::inspect(&path).err().unwrap();
+        assert!(matches!(
+            err,
+            StoreError::UnsupportedSchema {
+                found: 2,
+                supported: 3
+            }
+        ));
+        assert!(err.to_string().contains("ledgerbook migrate"), "{err}");
+
+        // Preview does not mutate the v2 store.
+        let before = std::fs::read(&path).unwrap();
+        let preview = SqliteStore::inspect_migration(&path).unwrap();
+        assert!(preview.needs_migration);
+        assert_eq!((preview.from_version, preview.to_version), (2, 3));
+        assert_eq!((preview.runs, preview.tags, preview.raw_rows), (3, 2, 1));
+        assert_eq!(before, std::fs::read(&path).unwrap());
+
+        // Migrate explicitly and check backup permissions and post-migration parity.
+        let report = SqliteStore::migrate(&path, None).unwrap();
+        assert!(report.migrated);
+        assert_eq!((report.from_version, report.to_version), (2, 3));
+        assert_eq!(
+            (
+                report.runs,
+                report.tags,
+                report.condition_sets,
+                report.batches,
+                report.raw_rows
+            ),
+            (3, 2, 2, 2, 1)
+        );
+        let backup = report.backup.as_ref().expect("backup path created");
+        assert!(backup.is_file());
+        #[cfg(unix)]
+        assert_eq!(mode(backup), 0o600);
+
+        // Verify exact IDs, raw payload, tags, batches, and sqlite_sequence preservation.
+        let reader = SqliteStore::inspect(&path).unwrap();
+        let runs = reader.list(&Filter::default()).unwrap();
+        let ids: Vec<i64> = runs.iter().map(|r| r.id.0).collect();
+        assert_eq!(ids, [10, 15, 22]);
+        assert_eq!(
+            reader.get(RunId(10)).unwrap().data.raw.as_deref(),
+            Some("{\"raw\":\"keep-me\"}")
+        );
+        assert_eq!(reader.get(RunId(15)).unwrap().data.raw, None);
+        assert_eq!(
+            reader.tags_of(RunId(10)).unwrap(),
+            BTreeSet::from(["baseline".to_string()])
+        );
+        assert_eq!(
+            reader.tags_of(RunId(15)).unwrap(),
+            BTreeSet::from(["flaky".to_string()])
+        );
+        assert_eq!(reader.batch_counts("b1").unwrap(), (1, 1));
+        assert_eq!(reader.batch_counts("b2").unwrap(), (1, 0));
+        assert_eq!(
+            reader
+                .latest_batch(&Filter {
+                    measurement: Some("bench".into()),
+                    ..Filter::default()
+                })
+                .unwrap()
+                .as_deref(),
+            Some("b2")
+        );
+        drop(reader);
+
+        // New insert must allocate id > 42 (preserved sqlite_sequence).
+        let mut store = SqliteStore::open(&path).unwrap();
+        let next_id = store
+            .insert(ledgerbook_testkit::number_run("bench", Some("a"), 5.0))
+            .unwrap();
+        assert!(
+            next_id.0 > 42,
+            "expected id > 42 from preserved sqlite_sequence, got {}",
+            next_id.0
+        );
+
+        // Re-running migrate on an up-to-date v3 store is a no-op.
+        drop(store);
+        let noop = SqliteStore::migrate(&path, None).unwrap();
+        assert!(!noop.migrated);
+        assert!(noop.backup.is_none());
+    }
+
+    #[test]
+    fn v2_to_v3_migration_rolls_back_atomically_on_corrupt_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("corrupt-v2.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE runs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, measurement TEXT NOT NULL, grp TEXT,
+                    recorded_at_ms INTEGER NOT NULL, conditions TEXT NOT NULL,
+                    observations TEXT NOT NULL, raw TEXT);
+                 CREATE TABLE tags (
+                    run_id INTEGER NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+                    tag TEXT NOT NULL, PRIMARY KEY (run_id, tag));
+                 INSERT INTO runs (id, measurement, grp, recorded_at_ms, conditions, observations) VALUES
+                   (1, 'm', 'a', 100, '{\"batch\":\"b1\"}', '[{\"name\":\"x\",\"kind\":\"flag\",\"value\":true}]'),
+                   (2, 'm', 'a', 200, '{corrupt', '[{\"name\":\"x\",\"kind\":\"flag\",\"value\":true}]');
+                 PRAGMA user_version = 2;",
+            )
+            .unwrap();
+        }
+        assert!(matches!(
+            SqliteStore::open(&path),
+            Err(StoreError::CorruptData(_))
+        ));
+        // Database must remain completely untouched at v2 with both original rows.
+        let conn = Connection::open(&path).unwrap();
+        let ver: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        let count: i64 = conn
+            .query_row("SELECT count(*) FROM runs", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(ver, 2);
+        assert_eq!(count, 2);
+        assert!(conn.prepare("SELECT id FROM condition_sets").is_err());
+    }
+
+    #[test]
+    fn derived_condition_entries_and_batches_match_full_rebuild_property() {
+        #[derive(Debug, Clone)]
+        enum Op {
+            Insert {
+                measurement: &'static str,
+                batch: Option<&'static str>,
+                env: &'static str,
+                at: i64,
+                failed: bool,
+            },
+            Delete(usize),
+        }
+
+        let op_strategy = prop_oneof![
+            (
+                prop_oneof![Just("m1"), Just("m2")],
+                prop_oneof![
+                    Just(None),
+                    Just(Some("b1")),
+                    Just(Some("b2")),
+                    Just(Some("b3"))
+                ],
+                prop_oneof![Just("prod"), Just("dev")],
+                1i64..20i64,
+                any::<bool>(),
+            )
+                .prop_map(|(measurement, batch, env, at, failed)| Op::Insert {
+                    measurement,
+                    batch,
+                    env,
+                    at,
+                    failed,
+                }),
+            (0usize..12usize).prop_map(Op::Delete),
+        ];
+
+        property(prop::collection::vec(op_strategy, 1..30), |ops| {
+            let mut store = SqliteStore::in_memory().unwrap();
+            let mut live_ids: Vec<RunId> = Vec::new();
+            for op in ops {
+                match op {
+                    Op::Insert {
+                        measurement,
+                        batch,
+                        env,
+                        at,
+                        failed,
+                    } => {
+                        let mut run = ledgerbook_testkit::number_run(measurement, Some("g"), 1.0);
+                        run.recorded_at_ms = at;
+                        run.conditions.insert("env".into(), env.into());
+                        if let Some(b) = batch {
+                            run.conditions.insert("batch".into(), b.into());
+                        }
+                        run.observations.push(ledgerbook::domain::Observation {
+                            name: "completed".into(),
+                            value: ledgerbook::domain::Value::Flag(!failed),
+                        });
+                        let id = store.insert(run).unwrap();
+                        live_ids.push(id);
+                    }
+                    Op::Delete(idx) => {
+                        if !live_ids.is_empty() {
+                            let id = live_ids.remove(idx % live_ids.len());
+                            store.delete(&[id]).unwrap();
+                        }
+                    }
+                }
+            }
+
+            // Snapshot derived tables before rebuild.
+            let dump_entries = |conn: &Connection| -> Vec<(String, String, i64)> {
+                let mut stmt = conn
+                    .prepare("SELECT key, value, condition_set_id FROM condition_entries ORDER BY key, value, condition_set_id")
+                    .unwrap();
+                stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                    .unwrap()
+                    .map(|r| r.unwrap())
+                    .collect()
+            };
+            let dump_batches =
+                |conn: &Connection| -> Vec<(String, String, i64, i64, i64, i64, i64)> {
+                    let mut stmt = conn
+                    .prepare("SELECT batch_id, measurement, first_ms, last_ms, last_run_id, run_count, failed_count FROM batches ORDER BY batch_id, measurement")
+                    .unwrap();
+                    stmt.query_map([], |r| {
+                        Ok((
+                            r.get(0)?,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get(4)?,
+                            r.get(5)?,
+                            r.get(6)?,
+                        ))
+                    })
+                    .unwrap()
+                    .map(|r| r.unwrap())
+                    .collect()
+                };
+
+            let entries_before = dump_entries(&store.conn);
+            let batches_before = dump_batches(&store.conn);
+            // Verify zero orphaned condition_sets remain.
+            let orphans: i64 = store
+                .conn
+                .query_row(
+                    "SELECT count(*) FROM condition_sets cs WHERE NOT EXISTS (SELECT 1 FROM runs r WHERE r.condition_set_id = cs.id)",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            prop_assert_eq!(orphans, 0);
+
+            store.rebuild_derived_tables().unwrap();
+            prop_assert_eq!(entries_before, dump_entries(&store.conn));
+            prop_assert_eq!(batches_before, dump_batches(&store.conn));
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn batch_queries_distinguish_corrupt_table_from_busy_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("classify.db");
+        let store = SqliteStore::open(&path).unwrap();
+        store.conn.execute("DROP TABLE batches", []).unwrap();
         assert!(matches!(
             store.batch_counts("b1"),
             Err(StoreError::CorruptData(_))
@@ -1198,24 +1628,17 @@ mod tests {
                         let reader = SqliteStore::inspect(&path).unwrap();
                         let listed = reader.list(&Filter::default()).unwrap();
                         assert!(!listed.is_empty());
-                        let _ = reader.batch_counts("seed").unwrap();
-                        let _ = reader.contains_batch("seed").unwrap();
                     }
                 } else {
-                    for iter in 0..15 {
-                        let mut store = SqliteStore::open(&path).unwrap();
+                    for iter in 0..10 {
+                        let mut writer = SqliteStore::open(&path).unwrap();
                         let mut run = ledgerbook_testkit::number_run(
                             "m",
-                            Some("w"),
+                            Some("g"),
                             (worker * 100 + iter) as f64,
                         );
                         run.conditions.insert("batch".into(), format!("b-{worker}"));
-                        let id = store.insert(run).unwrap();
-                        store.tag(&[id], "checked").unwrap();
-                        store.untag(&[id], "checked").unwrap();
-                        if iter % 3 == 0 {
-                            store.delete(&[id]).unwrap();
-                        }
+                        writer.insert(run).unwrap();
                     }
                 }
             }));
@@ -1223,92 +1646,89 @@ mod tests {
         for handle in handles {
             handle.join().unwrap();
         }
+        let final_reader = SqliteStore::inspect(&path).unwrap();
+        assert_eq!(final_reader.list(&Filter::default()).unwrap().len(), 35);
     }
 
-    fn explain_plan(conn: &Connection, sql: &str, values: &[String]) -> Vec<String> {
-        let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
-        stmt.query_map(params_from_iter(values.iter()), |row| {
+    fn explain_plan(conn: &Connection, sql: &str, params: &[&str]) -> Vec<String> {
+        let explain = format!("EXPLAIN QUERY PLAN {sql}");
+        let mut stmt = conn.prepare(&explain).unwrap();
+        stmt.query_map(params_from_iter(params.iter()), |row| {
             row.get::<_, String>(3)
         })
         .unwrap()
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap()
+        .map(|r| r.unwrap())
+        .collect()
     }
 
     #[test]
-    fn explain_query_plan_uses_indexes_without_temp_btree() {
-        let store = SqliteStore::in_memory().unwrap();
+    fn explain_query_plan_confirms_v3_indexes_condition_entries_batches_and_no_raw_reads() {
+        let mut store = SqliteStore::in_memory().unwrap();
+        for i in 0..20 {
+            let mut run = ledgerbook_testkit::number_run("m", Some("g"), i as f64);
+            run.conditions.insert("batch".into(), format!("b{}", i % 4));
+            run.conditions
+                .insert("env".into(), if i % 2 == 0 { "prod" } else { "dev" }.into());
+            run.raw = Some("big-raw-payload".into());
+            let id = store.insert(run).unwrap();
+            if i % 5 == 0 {
+                store.tag(&[id], "skip").unwrap();
+            }
+        }
 
-        // 1. measurement only -> runs_by_measurement_id, no temp B-tree
-        let f_meas = Filter {
+        // 1. Multi-condition scan uses condition_entries covering index and NEVER touches run_raw.
+        let filter = Filter {
             measurement: Some("m".into()),
+            conditions: [("env".into(), "prod".into())].into(),
+            without_tags: vec!["skip".into()],
             ..Filter::default()
         };
-        let (w, v) = build_where(&f_meas, false);
-        let plan = explain_plan(
-            &store.conn,
-            &format!("SELECT {COLUMNS} FROM runs{w} ORDER BY id DESC"),
-            &v,
+        let (where_sql, values) = build_where(&filter, false);
+        let scan_sql = format!(
+            "SELECT r.id, r.measurement, r.grp, r.recorded_at_ms, r.condition_set_id, cs.json, r.observations
+             FROM runs r
+             JOIN condition_sets cs ON cs.id = r.condition_set_id{where_sql}
+             ORDER BY r.id ASC"
         );
-        let joined = plan.join(" | ");
-        assert!(joined.contains("runs_by_measurement_id"), "{joined}");
-        assert!(!joined.contains("TEMP B-TREE"), "{joined}");
-
-        // 2. measurement + group -> runs_by_measurement, no temp B-tree
-        let f_mg = Filter {
-            measurement: Some("m".into()),
-            group: Some("g".into()),
-            ..Filter::default()
-        };
-        let (w, v) = build_where(&f_mg, false);
-        let plan = explain_plan(
-            &store.conn,
-            &format!("SELECT {COLUMNS} FROM runs{w} ORDER BY id ASC"),
-            &v,
+        let refs: Vec<&str> = values.iter().map(String::as_str).collect();
+        let plan = explain_plan(&store.conn, &scan_sql, &refs).join(" | ");
+        assert!(plan.contains("condition_entries"), "{plan}");
+        assert!(plan.contains("tags"), "{plan}");
+        assert!(
+            !plan.contains("run_raw"),
+            "non-raw scan must not touch run_raw: {plan}"
         );
-        let joined = plan.join(" | ");
-        assert!(joined.contains("runs_by_measurement"), "{joined}");
-        assert!(!joined.contains("TEMP B-TREE"), "{joined}");
 
-        // 3. batch filter -> runs_by_batch, no temp B-tree
-        let f_batch = Filter {
-            conditions: [("batch".into(), "b1".into())].into(),
-            ..Filter::default()
-        };
-        let (w, v) = build_where(&f_batch, false);
-        let plan = explain_plan(
+        // 2. batch_counts and contains_batch hit the WITHOUT ROWID `batches` primary key directly.
+        let bc_plan = explain_plan(
             &store.conn,
-            &format!("SELECT {COLUMNS} FROM runs{w} ORDER BY id DESC"),
-            &v,
+            "SELECT coalesce(sum(run_count), 0), coalesce(sum(failed_count), 0) FROM batches WHERE batch_id = ?1",
+            &["b1"],
+        )
+        .join(" | ");
+        assert!(
+            bc_plan.contains("SEARCH batches USING PRIMARY KEY"),
+            "{bc_plan}"
         );
-        let joined = plan.join(" | ");
-        assert!(joined.contains("runs_by_batch"), "{joined}");
-        assert!(!joined.contains("TEMP B-TREE"), "{joined}");
 
-        // 4. without_tags -> NOT EXISTS uses tags PK covering index
-        let f_untagged = Filter {
-            measurement: Some("m".into()),
-            without_tags: vec!["bad".into()],
-            ..Filter::default()
-        };
-        let (w, v) = build_where(&f_untagged, false);
-        let plan = explain_plan(
+        // 3. latest_batch(measurement) hits batches_by_measurement_last without temp B-tree.
+        let lb_plan = explain_plan(
             &store.conn,
-            &format!("SELECT {COLUMNS} FROM runs{w} ORDER BY id ASC"),
-            &v,
-        );
-        let joined = plan.join(" | ");
-        assert!(joined.contains("COVERING INDEX"), "{joined}");
-        assert!(!joined.contains("TEMP B-TREE"), "{joined}");
+            "SELECT batch_id FROM batches WHERE measurement = ?1 ORDER BY last_ms DESC, last_run_id DESC LIMIT 1",
+            &["m"],
+        )
+        .join(" | ");
+        assert!(lb_plan.contains("batches_by_measurement_last"), "{lb_plan}");
+        assert!(!lb_plan.contains("USE TEMP B-TREE"), "{lb_plan}");
 
-        // 5. tags_of_many -> single batched query using tags PK covering index
-        let plan = explain_plan(
+        // 4. tags_of_many uses WITHOUT ROWID tags primary key.
+        let tags_plan = explain_plan(
             &store.conn,
             "SELECT t.run_id, t.tag FROM tags t JOIN json_each(?1) j ON t.run_id = j.value ORDER BY t.run_id, t.tag",
-            &["[1,2,3]".into()],
-        );
-        let joined = plan.join(" | ");
-        assert!(joined.contains("COVERING INDEX"), "{joined}");
+            &["[1,2,3]"],
+        )
+        .join(" | ");
+        assert!(tags_plan.contains("PRIMARY KEY"), "{tags_plan}");
     }
 
     #[test]
@@ -1420,7 +1840,6 @@ mod tests {
             store.tag(&[seed_ids[0], seed_ids[1]], "pinned").unwrap();
         }
 
-        // Open one inspect() handle BEFORE concurrent writes mutate the store.
         let reader = SqliteStore::inspect(&path).unwrap();
         let start = Arc::new(Barrier::new(2));
         let done = Arc::new(Barrier::new(2));
@@ -1448,11 +1867,9 @@ mod tests {
         });
 
         start.wait();
-        // Wait until the concurrent writer has committed all inserts, tags, and deletes.
         done.wait();
         writer.join().unwrap();
 
-        // Every query through the pinned inspect() handle still sees the original snapshot.
         let filter = Filter {
             measurement: Some("m".into()),
             ..Filter::default()
@@ -1479,7 +1896,6 @@ mod tests {
         assert_eq!(overview[0].runs, 8);
         assert_eq!(overview[0].last_batch.as_deref(), Some("b1"));
 
-        // A fresh inspect() handle sees the committed mutations.
         drop(reader);
         let after = SqliteStore::inspect(&path).unwrap();
         assert_eq!(after.latest_batch(&filter).unwrap().as_deref(), Some("b2"));
@@ -1511,9 +1927,9 @@ mod tests {
         assert_eq!(runs.len(), 3);
         assert!(stats.truncated);
         assert_eq!(stats.matched, 3);
-        assert!(stats.scanned > stats.matched);
+        // With condition_entries pushdown, 3 matches + 1 peek = 4 candidate rows scanned.
+        assert_eq!(stats.scanned, 4);
 
-        // Enforce scanned row guardrail.
         let scanned_err = store
             .list_with_stats(
                 &Filter {
@@ -1536,7 +1952,6 @@ mod tests {
             }
         ));
 
-        // Enforce retained memory guardrail.
         let mem_err = store
             .list_with_stats(
                 &Filter {

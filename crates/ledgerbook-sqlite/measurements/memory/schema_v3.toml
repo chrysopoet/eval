@@ -1,0 +1,19 @@
+spec = 1
+measurement = "ledgerbook-schema-v3"
+command = ["target/release/examples/run_memory", "{workload}"]
+group = "{workload}"
+output = "one"
+repeat = 5
+warmup = 1
+order = "interleaved"
+timeout = "30s"
+
+[grid]
+workload = ["raw-scan", "cond-filter-100k", "batch-counts-100k", "batch-last-100k"]
+
+[conditions]
+item = "chrysopoet/ledgerbook/sqlite-schema-v3-restructure-and-migration"
+schema = "v3"
+fixture = "raw20k (20k runs with 4KiB raw) + scale100k (100k runs, 100 batches, 6 repeated conditions)"
+[conditions_from]
+revision = ["git", "describe", "--always", "--dirty"]
