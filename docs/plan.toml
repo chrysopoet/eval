@@ -22,35 +22,224 @@ namespace = "chrysopoet/ledgerbook"
 
 # ---- goals
 
+[[goal]]
+id = "chrysopoet/ledgerbook/harden-ledgerbook"
+title = "Harden Ledgerbook reliability, efficiency, structure, and ergonomics"
+adr = "chrysopoet/ledgerbook/fd5h"
+
 # ---- next
 
 [[item]]
-id = "chrysopoet/ledgerbook/windows-ci-memory"
+id = "chrysopoet/ledgerbook/sqlite-concurrency-and-permissions"
 horizon = "next"
-title = "Verify memory collection on native Windows in the manual workflow"
-adr = ["chrysopoet/ledgerbook/23x5"]
+title = "Harden SQLite concurrency, skip no-op open writes, and create store files atomically private"
+adr = ["chrysopoet/ledgerbook/bdbx", "chrysopoet/ledgerbook/tgwx"]
+delivers = ["chrysopoet/ledgerbook/fd5h/c1"]
+category = "reliability"
+impact = "high"
+effort = "medium"
+evidence = "crates/ledgerbook-sqlite/src/lib.rs leaves busy_timeout at 0 ms and rollback journal mode on open/inspect while running a DEFERRED DDL and PRAGMA user_version write transaction on every open(), causing SQLITE_BUSY against active inspect() snapshots; open() also chmods 0o600 after Connection::open()."
+acceptance = "Concurrent inspect() readers and open()/insert()/delete()/tag() writers succeed without SQLITE_BUSY under contention tests; opening an existing schema v2 store does not dirty the file or fail while inspect() holds a snapshot; newly created Unix store files have mode 0o600 atomically; negative user_version and invalid tags are rejected."
 design = '''
-Run the Windows memory tests in the manually triggered job with the declared sibling repositories available. Check that the Windows-specific code compiled and its tests ran. Record any unverified behavior explicitly.
+Configure a non-zero busy_timeout on both open() and inspect(), enable WAL and synchronous = NORMAL on writable file stores, skip the DDL/user_version write transaction when user_version == SCHEMA_VERSION and required tables (including reserved_batches) exist, and use BEGIN IMMEDIATE for migrations and standalone delete/tag/untag (keeping savepoint for nested reviewed_write). Create new Unix store files atomically with OpenOptionsExt::mode(0o600) before Connection::open(). Refuse negative/corrupt user_version, distinguish SQLITE_BUSY/IO from CorruptData in batch_counts and contains_batch, and validate tags in RunStore::tag.
+'''
+
+[[item]]
+id = "chrysopoet/ledgerbook/sqlite-indexes-and-query-pushdown"
+horizon = "next"
+title = "Add SQLite batch/measurement indexes and eliminate full-table, double-load, and N+1 CLI queries"
+after = ["chrysopoet/ledgerbook/sqlite-concurrency-and-permissions"]
+adr = ["chrysopoet/ledgerbook/bdbx", "chrysopoet/ledgerbook/j3at", "chrysopoet/ledgerbook/yufv"]
+delivers = ["chrysopoet/ledgerbook/fd5h/c2"]
+category = "efficiency"
+impact = "high"
+effort = "medium"
+evidence = "EXPLAIN QUERY PLAN shows SqliteStore::each() full-scans runs because (?1 IS NULL OR measurement = ?1) defeats runs_by_measurement; contains_batch/batch_counts/reserve_batch full-scan JSON; --batch last loads all measurement runs into RAM; overview::check_names scans the whole DB on every gated summary; list executes 2N+1 SQL queries for tags even in text mode."
+acceptance = "EXPLAIN QUERY PLAN confirms index searches with no temp B-tree for measurement/group/batch/without-tag queries; Ledgerbook memory/latency benchmarks under crates/ledgerbook-sqlite/measurements/memory show lower time and peak memory on --batch last, gated summary, and list --all; list performs at most one batched tag query in JSON mode and zero in text mode."
+design = '''
+Emit dynamic WHERE clauses for the four (measurement, grp) combinations in SqliteStore::each(), add runs_by_measurement_id (measurement, id) and a partial expression index runs_by_batch on json_extract(conditions, '$.batch'), push without_tags into SQL NOT EXISTS using the tags primary key covering index, and read conditions via row.get_ref() before allocating or decoding observations and raw. Resolve --batch last directly in SQL/streaming without loading observations/raw, scope overview::check_names to the target measurement first before falling back to all measurements, batch tag loading for Command::List (skipping tag queries in text mode), check contains_batch/cross-workspace locations only on empty filtered results, reuse prepared statements in check_all/delete/tag/untag while dropping the redundant manual tag delete under ON DELETE CASCADE, and fix run_memory.rs to seed in one transaction and benchmark with inspect().
+'''
+
+[[item]]
+id = "chrysopoet/ledgerbook/query-bounds-snapshots-and-scan-diagnostics"
+horizon = "next"
+title = "Enforce explicit query/memory bounds, read-snapshot isolation, and scan diagnostics"
+after = ["chrysopoet/ledgerbook/sqlite-concurrency-and-permissions", "chrysopoet/ledgerbook/sqlite-indexes-and-query-pushdown"]
+adr = ["chrysopoet/ledgerbook/bdbx", "chrysopoet/ledgerbook/j3at", "chrysopoet/ledgerbook/yufv"]
+delivers = ["chrysopoet/ledgerbook/fd5h/c3"]
+category = "reliability"
+impact = "medium"
+effort = "medium"
+evidence = "Multi-query CLI commands (status, overview, list, summary, report, compare) execute separate SQL reads without a shared read-snapshot transaction, unbounded high-cardinality scans can grow memory without an explicit limit, and --selection diagnostics do not report scan counts or truncation reasons."
+acceptance = "Concurrency tests confirm multi-query read commands see one consistent snapshot while concurrent writers insert or delete runs; high-cardinality/oversized query tests verify explicit memory/row bounds fail or truncate loudly with an actionable hint; text and JSON diagnostics surface scanned vs matched counts and truncation state consistently."
+design = '''
+Borrow VictoriaMetrics' operational guardrails for embedded CLI/store use: wrap multi-query read workflows on inspect() stores in a single BEGIN DEFERRED read transaction so concurrent writers cannot produce torn cross-query views; enforce explicit streaming and configurable row/memory bounds across scan paths (SummaryScan, list, report, overview) so oversized queries fail or truncate visibly instead of growing RSS silently; extend --selection and query diagnostics with scanned vs matched row counts, active batch/tag filters, and truncation notices in both text and JSON output.
+'''
+
+[[item]]
+id = "chrysopoet/ledgerbook/sqlite-schema-v3-restructure-and-migration"
+horizon = "next"
+title = "Restructure SQLite tables into schema v3 with built-in transactional v2->v3 migration"
+after = ["chrysopoet/ledgerbook/sqlite-indexes-and-query-pushdown"]
+adr = ["chrysopoet/ledgerbook/bdbx", "chrysopoet/ledgerbook/tgwx", "chrysopoet/ledgerbook/yufv"]
+delivers = ["chrysopoet/ledgerbook/fd5h/c4"]
+category = "efficiency"
+impact = "high"
+effort = "large"
+evidence = "Schema v2 stores all run data in one wide runs table, so large specs repeat identical JSON conditions per row, optional raw payloads create B-tree overflow pages on metadata/summary scans, and batch_counts/contains_batch/reserve_batch rely on json_extract and json_each scans across runs; inspect() also refuses older schemas with no explicit upgrade command."
+acceptance = "Post-v2 benchmarks justify schema v3 and a single schema v3 ADR is recorded; disposable v2 recovery tests verify atomic v2->v3 upgrade, rollback on simulated mid-migration failure, preserved runs.id and sqlite_sequence, and bit-for-bit run/tag/batch parity; ledgerbook-testkit and property tests verify derived condition_entries and batches match full recomputation across insert/delete/rm; EXPLAIN QUERY PLAN confirms index-backed condition filters, O(batches) metadata lookups, and no raw reads on non-raw scans; benchmarks show reduced DB size, page reads, RSS, and latency."
+design = '''
+Gate implementation on post-v2 Ledgerbook benchmarks (20k-200k runs, with and without bulky raw payloads) under crates/ledgerbook-sqlite/measurements/memory and record one unified schema v3 ADR if benchmarks justify migration. Restructure single-file SQLite into narrow authoritative source tables plus atomically maintained, 100%-rebuildable derived tables: (1) condition_sets(id INTEGER PRIMARY KEY, json TEXT UNIQUE NOT NULL) to intern repeated canonical condition objects once (VictoriaMetrics TSID concept); (2) narrow runs(id INTEGER PRIMARY KEY AUTOINCREMENT, measurement TEXT NOT NULL, grp TEXT, batch_id TEXT, recorded_at_ms INTEGER NOT NULL, failed INTEGER NOT NULL, condition_set_id INTEGER NOT NULL REFERENCES condition_sets(id), observations TEXT NOT NULL) promoting batch_id and failed (0/1) to eliminate json_extract/json_each from hot queries; (3) sparse run_raw(run_id INTEGER PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, raw TEXT NOT NULL) with narrow SqliteStore projections so metadata/summary/non-raw scans never read raw or unused observations; (4) WITHOUT ROWID for tags(run_id, tag) and reserved_batches(id); (5) derived condition_entries(key, value, condition_set_id) WITHOUT ROWID inverted index (IndexDB concept) for O(matching condition sets) multi-condition filters; and (6) derived batches(batch_id, measurement, first_ms, last_ms, run_count, failed_count) WITHOUT ROWID summary table (metaindex concept) for O(batches) status, --batch last, contains_batch, batch_counts, and measurement list --compact. Implement one built-in transactional v2->v3 upgrade (no external script) inside BEGIN IMMEDIATE ... COMMIT that preserves exact runs.id values and sqlite_sequence, verifies row/tag/batch parity before swapping tables and bumping PRAGMA user_version = 3, cleans up orphaned condition_sets on delete/rm, and exposes an explicit ledgerbook migrate command (--dry-run plus 0o600 pre-migration backup snapshot) referenced by inspect() when opening an unmigrated v2 store (keeping no permanent parallel v2 query path).
+'''
+
+[[item]]
+id = "chrysopoet/ledgerbook/runner-service-and-spec-correctness"
+horizon = "next"
+title = "Fix runner service, setup, lines, digest, and copy-gate reliability bugs"
+adr = ["chrysopoet/ledgerbook/23x5", "chrysopoet/ledgerbook/dz8c", "chrysopoet/ledgerbook/uehp"]
+delivers = ["chrysopoet/ledgerbook/fd5h/c5"]
+category = "reliability"
+impact = "high"
+effort = "medium"
+evidence = "Runner::start passes an empty Cell to env_for for setup (crashing specs with parameterized [env] after spec check passes); Runner::run_cells ignores Bring::Down for output = \"lines\" with cell-lifetime services and never re-checks service.state() between repeats; unvalidated command JSON aborts the whole batch in record(); digests reads whole files into RAM; Runner::copies opens Gate before worker threads reach wait()."
+acceptance = "Unit and runner tests cover setup + parameterized [env], cell-lifetime service failure and mid-cell crash with output = \"lines\" and standard runs, invalid command JSON recording completed = false without aborting the batch, streaming digests, two-phase Gate rendezvous, cleanup after interrupt, conditions_from unescaping, and LineReader oversized single-chunk lines."
+design = '''
+Pass only fixed [env] entries to setup (or reject parameterized [env] with setup in Spec::parse); wire Bring::Down into Runner::lines and re-check cell-lifetime service.state() before each warm-up and repeat; run RunData::validate() inside read_output so malformed command JSON or duplicate copy observations record completed = false instead of aborting the batch; stream digests with File -> Sha256 in constant memory; make Gate a two-phase rendezvous; guarantee cleanup runs on interrupt/error after prepare and check interrupted during Runner::start and git discovery; unescape doubled braces in conditions_from and close remaining condition name-clash checks (digests, cell.conditions, spec_sha256); align Spec::has_command() with mixed [[cell]] commands; bound LineReader::feed before extending partial (zero-copy for contiguous lines); cache per-cell command/env/body_file across repeats; capture stderr in machine_details, support Linux aarch64 CPU detection, and combine macOS sysctl calls.
+'''
+
+[[item]]
+id = "chrysopoet/ledgerbook/http-client-timing-and-streaming"
+horizon = "next"
+title = "Reuse ureq::Agent outside timed windows and stream-drain HTTP response bodies"
+adr = ["chrysopoet/ledgerbook/23x5"]
+delivers = ["chrysopoet/ledgerbook/fd5h/c6"]
+category = "efficiency"
+impact = "medium"
+effort = "small"
+evidence = "crates/ledgerbook-http/src/lib.rs constructs a fresh ureq::Agent inside Instant::now() on every call (including 10 Hz readiness polling), buffers the full body with read_to_vec() (hitting ureq's 10 MiB limit just to discard it), flattens all errors to ErrorKind::Other, and cannot cancel long spec HTTP requests on Ctrl-C."
+acceptance = "ledgerbook-http tests pass including draining a >10 MiB response without error or proportional heap growth, preserving ErrorKind on timeout/refused connections, explicit redirect behavior, and verified post-quantum TLS key exchange."
+design = '''
+Hold a reusable ureq::Agent (with explicit redirect handling and deliberate pooling behavior for probes vs timed requests), start Instant::now() immediately before sending the request, drain response bodies with io::copy(..., &mut io::sink()) in constant memory without the 10 MiB cap, preserve io::ErrorKind (TimedOut, ConnectionRefused, etc.) in to_io, and check/honor interrupt cancellation on long spec HTTP requests.
+'''
+
+[[item]]
+id = "chrysopoet/ledgerbook/background-jobs-reliability"
+horizon = "next"
+title = "Close background job handoff, log-flush, entropy, tail, and listing bugs"
+adr = ["chrysopoet/ledgerbook/yufv", "chrysopoet/ledgerbook/tgwx"]
+delivers = ["chrysopoet/ledgerbook/fd5h/c7"]
+category = "reliability"
+impact = "high"
+effort = "medium"
+evidence = "jobs::metadata checks .live before .launch (false interrupted race during handoff); main.rs writes .done before flushing final output to the job log; jobs::start leaves phantom interrupted records and an unkilled child on handoff timeout and omits 0o600 permissions; jobs::new_batch entropy does not reach the top 16 bits used by batch_candidate; jobs::tail checks starts_with on content and can split UTF-8; jobs::list reads and locks every historical job before truncating to 10."
+acceptance = "Tests verify lifecycle lock ordering, flushed log visibility before .done, failed/timed-out launch cleanup, distinct sub-millisecond batch suffixes, tail handling of repeated lines and multibyte UTF-8 at the 8 KiB boundary, cell names starting with '-', and O(limit) lock/file reads in jobs::list."
+design = '''
+Check locks in strict lifecycle order (launch -> live -> done) in jobs::metadata and align output::job_line with job.state; flush final stdout/stderr before worker.finish() and preserve original Result errors; reap/terminate timed-out children and clean up unpublished job records on failed launch; set 0o600 permissions on job logs and metadata on Unix and clean up .pending files on publish failure; pass --cell={name} to workers; mix nanos and pid with a 64-bit finalizer in jobs::new_batch so bits 48..63 vary across sub-ms launches; fix jobs::tail offset check, UTF-8 continuation skipping, and SeekFrom::End; defer .live/.launch/.done/.batch I/O in jobs::list until after truncate(limit).
+'''
+
+[[item]]
+id = "chrysopoet/ledgerbook/stats-correctness-and-hot-paths"
+horizon = "next"
+title = "Fix statistical edge cases and optimize report, summary, rank, and pairing hot paths"
+adr = ["chrysopoet/ledgerbook/j3at", "chrysopoet/ledgerbook/yufv", "chrysopoet/ledgerbook/2etn", "chrysopoet/ledgerbook/3e7w", "chrysopoet/ledgerbook/q367", "chrysopoet/ledgerbook/zptg"]
+delivers = ["chrysopoet/ledgerbook/fd5h/c8"]
+category = "reliability"
+impact = "high"
+effort = "medium"
+evidence = "workflow::report() bypasses compare_numbers() (allowing mixed units/directions and inf percentages); check_median_at_most() accepts NaN bounds and mixed units; prompt::reconcile() accepts non-zero reported totals when expected == 0; unit::convert() overflows early on value * from / to; compare_flags() lacks a total == 0 guard; workflow::report()+drift() is O(G*N) with per-pair String formatting and duplicate compare_groups; summarise_all scans K+1 times; check_one_value is O(N^2); rank_test_within and signed_rank_p do unnecessary DP work."
+acceptance = "Unit tests verify mixed-unit refusal in report() and check_median_at_most(), NaN/zero/overflow edge cases, prompt::reconcile(0, ...) mismatch detection, exact numerical agreement on rank_test_within/signed_rank_p/fisher_exact before and after optimization, and reduced signed-rank/report time in Ledgerbook measurements."
+design = '''
+Route workflow::report() through summary::compare_numbers() and guard percent.is_finite() in report() and drift(); validate finite bounds and uniform units across numeric groups in check_median_at_most(); treat step totals as Some(0) when expected == 0 in prompt::reconcile(); compute value * (from / to) in unit::convert(); guard total == 0 in compare_flags() and NaN/negative tolerance in not_worse_within(); detect mixed kinds eagerly in Figures::record; make workflow::report()+drift(), summarise_all(), and pairing::analyse() single-pass and eliminate duplicate compare_groups in report --selection; make check_one_value O(N log D); tighten rank_test_within and signed_rank_p DP bounds, short-circuit observed == mean, flatten DP tables, and remove inner-loop branching; replace fisher_exact's O(N) Vec with an O(1)-memory recurrence; eliminate per-row String clones in SummaryScan::add and overview::describe and O(O^2*C) scans in combined_numbers.
+'''
+
+[[item]]
+id = "chrysopoet/ledgerbook/agent-schema-and-diagnostics"
+horizon = "next"
+title = "Align ledgerbook schema with behavior and make spec, runner, and CLI errors actionable"
+adr = ["chrysopoet/ledgerbook/bdbx", "chrysopoet/ledgerbook/dz8c", "chrysopoet/ledgerbook/j3at", "chrysopoet/ledgerbook/yufv", "chrysopoet/ledgerbook/3e7w"]
+delivers = ["chrysopoet/ledgerbook/fd5h/c9"]
+category = "usability"
+impact = "high"
+effort = "medium"
+evidence = "schema.rs contradicts status ordering/limit, references stale 'passed', leaves literal MAX_NAME_LEN and missing minItems/required/enum constraints; spec validation fails on first error without field paths or valid-value suggestions; bring_up drops readiness probe status/errors and service stderr; pairing::analyse returns String errors that collapse into code='usage' without known lists; CliError::Io always prints 'could not read input:'."
+acceptance = "Schema snapshot and property tests validate every corrected constraint and required/enum field; CLI tests verify multi-error spec reporting with field paths, typed error codes and known lists on compare --pair-by, readiness probe failure diagnostics, and accurate error.recovery hints."
+design = '''
+Fix all ledgerbook schema and input_schema inaccuracies (status ordering/limit, completed vs passed, 128-char limit, observations minItems=1, required recovery/execution/tags/progress_tail, closed enums on selection.decisions, dead 'dir' arg, 'none' output description, redaction disclosure). Collect all spec validation errors with field paths and valid parameter/observation lists, fix misleading NameClash text, reject {placeholder} in literal URLs, and deserialize [http] directly to retain TOML line/column info. Surface last readiness probe error/HTTP status and bounded service stderr tail in Runner::bring_up, include cell group names and warm-up failure status in progress lines, emit progress during setup/digests/bring_up, and distinguish empty vs non-JSON stdout. Replace String errors in pairing::analyse/signed_rank_p with typed variants, implement Display/Error on phases::Refusal, include group/unit/kind/field context in SummaryError, ValidationError, and ledgerbook-json, fix CliError::Io messages, and provide per-code JSON error.recovery hints.
+'''
+
+[[item]]
+id = "chrysopoet/ledgerbook/cli-ergonomics-and-output-hygiene"
+horizon = "next"
+title = "Fix CLI flag bugs, repeatable summary filters, and text/JSON output parity"
+adr = ["chrysopoet/ledgerbook/j3at", "chrysopoet/ledgerbook/yufv", "chrysopoet/ledgerbook/2etn"]
+delivers = ["chrysopoet/ledgerbook/fd5h/c10"]
+category = "usability"
+impact = "high"
+effort = "medium"
+evidence = "parse_bound rejects real units like passes/hour, tok/s, and % while accepting '1e'; compare advertises --group then rejects it; real result checks chain 3-5 summary calls because --require-median-at-most and --group are single-valued; text output leaks Rust Debug/JSON syntax in mutation --dry-run, selection, spec check, and verdict and labels arbitrary flag observations as completed=X/Y."
+acceptance = "CLI tests verify parse_bound with passes/hour, tok/s, %, and 1e rejection; compare --help omits --group; summary accepts repeatable --require-median-at-most and --group in one invocation; record fails on bad input without creating a DB file; Markdown/text outputs contain no raw Debug/JSON leakage and pass snapshot/parity checks."
+design = '''
+Fix parse_bound to parse numeric prefixes cleanly and accept non-alphabetic units (passes/hour, tok/s, %); remove --group from compare's clap definition; make --require-median-at-most and --group repeatable on summary; validate record input and flags before opening/creating a store; format human text cleanly without raw Debug/JSON in mutation --dry-run, selection, spec check, and verdict; escape Markdown cells in numeric report --markdown; use neutral true/total labels for non-completed flag observations; fix tied-median wording in output.rs; add status truncation notice/flag and rm/tag --batch cross-workspace hints; fix missing-db error code in mutation.rs and write_out non-pipe exit code; avoid building schema::document() twice and stream JSON directly to stdout without eagerly building unused text/JSON representations.
+'''
+
+[[item]]
+id = "chrysopoet/ledgerbook/dev-deps-ci-and-test-hygiene"
+horizon = "next"
+title = "Cut jsonschema dev-dependency bloat, align CI with workspace deps, and harden tests"
+adr = ["chrysopoet/ledgerbook/bdbx", "chrysopoet/ledgerbook/yufv"]
+delivers = ["chrysopoet/ledgerbook/fd5h/c11"]
+category = "efficiency"
+impact = "medium"
+effort = "small"
+evidence = "jsonschema = \"0.64\" default features pull reqwest, tokio, hyper, ring, icu_*, and wasm-bindgen into offline schema tests (compiling both ring and aws-lc-sys); .github/workflows/ci.yml clones 3 sibling repos ignored by pinned Git tags and lacks build caching; workflow.rs enumerates 40,320 permutations; 18 tests leak manual temp_dir() files and WAL sidecars."
+acceptance = "cargo tree --edges dev no longer includes reqwest, tokio, hyper, or ring; cargo test passes cleanly with no leftover ledgerbook-* files in temp_dir(); CI workflow matches Cargo.toml resolution and caches target artifacts."
+design = '''
+Move jsonschema to [workspace.dependencies] with default-features = false (keeping only offline validation features) across ledgerbook-cli, ledgerbook-json, and ledgerbook-spec; align .github/workflows/ci.yml checkouts with Cargo.toml (either remove unused sibling clones or explicitly activate patch config when testing siblings) and add Rust build caching; replace the 8! = 40,320 permutation test in workflow.rs with the equivalent C(8,4) = 70 splits; migrate the 18 manual std::env::temp_dir() tests to tempfile.
+'''
+
+[[item]]
+id = "chrysopoet/ledgerbook/restructure-core-and-sqlite-types"
+horizon = "next"
+title = "Restructure core analytics modules and separate read-only vs writable SqliteStore types"
+adr = ["chrysopoet/ledgerbook/bdbx", "chrysopoet/ledgerbook/j3at"]
+delivers = ["chrysopoet/ledgerbook/fd5h/c12"]
+category = "architecture"
+impact = "high"
+effort = "medium"
+evidence = "crates/ledgerbook/src/summary.rs is 2,231 lines mixing math, streaming aggregation, and CLI checks; failed(run) is duplicated across 5 Rust files plus SQL and group_key fallback across 3 files; SqliteStore::inspect() returns mutable SqliteStore so write calls fail only at runtime; ledgerbook-cli duplicates workroom path assembly because workspace.rs has no read-only locator."
+acceptance = "All existing crate dependency rules in crates/ledgerbook-cli/tests/architecture.rs and public API tests pass; no duplicate failed(run) or group_key implementations remain across crates; calling insert/delete/tag on an inspect() handle is rejected at compile time; inspection_file performs one workroom lookup."
+design = '''
+Split ledgerbook::summary into internal modules (stats, aggregate, checks) while keeping public re-exports intact and sharing pure statistical helpers with pairing; centralize Run::is_failed() and Run::group_key() on ledgerbook::domain::Run; split SqliteStore into distinct read-only (InspectStore or SqliteStore<ReadOnly>) and read-write handles so write methods cannot be called on inspected stores at compile time; add a side-effect-free locate_existing_store() helper in ledgerbook-sqlite::workspace to remove triple workroom lookups in ledgerbook-cli.
+'''
+
+[[item]]
+id = "chrysopoet/ledgerbook/restructure-spec-and-runner-modules"
+horizon = "next"
+title = "Decompose monolithic ledgerbook-spec and ledgerbook-runner crates into stage-oriented modules"
+adr = ["chrysopoet/ledgerbook/23x5", "chrysopoet/ledgerbook/dz8c"]
+delivers = ["chrysopoet/ledgerbook/fd5h/c13"]
+category = "architecture"
+impact = "high"
+effort = "medium"
+evidence = "crates/ledgerbook-runner/src/lib.rs (5,043 lines) and crates/ledgerbook-spec/src/lib.rs (3,401 lines) combine unrelated stages and 4,547 lines of inline tests in two files; duplicated Order::Cells vs non-Cells loops caused the output='lines' + Bring::Down bug, helpers take 8-9 arguments, and handwritten schema() drifts from Spec::parse."
+acceptance = "Both crates compile with identical public APIs and pass all architecture, property, and runner tests; no single source file exceeds ~800 production lines; Order::Cells and interleaved/shuffled share one execution core and schema/parser validation constants have one source of truth."
+design = '''
+Split ledgerbook-spec into raw (direct typed TOML including [http] to preserve spans), template, validate (multi-error collector with a single condition-ownership table), grid, observe, and schema (sharing constants/enums with validate). Split ledgerbook-runner into catalog, hooks (start/setup/prepare/cleanup/git/digests), service, copies, lines, assemble (with a CellPlan/RunContext struct replacing 8-9 arg helpers and precomputing per-cell argv/env/body once), and a unified order execution loop; move large inline test blocks to module/integration test files while preserving the architecture.rs crate graph.
+'''
+
+[[item]]
+id = "chrysopoet/ledgerbook/restructure-cli-dispatch-render-and-tests"
+horizon = "next"
+title = "Split ledgerbook-cli command dispatch, lazy format renderers, and monolithic integration tests"
+adr = ["chrysopoet/ledgerbook/yufv", "chrysopoet/ledgerbook/j3at"]
+delivers = ["chrysopoet/ledgerbook/fd5h/c14"]
+category = "architecture"
+impact = "high"
+effort = "medium"
+evidence = "crates/ledgerbook-cli/src/main.rs has a 450-line run() match, output.rs (1,038 lines) eagerly builds both text and JSON for every command, schema.rs duplicates clap/verdict metadata and drifts, and crates/ledgerbook-cli/tests/cli.rs is a single 5,134-line file with 127 subprocess tests."
+acceptance = "All CLI, schema snapshot, documentation, process-group, and architecture tests pass; JSON commands never allocate formatted text output (and vice versa); schema tests verify zero drift against clap and verdict enums; per-command test targets run independently in parallel."
+design = '''
+Split command handlers into cmd/{spec,query,record,status,mutate}.rs sharing a QueryContext for store opening, batch resolution, and empty-result explanation; replace eager Answer { text, json } with typed command results and lazy render/{text,json,markdown}.rs writers streaming JSON directly to stdout; derive schema.rs command flags and closed enum lists from clap and shared enum tables; split tests/cli.rs into per-command integration test targets (spec, compare, summary, jobs, mutation, store) sharing a small common/mod.rs helper for parallel compilation and faster targeted runs.
 '''
 
 # ---- later
-
-[[item]]
-id = "chrysopoet/ledgerbook/record-reads-lines"
-horizon = "later"
-title = "`record` reads JSON Lines"
-adr = ["chrysopoet/ledgerbook/dz8c"]
-design = '''
-`record` could read many runs as JSON Lines, as a spec with `output = "lines"` does. It fits ADR dz8c; it is built when a result already in hand needs it.
-'''
-
-[[item]]
-id = "chrysopoet/ledgerbook/graceful-stop-windows"
-horizon = "later"
-title = "A graceful stop on Windows"
-adr = ["chrysopoet/ledgerbook/23x5"]
-design = '''
-The job is terminated at once on Windows. A graceful stop is not built.
-
-Windows Crosscheck at Chrysopoet b8e1683 compiled a disposable windows-sys 0.61.2 probe. Under crosscheck-wine:5, GetConsoleProcessList reported zero and AllocConsole failed with error 5. GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, child PID) returned zero for a CREATE_NEW_PROCESS_GROUP child after handler readiness. This environment cannot verify delivery. Test targeted delivery and timeout cleanup with a shared Windows console before changing Sequester service stop. Preserve job termination for detached or unresponsive services.
-'''
