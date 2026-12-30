@@ -399,18 +399,41 @@ impl From<MeasurementFilter> for FilterArgs {
     }
 }
 
+struct ActiveWorker {
+    worker: jobs::Worker,
+    _hold: Option<FsHold>,
+}
+
 fn main() -> ExitCode {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(error) => return parse_failure(error, wants_json(std::env::args_os())),
     };
     let as_json = cli.json;
-    match run(cli) {
-        Ok(answer) => write_out(&if as_json {
-            output::json_text(&answer.json)
-        } else {
-            answer.text
-        }),
+    let mut active_worker: Option<ActiveWorker> = None;
+    match run(cli, &mut active_worker) {
+        Ok(answer) => {
+            let text = if as_json {
+                output::json_text(&answer.json)
+            } else {
+                answer.text
+            };
+            let code = write_out_code(&text);
+            let _ = io::stderr().flush();
+            if let Some(active) = active_worker {
+                if let Err(error) = active.worker.finish(code) {
+                    let _ = writeln!(
+                        io::stderr(),
+                        "ledgerbook: could not publish job completion: {error}"
+                    );
+                    let _ = io::stderr().flush();
+                    if code == 0 {
+                        return ExitCode::from(1);
+                    }
+                }
+            }
+            ExitCode::from(code)
+        }
         Err(error) => {
             // A required verdict or summary that did not hold still has its answer to show (ADR j3at).
             let unmet_answer = match &error {
@@ -424,32 +447,52 @@ fn main() -> ExitCode {
                 } else {
                     answer.text.clone()
                 };
-                if write_out(&shown) != ExitCode::SUCCESS {
-                    return ExitCode::from(EXIT_OUTPUT_CLOSED);
+                let code = write_out_code(&shown);
+                if code != 0 {
+                    let _ = io::stderr().flush();
+                    if let Some(active) = active_worker {
+                        let _ = active.worker.finish(code);
+                    }
+                    return ExitCode::from(code);
                 }
             }
             report(&error, as_json);
-            ExitCode::from(error.exit_code())
+            let _ = io::stdout().flush();
+            let _ = io::stderr().flush();
+            let code = error.exit_code();
+            if let Some(active) = active_worker {
+                if let Err(finish_err) = active.worker.finish(code) {
+                    let _ = writeln!(
+                        io::stderr(),
+                        "ledgerbook: could not publish job completion: {finish_err}"
+                    );
+                    let _ = io::stderr().flush();
+                }
+            }
+            ExitCode::from(code)
+        }
+    }
+}
+
+/// Writes the result and returns the process exit code (0, 141 on broken pipe, or 1 on write error).
+fn write_out_code(text: &str) -> u8 {
+    let mut out = io::stdout().lock();
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Ok(()) => 0,
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => EXIT_OUTPUT_CLOSED,
+        Err(error) => {
+            let _ = writeln!(
+                io::stderr(),
+                "ledgerbook: could not write the result: {error}"
+            );
+            1
         }
     }
 }
 
 /// Writes the result. A closed output, as when piped into `head`, is exit code 141, not a crash.
 fn write_out(text: &str) -> ExitCode {
-    let mut out = io::stdout().lock();
-    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {
-            ExitCode::from(EXIT_OUTPUT_CLOSED)
-        }
-        Err(error) => {
-            let _ = writeln!(
-                io::stderr(),
-                "ledgerbook: could not write the result: {error}"
-            );
-            ExitCode::from(1)
-        }
-    }
+    ExitCode::from(write_out_code(text))
 }
 
 /// One line on standard error: `ledgerbook: <message>`, or a JSON object with the error's code.
@@ -546,7 +589,7 @@ fn usage_message(rendered: &str) -> String {
     format!("{message}; see --help")
 }
 
-fn run(cli: Cli) -> Result<Answer, CliError> {
+fn run(cli: Cli, active_worker: &mut Option<ActiveWorker>) -> Result<Answer, CliError> {
     let Cli {
         db,
         command,
@@ -595,7 +638,9 @@ fn run(cli: Cli) -> Result<Answer, CliError> {
         Ok(SqliteStore::open(&file)?)
     };
     match command {
-        Command::Spec { action } => spec_command(action, db.as_deref(), machine_output),
+        Command::Spec { action } => {
+            spec_command(action, db.as_deref(), machine_output, active_worker)
+        }
         Command::Migrate { dry_run, backup } => {
             let (file, held) = inspection_file(db.as_deref())?;
             *hold.borrow_mut() = held;
@@ -1384,6 +1429,7 @@ fn spec_command(
     action: SpecAction,
     db: Option<&Path>,
     machine_output: bool,
+    active_worker: &mut Option<ActiveWorker>,
 ) -> Result<Answer, CliError> {
     match action {
         SpecAction::Check { file, cell } => {
@@ -1428,71 +1474,72 @@ fn spec_command(
             let (spec, text) = load_spec(&file)?;
             // A name no cell has is refused before the batch is announced.
             spec.cells_named(&cell)?;
-            let (path, _hold) = store_file(db.map(Path::to_path_buf))?;
+            let (path, hold) = store_file(db.map(Path::to_path_buf))?;
             let mut store = SqliteStore::open(&path)?;
             let revision = sha256_hex(text.as_bytes());
-            let worker = worker_id
-                .as_deref()
-                .map(|id| jobs::Worker::acquire(id, &path, &file, &cell, &revision, db.is_none()))
-                .transpose()?;
-            let result = (|| -> Result<Answer, CliError> {
-                // The clock is read once here, so a clock that cannot be read is reported, not hidden.
-                now_ms()?;
-                let clock = || now_ms().unwrap_or_default();
-                let interrupted = interrupt_flag();
-                let program = measurement_system(interrupted.clone());
-                let is_interrupted = || interrupted.load(Ordering::SeqCst);
-                let mut machine = machine_conditions();
-                machine.extend(machine_details(&program));
-                let started = now_ms()?;
-                let candidate = jobs::new_batch(started);
-                let batch = store.reserve_batch(started, &candidate)?;
-                let seed = candidate.seed;
-                let spec_dir = fs::canonicalize(&file)
-                    .ok()
-                    .and_then(|path| path.parent().map(Path::to_path_buf));
-                let http = ledgerbook_http::Client::new();
-                let runner = Runner {
-                    program: &program,
-                    clock: &clock,
-                    machine,
-                    spec_sha256: revision,
-                    http: &http,
-                    poll: READY_POLL,
-                    interrupted: &is_interrupted,
-                    batch: batch.clone(),
-                    seed,
-                    spec_dir,
-                };
-                if !machine_output {
-                    eprintln!("batch {batch}");
-                }
-                if let Some(worker) = &worker {
-                    worker.batch(&batch)?;
-                }
-                let mut progress = std::collections::VecDeque::new();
-                let recorded = runner
-                    .run_cells(&spec, &cell, &mut store, &mut |line| {
-                        if machine_output {
-                            if progress.len() == 16 {
-                                progress.pop_front();
-                            }
-                            progress.push_back(line.chars().take(1024).collect::<String>());
-                        } else {
-                            eprintln!("{line}");
-                        }
-                    })
-                    .map_err(runner_error)?;
-                let mut result = output::spec_run(&recorded, &batch);
-                if machine_output {
-                    result.json["progress_tail"] = serde_json::json!(progress);
-                }
-                Ok(result)
-            })();
-            if let Some(worker) = worker {
-                worker.finish(result.as_ref().err().map_or(0, CliError::exit_code))?;
+            let _local_hold = if let Some(id) = worker_id.as_deref() {
+                let acquired =
+                    jobs::Worker::acquire(id, &path, &file, &cell, &revision, db.is_none())?;
+                *active_worker = Some(ActiveWorker {
+                    worker: acquired,
+                    _hold: hold,
+                });
+                None
+            } else {
+                hold
+            };
+            // The clock is read once here, so a clock that cannot be read is reported, not hidden.
+            now_ms()?;
+            let clock = || now_ms().unwrap_or_default();
+            let interrupted = interrupt_flag();
+            let program = measurement_system(interrupted.clone());
+            let is_interrupted = || interrupted.load(Ordering::SeqCst);
+            let mut machine = machine_conditions();
+            machine.extend(machine_details(&program));
+            let started = now_ms()?;
+            let candidate = jobs::new_batch(started);
+            let batch = store.reserve_batch(started, &candidate)?;
+            let seed = candidate.seed;
+            let spec_dir = fs::canonicalize(&file)
+                .ok()
+                .and_then(|path| path.parent().map(Path::to_path_buf));
+            let http = ledgerbook_http::Client::new();
+            let runner = Runner {
+                program: &program,
+                clock: &clock,
+                machine,
+                spec_sha256: revision,
+                http: &http,
+                poll: READY_POLL,
+                interrupted: &is_interrupted,
+                batch: batch.clone(),
+                seed,
+                spec_dir,
+            };
+            if !machine_output {
+                eprintln!("batch {batch}");
             }
-            result
+            if let Some(active) = active_worker.as_ref() {
+                active.worker.batch(&batch)?;
+            }
+            let mut progress = std::collections::VecDeque::new();
+            let recorded = runner
+                .run_cells(&spec, &cell, &mut store, &mut |line| {
+                    if machine_output {
+                        if progress.len() == 16 {
+                            progress.pop_front();
+                        }
+                        progress.push_back(line.chars().take(1024).collect::<String>());
+                    } else {
+                        eprintln!("{line}");
+                    }
+                })
+                .map_err(runner_error)?;
+            let mut result = output::spec_run(&recorded, &batch);
+            if machine_output {
+                result.json["progress_tail"] = serde_json::json!(progress);
+            }
+            Ok(result)
         }
     }
 }

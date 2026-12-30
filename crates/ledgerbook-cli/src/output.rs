@@ -969,9 +969,9 @@ pub fn jobs(jobs: &[crate::jobs::Job]) -> Answer {
 }
 
 fn job_line(job: &crate::jobs::Job) -> String {
-    let state = match job.exit {
-        None => job.state.to_string(),
-        Some(code) => format!("finished, exit {code}"),
+    let state = match (job.state, job.exit) {
+        ("finished", Some(code)) => format!("finished, exit {code}"),
+        (state, _) => state.to_string(),
     };
     let runs = match (job.completed, job.not_completed) {
         (Some(completed), Some(not_completed)) => {

@@ -3816,6 +3816,74 @@ fn a_background_run_is_followed_with_status_until_it_ends() {
     assert_eq!(code(&both), Some(2), "--all names no job");
     let unknown = store.run(&["--json", "status", "no-such-job"], "");
     assert_eq!(code(&unknown), Some(2));
+
+    // Final output is flushed to the job log before `.done` is published.
+    let log_text = std::fs::read_to_string(job["log"].as_str().unwrap()).unwrap();
+    assert!(
+        log_text.contains("recorded 4 runs:"),
+        "expected flushed final summary in job log once finished: {log_text}"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let log_mode = std::fs::metadata(job["log"].as_str().unwrap())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(log_mode, 0o600, "job log should be mode 0o600");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn background_run_accepts_cell_name_starting_with_dash() {
+    let dir = spec_dir("bg-dash-cell");
+    let store = Store::in_dir(&dir);
+    let spec = dir.0.path().join("spec.toml");
+    std::fs::write(
+        &spec,
+        r#"spec = 1
+measurement = "dash-cells"
+command = ["sh", "-c", "true"]
+output = "none"
+repeat = 1
+timeout = "10s"
+
+[[cell]]
+name = "-fast"
+
+[[cell]]
+name = "slow"
+"#,
+    )
+    .unwrap();
+    let started = store.run(
+        &[
+            "--json",
+            "spec",
+            "run",
+            "--background",
+            "--cell=-fast",
+            spec.to_str().unwrap(),
+        ],
+        "",
+    );
+    assert_eq!(code(&started), Some(0), "{}", stderr(&started));
+    let id = json_of(&stdout(&started))["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let job = wait_for_job(&store, &id);
+    assert_eq!(job["exit"], 0, "{job}");
+    assert_eq!(job["completed"], 1, "{job}");
+    let listed = store.run(&["--json", "list", "--measurement", "dash-cells"], "");
+    let runs = json_of(&stdout(&listed))["runs"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0]["group"], "-fast");
 }
 
 // ---- ADR yufv: what a store holds, wrong names, and plain text ----

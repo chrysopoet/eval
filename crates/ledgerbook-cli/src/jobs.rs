@@ -5,7 +5,8 @@
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value as Json};
@@ -15,6 +16,9 @@ use crate::error::CliError;
 const HANDOFF: Duration = Duration::from_secs(15);
 const TAIL: u64 = 8192;
 
+#[cfg(test)]
+static METADATA_IO_COUNT: AtomicU64 = AtomicU64::new(0);
+
 /// Jobs belong to one canonical database, even when two databases share a folder.
 pub fn dir(store: &Path) -> PathBuf {
     let mut name = store.as_os_str().to_os_string();
@@ -23,6 +27,7 @@ pub fn dir(store: &Path) -> PathBuf {
 }
 
 /// A job as `status` shows it.
+#[derive(Debug)]
 pub struct Job {
     pub id: String,
     pub state: &'static str,
@@ -72,27 +77,73 @@ impl Job {
     }
 }
 
-/// A new batch (the core's rule), with entropy read from this process: the clock's nanoseconds and
-/// the process id, so two batches started in one millisecond differ.
+/// Splitmix64 finalizer so low-bit entropy (nanos, pid, counter) avalanches into bits 48..63.
+fn mix64(mut z: u64) -> u64 {
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// A new batch (the core's rule), with entropy read from this process: the clock's nanoseconds,
+/// the process id, and a per-process sequence counter mixed through a 64-bit finalizer so bits
+/// 48..63 vary across sub-millisecond launches.
 pub fn new_batch(now_ms: i64) -> ledgerbook::workflow::Batch {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.subsec_nanos());
-    let entropy = u64::from(nanos) ^ u64::from(std::process::id()).rotate_left(32);
-    ledgerbook::workflow::new_batch(now_ms, entropy)
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let raw = u64::from(nanos)
+        ^ u64::from(std::process::id()).rotate_left(32)
+        ^ seq.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    ledgerbook::workflow::new_batch(now_ms, mix64(raw))
+}
+
+fn create_private_dir(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        if !dir.exists() {
+            let mut builder = fs::DirBuilder::new();
+            builder.recursive(true).mode(0o700);
+            builder.create(dir)?;
+            return Ok(());
+        }
+    }
+    fs::create_dir_all(dir)
+}
+
+fn create_private_new(path: &Path) -> io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
 }
 
 fn publish(path: &Path, text: &str) -> io::Result<()> {
     let pending = path.with_added_extension("pending");
-    let mut file = fs::File::create_new(&pending)?;
-    file.write_all(text.as_bytes())?;
-    file.sync_all()?;
+    let mut file = create_private_new(&pending)?;
+    let written = file
+        .write_all(text.as_bytes())
+        .and_then(|()| file.sync_all());
     drop(file);
-    fs::rename(pending, path)
+    if let Err(error) = written {
+        let _ = fs::remove_file(&pending);
+        return Err(error);
+    }
+    if let Err(error) = fs::rename(&pending, path) {
+        let _ = fs::remove_file(&pending);
+        return Err(error);
+    }
+    Ok(())
 }
 
-fn pause(start: Instant) -> Result<(), CliError> {
-    if start.elapsed() >= HANDOFF {
+fn pause(start: Instant, handoff: Duration) -> Result<(), CliError> {
+    if start.elapsed() >= handoff {
         return Err(CliError::Io(io::Error::new(
             io::ErrorKind::TimedOut,
             "background job handoff expired",
@@ -100,6 +151,28 @@ fn pause(start: Instant) -> Result<(), CliError> {
     }
     std::thread::sleep(Duration::from_millis(10));
     Ok(())
+}
+
+fn terminate_and_reap(child: &mut Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Remove unpublished job metadata/handoff files so a failed launch never leaves a phantom
+/// `interrupted` record in `status`. Remove `.json` first while the caller holds `.launch`.
+fn cleanup_unpublished(record: &Path, launch: fs::File, remove_log: bool) {
+    let _ = fs::remove_file(record);
+    for ext in ["ready", "go", "live", "batch", "done"] {
+        let path = record.with_extension(ext);
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(path.with_added_extension("pending"));
+    }
+    let _ = fs::remove_file(record.with_added_extension("pending"));
+    if remove_log {
+        let _ = fs::remove_file(record.with_extension("log"));
+    }
+    drop(launch);
+    let _ = fs::remove_file(record.with_extension("launch"));
 }
 
 fn identity(store: &Path, spec: &Path, cells: &[String], hash: &str, workspace: bool) -> Json {
@@ -114,18 +187,40 @@ pub fn start(
     hash: &str,
     workspace: bool,
 ) -> Result<Job, CliError> {
+    let exe = std::env::current_exe()?;
+    start_with(store, spec, cells, hash, workspace, &exe, HANDOFF)
+}
+
+fn start_with(
+    store: &Path,
+    spec: &Path,
+    cells: &[String],
+    hash: &str,
+    workspace: bool,
+    exe: &Path,
+    handoff: Duration,
+) -> Result<Job, CliError> {
     let store = fs::canonicalize(store)?;
     let dir = dir(&store);
-    fs::create_dir_all(&dir).map_err(CliError::DataDir)?;
+    create_private_dir(&dir).map_err(CliError::DataDir)?;
     let started_ms = crate::now_ms()?;
     let id = format!("{}-{}", new_batch(started_ms).id, std::process::id());
     let record = dir.join(format!("{id}.json"));
-    let launch = fs::File::create_new(record.with_extension("launch"))?;
+    let launch = create_private_new(&record.with_extension("launch"))?;
     launch.lock()?;
     let log = record.with_extension("log");
-    let out = fs::File::create_new(&log)?;
-    let err = out.try_clone()?;
-    let spec = fs::canonicalize(spec)?;
+    let (out, err, spec) = match (|| -> Result<(fs::File, fs::File, PathBuf), CliError> {
+        let out = create_private_new(&log)?;
+        let err = out.try_clone()?;
+        let spec = fs::canonicalize(spec)?;
+        Ok((out, err, spec))
+    })() {
+        Ok(parts) => parts,
+        Err(error) => {
+            cleanup_unpublished(&record, launch, true);
+            return Err(error);
+        }
+    };
     let job = Job {
         id: id.clone(),
         state: "starting",
@@ -140,8 +235,13 @@ pub fn start(
     };
     let mut document = job.json();
     document["identity"] = identity(&store, &spec, cells, hash, workspace);
-    publish(&record, &document.to_string())?;
-    let mut command = Command::new(std::env::current_exe()?);
+    if let Err(error) = publish(&record, &document.to_string()) {
+        drop(out);
+        drop(err);
+        cleanup_unpublished(&record, launch, true);
+        return Err(error.into());
+    }
+    let mut command = Command::new(exe);
     if !workspace {
         command.arg("--db").arg(&store);
     }
@@ -149,7 +249,7 @@ pub fn start(
         .args(["spec", "run"])
         .arg(spec)
         .args(["--worker-id", &id])
-        .args(cells.iter().flat_map(|name| ["--cell", name.as_str()]))
+        .args(cells.iter().map(|name| format!("--cell={name}")))
         .stdin(Stdio::null())
         .stdout(out)
         .stderr(err);
@@ -158,26 +258,39 @@ pub fn start(
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    let mut child = command.spawn().map_err(|error| {
-        CliError::Io(io::Error::new(
-            error.kind(),
-            format!("job {id} failed to start: {error}"),
-        ))
-    })?;
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            cleanup_unpublished(&record, launch, true);
+            return Err(CliError::Io(io::Error::new(
+                error.kind(),
+                format!("job {id} failed to start: {error}"),
+            )));
+        }
+    };
     let started = Instant::now();
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return Err(CliError::Io(io::Error::other(format!(
-                "job {id} failed before handoff ({status}). See {}",
-                job.log.display()
-            ))));
+    let handoff_result = (|| -> Result<(), CliError> {
+        loop {
+            if let Some(status) = child.try_wait()? {
+                return Err(CliError::Io(io::Error::other(format!(
+                    "job {id} failed before handoff ({status}). See {}",
+                    job.log.display()
+                ))));
+            }
+            if record.with_extension("ready").try_exists()? {
+                break;
+            }
+            pause(started, handoff)?;
         }
-        if record.with_extension("ready").try_exists()? {
-            break;
-        }
-        pause(started)?;
+        publish(&record.with_extension("go"), "confirmed")?;
+        Ok(())
+    })();
+    if let Err(error) = handoff_result {
+        terminate_and_reap(&mut child);
+        let log_empty = fs::metadata(&job.log).is_ok_and(|meta| meta.len() == 0);
+        cleanup_unpublished(&record, launch, log_empty);
+        return Err(error);
     }
-    publish(&record.with_extension("go"), "confirmed")?;
     Ok(Job {
         state: "active",
         ..job
@@ -213,7 +326,7 @@ impl Worker {
                 "background spec, store or selection changed before handoff".into(),
             ));
         }
-        let live = fs::File::create_new(record.with_extension("live"))?;
+        let live = create_private_new(&record.with_extension("live"))?;
         live.lock()?;
         publish(
             &record.with_extension("ready"),
@@ -228,7 +341,7 @@ impl Worker {
                     "launcher left before confirming handoff".into(),
                 ));
             }
-            pause(started)?;
+            pause(started, HANDOFF)?;
         }
         Ok(Self {
             record,
@@ -263,27 +376,56 @@ fn valid_id(id: &str) -> bool {
 
 fn tail(path: &Path) -> Option<String> {
     let mut file = fs::File::open(path).ok()?;
-    let len = file.metadata().ok()?.len();
-    file.seek(SeekFrom::Start(len.saturating_sub(TAIL))).ok()?;
+    let offset = match file.seek(SeekFrom::End(-(TAIL as i64))) {
+        Ok(pos) => pos,
+        Err(_) => file.seek(SeekFrom::Start(0)).ok()?,
+    };
     let mut bytes = Vec::new();
     file.take(TAIL).read_to_end(&mut bytes).ok()?;
-    let text = String::from_utf8_lossy(&bytes);
-    let line = text.lines().rev().find(|line| !line.trim().is_empty())?;
-    Some(if len > TAIL && text.starts_with(line) {
+    let truncated_start = offset > 0;
+    let mut start = 0;
+    if truncated_start {
+        // Skip leading UTF-8 continuation bytes (10xxxxxx) if the seek landed inside a code point.
+        while start < bytes.len() && (bytes[start] & 0xC0) == 0x80 {
+            start += 1;
+        }
+    }
+    let text = String::from_utf8_lossy(&bytes[start..]);
+    let mut end = text.len();
+    let mut found: Option<(&str, usize)> = None;
+    for raw in text.rsplit('\n') {
+        let line_start = end - raw.len();
+        let line = raw.strip_suffix('\r').unwrap_or(raw);
+        if !line.trim().is_empty() {
+            found = Some((line, line_start));
+            break;
+        }
+        end = line_start.saturating_sub(1);
+    }
+    let (line, line_start) = found?;
+    Some(if truncated_start && line_start == 0 {
         format!("…{line}")
     } else {
         line.into()
     })
 }
 
+fn read_record_json(record: &Path) -> Json {
+    fs::read(record)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
 /// The jobs in `dir`, the newest first: at most `limit` of them, or every one.
+/// Lock, `.done`, `.batch`, and `.log` reads are deferred until after `truncate(limit)`.
 pub fn list(dir: &Path, limit: Option<usize>) -> Result<Vec<Job>, CliError> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e.into()),
     };
-    let mut jobs = Vec::new();
+    let mut headers: Vec<(i64, String, Json)> = Vec::new();
     for entry in entries {
         let path = entry?.path();
         if path.extension().is_some_and(|ext| ext == "json") {
@@ -292,36 +434,43 @@ pub fn list(dir: &Path, limit: Option<usize>) -> Result<Vec<Job>, CliError> {
                 .and_then(|s| s.to_str())
                 .filter(|s| valid_id(s))
             {
-                jobs.push(metadata(dir, id));
+                let value = read_record_json(&path);
+                let started_ms = value["started_ms"].as_i64().unwrap_or_default();
+                headers.push((started_ms, id.to_owned(), value));
             }
         }
     }
-    jobs.sort_by(|a, b| (b.started_ms, &b.id).cmp(&(a.started_ms, &a.id)));
-    jobs.truncate(limit.unwrap_or(usize::MAX));
-    for job in &mut jobs {
+    headers.sort_by(|a, b| (b.0, &b.1).cmp(&(a.0, &a.1)));
+    headers.truncate(limit.unwrap_or(usize::MAX));
+    let mut jobs = Vec::with_capacity(headers.len());
+    for (_, id, value) in headers {
+        let mut job = metadata_from_json(dir, &id, value);
         job.last = tail(&job.log);
+        jobs.push(job);
     }
     Ok(jobs)
 }
 
 /// The job `id` in `dir`, or [`CliError::NoSuchJob`].
 pub fn read(dir: &Path, id: &str) -> Result<Job, CliError> {
-    if !valid_id(id) || !dir.join(format!("{id}.json")).is_file() {
+    let record = dir.join(format!("{id}.json"));
+    if !valid_id(id) || !record.is_file() {
         return Err(CliError::NoSuchJob(id.into()));
     }
-    let mut job = metadata(dir, id);
+    let mut job = metadata_from_json(dir, id, read_record_json(&record));
     job.last = tail(&job.log);
     Ok(job)
 }
 
-fn metadata(dir: &Path, id: &str) -> Job {
+fn metadata_from_json(dir: &Path, id: &str, value: Json) -> Job {
+    #[cfg(test)]
+    METADATA_IO_COUNT.fetch_add(1, Ordering::Relaxed);
     let record = dir.join(format!("{id}.json"));
-    let value: Json = fs::read(&record)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    let live = locked(&record.with_extension("live"));
+    // Check lifecycle locks/markers in strict monotonic order: launch -> live -> done.
+    // A launcher holds .launch until the worker holds .live and .go exists, and the worker holds
+    // .live until .done is published, so reading in this order never observes a false gap.
     let launch = locked(&record.with_extension("launch"));
+    let live = locked(&record.with_extension("live"));
     let done = fs::read_to_string(record.with_extension("done"));
     let exit = done.as_ref().ok().and_then(|s| s.trim().parse::<u8>().ok());
     let valid = value["spec"].is_string() && value["started_ms"].is_i64();
@@ -329,7 +478,7 @@ fn metadata(dir: &Path, id: &str) -> Job {
         "unknown"
     } else if exit.is_some() {
         "finished"
-    } else if !matches!(done,Err(ref e) if e.kind()==io::ErrorKind::NotFound) {
+    } else if !matches!(done, Err(ref e) if e.kind() == io::ErrorKind::NotFound) {
         "unknown"
     } else {
         match (live, launch) {
@@ -490,5 +639,143 @@ mod tests {
             ids(list(dir.path(), Some(2)).unwrap()),
             ["20261208T090000-cccc-3", "20261207T120000-bbbb-2"]
         );
+    }
+
+    #[test]
+    fn sub_millisecond_batches_vary_across_top_suffix_bits() {
+        let now_ms = 1_796_571_012_000;
+        let ids: std::collections::BTreeSet<String> =
+            (0..32).map(|_| new_batch(now_ms).id).collect();
+        assert!(
+            ids.len() >= 30,
+            "expected distinct sub-ms suffixes, got {} unique out of 32",
+            ids.len()
+        );
+    }
+
+    #[test]
+    fn tail_handles_repeated_lines_and_multibyte_utf8_at_boundary() {
+        let dir = tempfile::tempdir().unwrap();
+        let repeated = dir.path().join("repeated.log");
+        fs::write(&repeated, "ok\n".repeat(4000)).unwrap();
+        assert_eq!(tail(&repeated).as_deref(), Some("ok"));
+
+        // Place a 4-byte emoji so SeekFrom::End(-8192) lands mid-character.
+        for pad in 0..4 {
+            let path = dir.path().join(format!("utf8-{pad}.log"));
+            let content = format!("{}{}", "a".repeat(pad), "😀".repeat(3000));
+            fs::write(&path, content).unwrap();
+            let line = tail(&path).unwrap();
+            assert!(
+                !line.contains('\u{FFFD}'),
+                "pad={pad}: replacement char found in tail"
+            );
+            assert!(line.starts_with("…😀"), "pad={pad}: unexpected prefix");
+        }
+    }
+
+    #[test]
+    fn list_defers_lock_and_marker_io_until_after_truncate() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 1..=25 {
+            let id = format!("20261206T153012-a{i:03x}-{i}");
+            fs::write(
+                dir.path().join(format!("{id}.json")),
+                json!({"spec": "/s.toml", "started_ms": i as i64}).to_string(),
+            )
+            .unwrap();
+        }
+        let before = METADATA_IO_COUNT.load(Ordering::Relaxed);
+        let listed = list(dir.path(), Some(3)).unwrap();
+        let after = METADATA_IO_COUNT.load(Ordering::Relaxed);
+        assert_eq!(listed.len(), 3);
+        assert_eq!(
+            after - before,
+            3,
+            "list(limit=3) must only touch metadata locks/files for the 3 retained jobs"
+        );
+    }
+
+    #[test]
+    fn publish_cleans_up_pending_file_on_rename_failure_and_sets_private_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let target_dir = dir.path().join("cannot-replace");
+        fs::create_dir(&target_dir).unwrap();
+        assert!(publish(&target_dir, "hello").is_err());
+        assert!(!target_dir.with_added_extension("pending").exists());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let file = dir.path().join("private.json");
+            publish(&file, "{}").unwrap();
+            let mode = fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+    }
+
+    #[test]
+    fn failed_and_timed_out_launches_leave_no_phantom_job_records() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().canonicalize().unwrap();
+        let store = root.join("store.db");
+        let spec = root.join("spec.toml");
+        fs::write(&store, "").unwrap();
+        fs::write(&spec, "").unwrap();
+        let jobs_dir = dir(&store);
+
+        // 1. Spawn failure (nonexistent executable).
+        let missing_exe = root.join("no-such-binary");
+        assert!(start_with(&store, &spec, &[], "rev", false, &missing_exe, HANDOFF).is_err());
+        assert!(list(&jobs_dir, None).unwrap().is_empty());
+
+        #[cfg(unix)]
+        {
+            // 2. Child exits immediately before handoff.
+            assert!(start_with(
+                &store,
+                &spec,
+                &[],
+                "rev",
+                false,
+                Path::new("/usr/bin/false"),
+                HANDOFF
+            )
+            .is_err());
+            assert!(list(&jobs_dir, None).unwrap().is_empty());
+
+            // 3. Child hangs past handoff timeout -> killed, reaped, and cleaned up.
+            let err = start_with(
+                &store,
+                &spec,
+                &[],
+                "rev",
+                false,
+                Path::new("/bin/sleep"),
+                Duration::from_millis(50),
+            )
+            .unwrap_err();
+            assert!(
+                err.to_string().contains("expired") || err.to_string().contains("handoff"),
+                "{err}"
+            );
+            assert!(list(&jobs_dir, None).unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn unknown_record_with_done_file_keeps_unknown_state_in_text_output() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("bad.json"), "{").unwrap();
+        fs::write(dir.path().join("bad.done"), "0").unwrap();
+        let job = read(dir.path(), "bad").unwrap();
+        assert_eq!(job.state, "unknown");
+        let rendered = crate::output::job(&job);
+        assert!(
+            rendered.text.contains("\tunknown\t"),
+            "job_line must match job.state: {}",
+            rendered.text
+        );
+        assert!(!rendered.text.contains("finished, exit 0"));
     }
 }
