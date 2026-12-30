@@ -1,26 +1,5 @@
-commit = "9640ee9cab28e3d96fdbcfb4a57e2d0d5b8ac055"
-date = 2026-12-14
-
-[[result]]
-check = "test crates/ledgerbook/src/summary.rs::every_run_read_passed_holds_only_when_some_run_was_read_and_none_failed"
-verdict = "pass"
-
-[[result]]
+date = "2026-12-14"
+rev = "9640ee9cab28e3d96fdbcfb4a57e2d0d5b8ac055"
+claim = "chrysopoet/ledgerbook/j3at/c22"
 check = "test crates/ledgerbook/src/summary.rs::one_value_leaves_out_failed_runs_unless_every_run_is_read"
-verdict = "pass"
-
-[[result]]
-check = "test crates/ledgerbook-cli/tests/cli.rs::summary_requiring_every_run_passed_exits_0_only_when_none_failed_and_prints_the_summary_either_way"
-verdict = "pass"
-
-[[result]]
-check = "test crates/ledgerbook-cli/tests/cli.rs::summary_requiring_one_value_exits_0_only_when_every_run_gave_the_same_value"
-verdict = "pass"
-
-[[result]]
-check = "test crates/ledgerbook-cli/tests/cli.rs::summary_requiring_one_value_of_an_observation_the_measurement_lacks_is_refused_by_its_code"
-verdict = "pass"
-
-[[result]]
-check = "test crates/ledgerbook-consumer/tests/consumer.rs::a_program_checks_through_the_library_that_every_run_passed_and_gave_one_digest"
-verdict = "pass"
+status = "pass"

@@ -1,4 +1,39 @@
-# ADR chrysopoet/ledgerbook/2etn: Checks with a bound: a median at most a number, and a tolerance for not worse
++++
+id = "chrysopoet/ledgerbook/2etn"
+area = "interfaces"
+needs = ["chrysopoet/ledgerbook/j3at"]
+
+[[claim]]
+id = "c1"
+text = "A median bound is met when every group with figures has a median at most the bound, not met when one is over it or none has figures, and refused for an observation that is not numbers"
+check = "test crates/ledgerbook/src/summary.rs::a_median_bound_holds_only_when_every_group_with_figures_is_at_or_under_it"
+
+[[claim]]
+id = "c2"
+text = "A tolerance lets the other group be better by at most that percent of its median, follows the observation's direction, and is refused for flags"
+check = "test crates/ledgerbook/src/summary.rs::a_tolerance_allows_the_other_group_better_by_at_most_that_percent_of_its_median"
+
+[[claim]]
+id = "c3"
+text = "summary --require-median-at-most exits 0 when met and 3 when not, with its result in required.median_at_most, matching the schema"
+check = "test crates/ledgerbook-cli/tests/cli.rs::summary_requires_a_median_at_most_a_bound"
+
+[[claim]]
+id = "c4"
+text = "compare --tolerance with --require-not-worse exits 0 within the tolerance and 3 beyond it; without --require-not-worse, or not above 0, it is a usage error"
+check = "test crates/ledgerbook-cli/tests/cli.rs::compare_allows_a_tolerance_with_require_not_worse"
+
+[[claim]]
+id = "c5"
+text = "A median bound on a memory size without a unit is refused as unit_required, one with a unit is converted to the observation's unit, and a unit that does not convert is refused as unit_mismatch"
+check = "test crates/ledgerbook/src/summary.rs::a_median_bound_on_a_memory_size_needs_a_unit_and_is_converted"
+
+[[claim]]
+id = "c6"
+text = "summary --require-median-at-most takes NUMBER with a unit, exits 2 with unit_required or unit_mismatch, and a bound in bytes against figures in MiB is judged in MiB"
+check = "test crates/ledgerbook-cli/tests/cli.rs::a_median_bound_on_a_memory_size_needs_its_unit"
++++
+# Checks with a bound: a median at most a number, and a tolerance for not worse
 
 ## Context
 
@@ -9,7 +44,7 @@ Two kinds of claim have no check. Found on 2026-12-14 in another product's ADRs,
 - **A bound on a median:** "the whole read takes a median of at most 20 ms". `summary` prints the median and checks nothing about it. `compare` needs a second group, and there is none: the bound is a number.
 - **A tolerance:** "a read within 25 % of the host". `--require-not-worse` fails on any difference outside the noise, so it is stricter than the claim, and fails where the claim holds. `--require-better` is stricter still.
 
-## Decision
+## Current State
 
 - **`summary --require-median-at-most OBSERVATION=NUMBER[UNIT]`.** Exit 3 unless at least one group read has numbers of the observation, and the median of every such group is at most the number, in the observation's unit. A unit after the number (`12GiB`) is converted to the observation's unit by the rule of [ADR 23x5](2026-12-03-153149-23x5-services-observers-and-predictions.md); a unit that does not convert is refused as `unit_mismatch`. A number alone is in the observation's unit, except for a memory size, which is refused as `unit_required`. A group with no figures of it is not counted. The observation must be numbers: one that is flags, text or predictions is refused as `not_numeric` before anything is checked. `--group`, `--condition`, `--batch` and `--without-tag` choose the groups, as they do for the summary. Its result is in `required.median_at_most` in the JSON: the observation, the bound, the groups over it, and whether it was met.
 - **`compare --tolerance PERCENT`, with `--require-not-worse` only.** The check is still met when the verdict names the other group as better, if the group's median is worse than the other group's by at most PERCENT % of the other's median. Worse follows the observation's direction. For predictions it is the median of the errors. Flags have no median, so a tolerance on flags is refused as `no_tolerance`. A tolerance without `--require-not-worse`, or one that is not a number above 0, is a usage error. The JSON's `required` gains `tolerance_percent`, null without one.

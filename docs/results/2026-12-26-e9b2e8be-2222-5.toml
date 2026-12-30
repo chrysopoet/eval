@@ -1,0 +1,5 @@
+date = "2026-12-26"
+rev = "e9b2e8be7df3c81fbce14b016db54828dd312e50"
+claim = "chrysopoet/ledgerbook/j3at/c4"
+check = "test crates/ledgerbook-cli/tests/cli.rs::summary_gives_the_error_and_the_signed_error_of_predictions"
+status = "pass"

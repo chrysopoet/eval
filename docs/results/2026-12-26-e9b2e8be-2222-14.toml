@@ -1,0 +1,5 @@
+date = "2026-12-26"
+rev = "e9b2e8be7df3c81fbce14b016db54828dd312e50"
+claim = "chrysopoet/ledgerbook/j3at/c13"
+check = "test crates/ledgerbook/src/summary.rs::text_and_a_number_in_one_group_are_mixed_kinds"
+status = "pass"

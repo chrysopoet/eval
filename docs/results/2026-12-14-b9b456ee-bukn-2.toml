@@ -1,0 +1,5 @@
+date = "2026-12-14"
+rev = "b9b456ee1c896ae7fbcee4cf66cffb932b3785d6"
+claim = "chrysopoet/ledgerbook/j3at/c2"
+check = "test crates/ledgerbook-cli/tests/cli.rs::the_store_itself_holds_no_more_than_the_limit"
+status = "pass"

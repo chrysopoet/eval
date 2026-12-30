@@ -1,0 +1,5 @@
+date = "2026-12-13"
+rev = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+claim = "chrysopoet/ledgerbook/yufv/c11"
+check = "test crates/ledgerbook-cli/tests/cli.rs::the_schema_document_matches_its_snapshot"
+status = "pass"

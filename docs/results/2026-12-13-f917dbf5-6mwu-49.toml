@@ -1,0 +1,5 @@
+date = "2026-12-13"
+rev = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+claim = "chrysopoet/ledgerbook/bdbx/c3"
+check = "test crates/ledgerbook-cli/tests/architecture.rs::every_ledgerbook_crate_depends_only_on_its_allowed_crates"
+status = "pass"

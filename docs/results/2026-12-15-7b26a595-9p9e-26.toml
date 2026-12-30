@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "7b26a5958def98e09636e550f77eeaa923c77fad"
+claim = "chrysopoet/ledgerbook/j3at/c29"
+check = "test crates/ledgerbook/src/summary.rs::the_normal_approximation_agrees_with_the_exact_count_for_groups_of_fifty"
+status = "pass"

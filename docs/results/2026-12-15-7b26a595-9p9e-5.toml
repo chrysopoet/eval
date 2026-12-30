@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "7b26a5958def98e09636e550f77eeaa923c77fad"
+claim = "chrysopoet/ledgerbook/j3at/c5"
+check = "test crates/ledgerbook-cli/tests/cli.rs::a_prediction_of_zero_is_refused_with_its_own_code"
+status = "pass"

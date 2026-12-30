@@ -1,0 +1,5 @@
+date = "2026-12-14"
+rev = "b9b456ee1c896ae7fbcee4cf66cffb932b3785d6"
+claim = "chrysopoet/ledgerbook/j3at/c14"
+check = "test crates/ledgerbook/src/summary.rs::the_verdict_names_the_better_side_or_the_larger_share_and_otherwise_none"
+status = "pass"

@@ -1,0 +1,5 @@
+date = "2026-12-18"
+rev = "8e9fc40ff486f638518922fee7a7a7b7ccd99f50"
+claim = "chrysopoet/ledgerbook/dz8c/c27"
+check = "test crates/ledgerbook-cli/tests/cli.rs::a_run_measured_earlier_is_recorded_with_its_own_time"
+status = "pass"

@@ -1,4 +1,94 @@
-# ADR chrysopoet/ledgerbook/yufv: A measurement workflow without wrappers: steps, batches, reports and discovery
++++
+id = "chrysopoet/ledgerbook/yufv"
+area = "interfaces"
+needs = ["chrysopoet/ledgerbook/bdbx", "chrysopoet/ledgerbook/dz8c", "chrysopoet/ledgerbook/j3at"]
+
+[[claim]]
+id = "c1"
+text = "setup, prepare and cleanup are not timed, and a failing setup records nothing"
+check = "test crates/ledgerbook-cli/tests/cli.rs::setup_prepare_and_cleanup_are_not_timed_and_a_failing_setup_records_nothing"
+
+[[claim]]
+id = "c2"
+text = "Every spec run is one batch, selected by --batch last"
+check = "test crates/ledgerbook-cli/tests/cli.rs::a_spec_run_is_one_batch_that_report_and_list_select"
+
+[[claim]]
+id = "c3"
+text = "Order is cells, interleaved, or shuffled by a recorded seed"
+check = "test crates/ledgerbook/src/workflow.rs::runs_go_cell_by_cell_round_by_round_or_shuffled_by_a_seed"
+
+[[claim]]
+id = "c4"
+text = "report gives each group's percent and verdict against the baseline"
+check = "test crates/ledgerbook/src/workflow.rs::a_report_gives_each_groups_percent_and_verdict_against_the_baseline"
+
+[[claim]]
+id = "c5"
+text = "A group drifts when its earlier and later halves do not overlap"
+check = "test crates/ledgerbook/src/workflow.rs::a_group_drifts_when_its_earlier_and_later_halves_do_not_overlap"
+
+[[claim]]
+id = "c6"
+text = "Cells carry their own command, env and conditions, and the cell's values win"
+check = "test crates/ledgerbook-runner/src/lib.rs::the_variables_reach_the_command_and_its_steps_and_a_cell_has_its_own_command"
+
+[[claim]]
+id = "c7"
+text = "measurement list gives each measurement's runs, groups, batches and observations"
+check = "test crates/ledgerbook/src/overview.rs::an_overview_counts_runs_groups_batches_and_observations_by_measurement"
+
+[[claim]]
+id = "c8"
+text = "A wrong measurement or observation is refused with the names that exist"
+check = "test crates/ledgerbook/src/overview.rs::a_wrong_name_is_refused_with_the_names_that_exist"
+
+[[claim]]
+id = "c9"
+text = "Filters that leave no run give an empty answer, with exit 0"
+check = "test crates/ledgerbook-cli/tests/cli.rs::names_that_exist_with_filters_that_leave_no_run_are_an_empty_answer"
+
+[[claim]]
+id = "c10"
+text = "A batch id is its UTC start and four digits of its seed"
+check = "test crates/ledgerbook/src/workflow.rs::a_batch_id_is_its_start_in_utc_and_four_digits_of_its_seed"
+
+[[claim]]
+id = "c11"
+text = "The schema document matches its snapshot"
+check = "test crates/ledgerbook-cli/tests/cli.rs::the_schema_document_matches_its_snapshot"
+
+[[claim]]
+id = "c12"
+text = "Drift is judged only from at least eight numbers; fewer give no verdict"
+check = "test crates/ledgerbook/src/workflow.rs::too_few_numbers_give_no_drift_verdict"
+
+[[claim]]
+id = "c13"
+text = "Unchanged runs are flagged by chance in 2 of 70 orders at eight numbers"
+check = "test crates/ledgerbook/src/workflow.rs::unchanged_runs_are_flagged_by_chance_in_2_of_70_orders_at_eight"
+
+[[claim]]
+id = "c14"
+text = "A report flags drift from eight numbers, with its size"
+check = "test crates/ledgerbook-cli/tests/cli.rs::a_report_flags_drift_from_eight_numbers_with_its_size"
+
+[[claim]]
+id = "c15"
+text = "measurement list shows each measurement's batch count and last batch"
+check = "test crates/ledgerbook-cli/tests/cli.rs::measurement_list_names_the_last_batch_of_a_spec_run"
+
+[[claim]]
+id = "c16"
+text = "status counts a job's runs from the store by its batch, not from its log"
+check = "test crates/ledgerbook-cli/tests/cli.rs::a_background_run_is_followed_with_status_until_it_ends"
+
+[[claim]]
+id = "c17"
+text = "status lists the jobs newest first, at most ten unless --all"
+check = "test crates/ledgerbook-cli/tests/cli.rs::status_lists_the_jobs_newest_first_at_most_ten_unless_all"
++++
+# A measurement workflow without wrappers: steps, batches, reports and discovery
 
 ## Context
 
@@ -17,7 +107,7 @@ People and AI models use ledgerbook through the whole project, and an agent ofte
 
 The tool hyperfine has `--setup`, `--prepare`, `--conclude` and `--cleanup`, none of them timed, and a reference command with a percent change. It does not interleave or shuffle runs, keeps nothing between invocations and records no conditions. MLflow lists experiments and the metric names of their runs. None of them refuses a misspelled metric with the names that exist.
 
-## Decision
+## Current State
 
 ### Untimed steps: `setup`, `prepare`, `cleanup`
 

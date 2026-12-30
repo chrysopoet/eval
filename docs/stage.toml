@@ -1,5 +1,4 @@
-
 [[stage]]
-date = 2026-12-13
+date = "2026-12-13"
 stage = "incubating"
 note = "ADR records converted to the area layout; the decisions with tests built with evidence"

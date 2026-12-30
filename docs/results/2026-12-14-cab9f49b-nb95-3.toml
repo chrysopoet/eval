@@ -1,0 +1,5 @@
+date = "2026-12-14"
+rev = "cab9f49bc6316ce0850ace8c83a12becf6b296c7"
+claim = "chrysopoet/ledgerbook/2etn/c3"
+check = "test crates/ledgerbook-cli/tests/cli.rs::summary_requires_a_median_at_most_a_bound"
+status = "pass"

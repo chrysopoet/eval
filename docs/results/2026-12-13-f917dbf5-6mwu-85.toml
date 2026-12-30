@@ -1,0 +1,5 @@
+date = "2026-12-13"
+rev = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
+claim = "chrysopoet/ledgerbook/dz8c/c11"
+check = "test crates/ledgerbook-cli/tests/cli.rs::a_spec_with_observe_alone_reads_the_commands_json_and_fails_on_a_renamed_field"
+status = "pass"
