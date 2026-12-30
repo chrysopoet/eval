@@ -603,7 +603,7 @@ mod tests {
             /// On Windows the text is in this file, removed on drop: a quote in an argument
             /// reaches `cmd` escaped as `\"`, which `echo` prints as it is.
             #[cfg(windows)]
-            file: std::path::PathBuf,
+            _file: tempfile::NamedTempFile,
         }
 
         impl Printing {
@@ -616,21 +616,20 @@ mod tests {
 
             #[cfg(windows)]
             fn new(text: &str) -> Self {
-                let file = std::env::temp_dir()
-                    .join(format!("ledgerbook-run-test-{}.txt", std::process::id()));
-                std::fs::write(&file, text).expect("write the text to print");
-                let path = file.to_str().expect("a temporary path in UTF-8");
+                use std::io::Write;
+                let mut file = tempfile::Builder::new()
+                    .prefix("ledgerbook-run-test-")
+                    .suffix(".txt")
+                    .tempfile()
+                    .expect("create temporary text file");
+                file.write_all(text.as_bytes())
+                    .expect("write the text to print");
+                file.flush().expect("flush text file");
+                let path = file.path().to_str().expect("a temporary path in UTF-8");
                 Printing {
                     argv: argv(&["cmd", "/C", "type", path]),
-                    file,
+                    _file: file,
                 }
-            }
-        }
-
-        #[cfg(windows)]
-        impl Drop for Printing {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_file(&self.file);
             }
         }
 

@@ -25,6 +25,7 @@ use workroom_fs::Place;
 
 /// A machine for one test: a home, a project below it, and a command that prints a run.
 struct Machine {
+    _dir: tempfile::TempDir,
     home: PathBuf,
     project: PathBuf,
     script: PathBuf,
@@ -32,10 +33,11 @@ struct Machine {
 
 impl Machine {
     fn new(name: &str) -> Machine {
-        let base =
-            std::env::temp_dir().join(format!("ledgerbook-consumer-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
-        let (home, project) = (base.join("home"), base.join("home/project"));
+        let dir = tempfile::Builder::new()
+            .prefix(&format!("ledgerbook-consumer-{name}-"))
+            .tempdir()
+            .unwrap();
+        let (home, project) = (dir.path().join("home"), dir.path().join("home/project"));
         fs::create_dir_all(project.join("src")).unwrap();
         let script = project.join("bench.sh");
         fs::write(
@@ -48,6 +50,7 @@ impl Machine {
             home: fs::canonicalize(&home).unwrap(),
             project: fs::canonicalize(&project).unwrap(),
             script,
+            _dir: dir,
         }
     }
 }
@@ -60,12 +63,6 @@ impl Machine {
             real_home: self.home.clone(),
             working_dir: self.project.clone(),
         }
-    }
-}
-
-impl Drop for Machine {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(self.home.parent().unwrap());
     }
 }
 

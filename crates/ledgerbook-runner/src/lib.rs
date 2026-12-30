@@ -3742,12 +3742,22 @@ mod tests {
         assert_eq!(check(&cell).is_ok(), cfg!(target_os = "macos"));
     }
 
-    fn scratch(name: &str) -> std::path::PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("ledgerbook-runner-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    struct Scratch(tempfile::TempDir);
+
+    impl std::ops::Deref for Scratch {
+        type Target = std::path::Path;
+        fn deref(&self) -> &Self::Target {
+            self.0.path()
+        }
+    }
+
+    fn scratch(name: &str) -> Scratch {
+        Scratch(
+            tempfile::Builder::new()
+                .prefix(&format!("ledgerbook-runner-{name}-"))
+                .tempdir()
+                .unwrap(),
+        )
     }
 
     /// A spec whose request is a POST of the file `body-{model}.json` in `dir`.

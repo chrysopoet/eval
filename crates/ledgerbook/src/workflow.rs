@@ -482,38 +482,37 @@ mod tests {
         assert!(drift(&climbing, "g", "t", Runs::Completed).is_some());
     }
 
-    /// The reason for [`DRIFT_MIN_NUMBERS`] (ADR yufv): of every order of eight different numbers,
-    /// as unchanged runs give them, exactly 2 in C(8, 4) = 70 are flagged.
+    /// The reason for [`DRIFT_MIN_NUMBERS`] (ADR yufv): of every split of eight different numbers
+    /// into earlier and later halves of four, as unchanged runs give them, exactly 2 in
+    /// C(8, 4) = 70 are flagged (order within each half does not affect `drift`).
     #[test]
     fn unchanged_runs_are_flagged_by_chance_in_2_of_70_orders_at_eight() {
-        fn orders(rest: &mut Vec<f64>, done: &mut Vec<f64>, each: &mut dyn FnMut(&[f64])) {
-            if rest.is_empty() {
-                return each(done);
+        let (mut flagged, mut total) = (0, 0);
+        for mask in 0u8..=u8::MAX {
+            if mask.count_ones() != 4 {
+                continue;
             }
-            for i in 0..rest.len() {
-                let value = rest.remove(i);
-                done.push(value);
-                orders(rest, done, each);
-                done.pop();
-                rest.insert(i, value);
+            let mut values = Vec::with_capacity(8);
+            for i in 0..8 {
+                if (mask & (1 << i)) != 0 {
+                    values.push(f64::from(i + 1));
+                }
+            }
+            for i in 0..8 {
+                if (mask & (1 << i)) == 0 {
+                    values.push(f64::from(i + 1));
+                }
+            }
+            total += 1;
+            if drift(&group_of(&values), "g", "t", Runs::Completed)
+                .unwrap()
+                .apart
+            {
+                flagged += 1;
             }
         }
-        let (mut flagged, mut total) = (0, 0);
-        orders(
-            &mut (1..=8).map(f64::from).collect(),
-            &mut Vec::new(),
-            &mut |values| {
-                total += 1;
-                if drift(&group_of(values), "g", "t", Runs::Completed)
-                    .unwrap()
-                    .apart
-                {
-                    flagged += 1;
-                }
-            },
-        );
-        assert_eq!(total, 40_320);
-        assert_eq!(flagged * 70, total * 2);
+        assert_eq!(total, 70);
+        assert_eq!(flagged, 2);
     }
 
     #[test]

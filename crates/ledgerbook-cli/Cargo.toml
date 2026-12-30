@@ -26,6 +26,6 @@ workroom.workspace = true
 workroom-fs.workspace = true
 
 [dev-dependencies]
-jsonschema = "0.64"
+jsonschema.workspace = true
 ledgerbook-testkit = { path = "../ledgerbook-testkit" }
-tempfile = "3"
+tempfile.workspace = true

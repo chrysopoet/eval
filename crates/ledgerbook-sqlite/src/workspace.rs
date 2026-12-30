@@ -44,11 +44,9 @@ mod tests {
 
     #[test]
     fn the_store_is_in_ledgerbooks_folder_of_the_workspace_and_it_is_held() {
-        let base =
-            std::env::temp_dir().join(format!("ledgerbook-sqlite-ws-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
-        fs::create_dir_all(base.join("home/project/src")).unwrap();
-        let base = fs::canonicalize(&base).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(temp.path().join("home/project/src")).unwrap();
+        let base = fs::canonicalize(temp.path()).unwrap();
         let place = workroom_fs::Place {
             home: base.join("home"),
             real_home: base.join("home"),
@@ -73,6 +71,5 @@ mod tests {
         ));
         drop(store);
         room.delete("anvil").unwrap();
-        let _ = fs::remove_dir_all(&base);
     }
 }

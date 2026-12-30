@@ -509,9 +509,8 @@ mod tests {
 
     #[test]
     fn refusal_after_a_reviewed_write_rolls_back_the_whole_transaction() {
-        let path =
-            std::env::temp_dir().join(format!("ledgerbook-review-{}.db", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("review.db");
         let mut store = SqliteStore::open(&path).unwrap();
         let id = store
             .insert(ledgerbook_testkit::number_run("m", None, 1.0))
@@ -522,7 +521,6 @@ mod tests {
         });
         assert!(result.is_err());
         assert!(SqliteStore::inspect(&path).unwrap().get(id).is_ok());
-        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
@@ -549,9 +547,8 @@ mod tests {
 
     #[test]
     fn an_append_after_selecting_last_does_not_change_the_selection() {
-        let path =
-            std::env::temp_dir().join(format!("ledgerbook-snapshot-{}.db", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("snapshot.db");
         let mut writer = SqliteStore::open(&path).unwrap();
         Connection::open(&path)
             .unwrap()
@@ -570,16 +567,12 @@ mod tests {
         writer.insert(run).unwrap();
         assert_eq!(reader.list(&Filter::default()).unwrap(), initial);
         assert_eq!(writer.list(&Filter::default()).unwrap().len(), 2);
-        drop(reader);
-        drop(writer);
-        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
     fn a_file_keeps_its_runs_across_opens() {
-        let path =
-            std::env::temp_dir().join(format!("ledgerbook-sqlite-test-{}.db", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sqlite-test.db");
         let id = {
             let mut store = SqliteStore::open(&path).unwrap();
             store
@@ -588,16 +581,14 @@ mod tests {
         };
         let store = SqliteStore::open(&path).unwrap();
         assert_eq!(store.get(id).unwrap().data.group.as_deref(), Some("g"));
-        drop(store);
-        let _ = std::fs::remove_file(&path);
     }
 
     /// A store of schema version 1, written before tags (ADR yufv), opens, keeps its runs, and takes
     /// tags; its version becomes 2.
     #[test]
     fn a_failed_schema_upgrade_is_rolled_back() {
-        let path =
-            std::env::temp_dir().join(format!("ledgerbook-rollback-{}.db", std::process::id()));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollback.db");
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch("CREATE TABLE runs (id INTEGER PRIMARY KEY); PRAGMA user_version=1;")
             .unwrap();
@@ -610,14 +601,12 @@ mod tests {
             1
         );
         assert!(conn.prepare("SELECT id FROM reserved_batches").is_err());
-        drop(conn);
-        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
     fn two_writers_cannot_claim_the_same_batch_even_before_recording() {
-        let path =
-            std::env::temp_dir().join(format!("ledgerbook-reserve-{}.db", std::process::id()));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("reserve.db");
         let mut a = SqliteStore::open(&path).unwrap();
         let mut b = SqliteStore::open(&path).unwrap();
         let candidate = ledgerbook::workflow::new_batch(100, 5);
@@ -629,15 +618,12 @@ mod tests {
         let third = reopened.reserve_batch(100, &candidate).unwrap();
         assert_ne!(third, first);
         assert_ne!(third, second);
-        drop(reopened);
-        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
     fn a_store_of_version_1_is_upgraded_and_keeps_its_runs() {
-        let path =
-            std::env::temp_dir().join(format!("ledgerbook-upgrade-test-{}.db", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("upgrade-test.db");
         {
             let conn = Connection::open(&path).unwrap();
             conn.execute_batch(
@@ -665,15 +651,12 @@ mod tests {
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
         assert_eq!(version, 2);
-        drop(store);
-        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
     fn a_newer_schema_is_refused_not_changed() {
-        let path =
-            std::env::temp_dir().join(format!("ledgerbook-schema-test-{}.db", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("schema-test.db");
         Connection::open(&path)
             .unwrap()
             .pragma_update(None, "user_version", 99)
@@ -686,7 +669,6 @@ mod tests {
                 supported: 2
             })
         ));
-        let _ = std::fs::remove_file(&path);
     }
 
     #[cfg(unix)]
@@ -699,12 +681,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_new_store_file_is_readable_by_its_owner_only() {
-        let path =
-            std::env::temp_dir().join(format!("ledgerbook-mode-new-{}.db", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mode-new.db");
         drop(SqliteStore::open(&path).unwrap());
         assert_eq!(mode(&path), 0o600);
-        let _ = std::fs::remove_file(&path);
     }
 
     /// A file that was there before is not ledgerbook's to change.
@@ -712,13 +692,11 @@ mod tests {
     #[test]
     fn an_existing_store_file_keeps_its_mode() {
         use std::os::unix::fs::PermissionsExt;
-        let path =
-            std::env::temp_dir().join(format!("ledgerbook-mode-old-{}.db", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mode-old.db");
         drop(SqliteStore::open(&path).unwrap());
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
         drop(SqliteStore::open(&path).unwrap());
         assert_eq!(mode(&path), 0o644);
-        let _ = std::fs::remove_file(&path);
     }
 }

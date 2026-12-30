@@ -13,3 +13,4 @@ ledgerbook-json = { path = "../ledgerbook-json" }
 [dev-dependencies]
 sequester-process.workspace = true
 ledgerbook-testkit = { path = "../ledgerbook-testkit" }
+tempfile.workspace = true

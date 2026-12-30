@@ -6,14 +6,20 @@ use std::process::{Command, Output, Stdio};
 
 struct Store {
     path: PathBuf,
+    _dir: Option<tempfile::TempDir>,
 }
 
 impl Store {
     fn new(name: &str) -> Self {
-        let path =
-            std::env::temp_dir().join(format!("ledgerbook-cli-{name}-{}.db", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        Store { path }
+        let dir = tempfile::Builder::new()
+            .prefix(&format!("ledgerbook-cli-{name}-"))
+            .tempdir()
+            .expect("create temp dir");
+        let path = dir.path().join(format!("{name}.db"));
+        Store {
+            path,
+            _dir: Some(dir),
+        }
     }
 
     /// A store in the test's own folder, so the jobs a background run writes beside it are that
@@ -21,7 +27,12 @@ impl Store {
     fn in_dir(dir: &std::path::Path) -> Self {
         Store {
             path: dir.join("store.db"),
+            _dir: None,
         }
+    }
+
+    fn at(path: PathBuf) -> Self {
+        Store { path, _dir: None }
     }
 
     fn run(&self, args: &[&str], stdin: &str) -> Output {
@@ -60,7 +71,9 @@ impl Store {
 
 impl Drop for Store {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+        if self._dir.is_none() {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -521,20 +534,24 @@ fn a_group_whose_every_run_failed_is_listed_and_not_compared() {
 
 /// A user's machine for the workspace tests: a home directory, and folders to work in.
 struct Machine {
+    _dir: tempfile::TempDir,
     root: PathBuf,
     home: PathBuf,
 }
 
 impl Machine {
     fn new(name: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("ledgerbook-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let home = root.join("home");
+        let dir = tempfile::Builder::new()
+            .prefix(&format!("ledgerbook-{name}-"))
+            .tempdir()
+            .expect("create temp dir");
+        let home = dir.path().join("home");
         std::fs::create_dir_all(&home).unwrap();
-        let root = std::fs::canonicalize(&root).unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
         Machine {
             home: root.join("home"),
             root,
+            _dir: dir,
         }
     }
 
@@ -694,9 +711,7 @@ fn missing_batches_only_search_registered_workspaces() {
 #[test]
 fn inspection_leaves_missing_and_empty_files_alone() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store {
-        path: dir.path().join("missing/db"),
-    };
+    let store = Store::at(dir.path().join("missing/db"));
     for args in [
         &["list"][..],
         &["show", "1"],
@@ -1397,12 +1412,28 @@ fn write_spec(dir: &std::path::Path, name: &str, script: &std::path::Path, extra
     file
 }
 
-fn spec_dir(name: &str) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("ledgerbook-cli-spec-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("create the spec directory");
-    dir
+struct SpecDir(tempfile::TempDir);
+
+impl std::ops::Deref for SpecDir {
+    type Target = std::path::Path;
+    fn deref(&self) -> &Self::Target {
+        self.0.path()
+    }
+}
+
+impl AsRef<std::path::Path> for SpecDir {
+    fn as_ref(&self) -> &std::path::Path {
+        self.0.path()
+    }
+}
+
+fn spec_dir(name: &str) -> SpecDir {
+    SpecDir(
+        tempfile::Builder::new()
+            .prefix(&format!("ledgerbook-cli-spec-{name}-"))
+            .tempdir()
+            .expect("create the spec directory"),
+    )
 }
 
 fn listed_runs(store: &Store) -> usize {
@@ -2140,7 +2171,7 @@ mod services {
     }
 
     struct Setup {
-        dir: PathBuf,
+        dir: SpecDir,
         store: Store,
         service_pids: PathBuf,
         spec: PathBuf,
@@ -2860,10 +2891,12 @@ mod security {
     /// The data directories ledgerbook makes, and the store file in them, are for the owner only.
     #[test]
     fn the_data_directories_and_the_store_are_private_to_the_owner() {
-        let home =
-            std::env::temp_dir().join(format!("ledgerbook-cli-private-{}", std::process::id()));
+        let dir = tempfile::Builder::new()
+            .prefix("ledgerbook-cli-private-")
+            .tempdir()
+            .unwrap();
+        let home = dir.path().to_path_buf();
         let project = home.join("project");
-        let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&project).unwrap();
         let run = |args: &[&str], stdin: &str| {
             let mut child = Command::new(env!("CARGO_BIN_EXE_ledgerbook"))
@@ -2918,7 +2951,6 @@ mod security {
         ] {
             assert_eq!(mode(&path), expected, "{what}");
         }
-        let _ = std::fs::remove_dir_all(&home);
     }
 }
 
@@ -3544,13 +3576,14 @@ fn wait_for_job(store: &Store, id: &str) -> serde_json::Value {
 /// no batch has no counts, and its text says so.
 #[test]
 fn status_lists_the_jobs_newest_first_at_most_ten_unless_all() {
-    let folder = std::env::temp_dir().join(format!("ledgerbook-status-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&folder);
+    let dir = tempfile::Builder::new()
+        .prefix("ledgerbook-status-")
+        .tempdir()
+        .unwrap();
+    let folder = dir.path();
     let jobs = folder.join("ledgerbook.db.jobs");
     std::fs::create_dir_all(&jobs).unwrap();
-    let store = Store {
-        path: folder.join("ledgerbook.db"),
-    };
+    let store = Store::at(folder.join("ledgerbook.db"));
     let ids: Vec<String> = (1..=12)
         .map(|day| format!("202612{day:02}T120000-aaaa-{day}"))
         .collect();
@@ -3581,7 +3614,6 @@ fn status_lists_the_jobs_newest_first_at_most_ten_unless_all() {
     assert_eq!(listed(&["--json", "status", "--all"]).len(), 12);
     let text = stdout(&store.run(&["status"], ""));
     assert!(text.contains("runs not counted"), "{text}");
-    let _ = std::fs::remove_dir_all(&folder);
 }
 
 #[cfg(unix)]
@@ -3756,9 +3788,7 @@ fn a_background_run_is_followed_with_status_until_it_ends() {
     let job = wait_for_job(&store, &id);
     assert_eq!(job["exit"], 0, "{job}");
     assert_eq!(job["completed"], 4, "{job}");
-    let second = Store {
-        path: dir.join("second.db"),
-    };
+    let second = Store::at(dir.join("second.db"));
     second.record_ms("m", "x", 1.0);
     assert_eq!(code(&second.run(&["status", &id], "")), Some(2));
     assert_eq!(
