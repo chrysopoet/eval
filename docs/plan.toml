@@ -85,18 +85,6 @@ acceptance = "Tests verify lifecycle lock ordering, flushed log visibility befor
 evidence = ["jobs::metadata checks .live before .launch (false interrupted race during handoff); main.rs writes .done before flushing final output to the job log; jobs::start leaves phantom interrupted records and an unkilled child on handoff timeout and omits 0o600 permissions; jobs::new_batch entropy does not reach the top 16 bits used by batch_candidate; jobs::tail checks starts_with on content and can split UTF-8; jobs::list reads and locks every historical job before truncating to 10."]
 
 [[item]]
-id = "chrysopoet/ledgerbook/stats-correctness-and-hot-paths"
-horizon = "next"
-title = "Fix statistical edge cases and optimize report, summary, rank, and pairing hot paths"
-delivers = ["chrysopoet/ledgerbook/fd5h/c8"]
-category = "reliability"
-impact = "high"
-effort = "medium"
-design = "Route workflow::report() through summary::compare_numbers() and guard percent.is_finite() in report() and drift(); validate finite bounds and uniform units across numeric groups in check_median_at_most(); treat step totals as Some(0) when expected == 0 in prompt::reconcile(); compute value * (from / to) in unit::convert(); guard total == 0 in compare_flags() and NaN/negative tolerance in not_worse_within(); detect mixed kinds eagerly in Figures::record; make workflow::report()+drift(), summarise_all(), and pairing::analyse() single-pass and eliminate duplicate compare_groups in report --selection; make check_one_value O(N log D); tighten rank_test_within and signed_rank_p DP bounds, short-circuit observed == mean, flatten DP tables, and remove inner-loop branching; replace fisher_exact's O(N) Vec with an O(1)-memory recurrence; eliminate per-row String clones in SummaryScan::add and overview::describe and O(O^2*C) scans in combined_numbers.\n"
-acceptance = "Unit tests verify mixed-unit refusal in report() and check_median_at_most(), NaN/zero/overflow edge cases, prompt::reconcile(0, ...) mismatch detection, exact numerical agreement on rank_test_within/signed_rank_p/fisher_exact before and after optimization, and reduced signed-rank/report time in Ledgerbook measurements."
-evidence = ["workflow::report() bypasses compare_numbers() (allowing mixed units/directions and inf percentages); check_median_at_most() accepts NaN bounds and mixed units; prompt::reconcile() accepts non-zero reported totals when expected == 0; unit::convert() overflows early on value * from / to; compare_flags() lacks a total == 0 guard; workflow::report()+drift() is O(G*N) with per-pair String formatting and duplicate compare_groups; summarise_all scans K+1 times; check_one_value is O(N^2); rank_test_within and signed_rank_p do unnecessary DP work."]
-
-[[item]]
 id = "chrysopoet/ledgerbook/agent-schema-and-diagnostics"
 horizon = "next"
 title = "Align ledgerbook schema with behavior and make spec, runner, and CLI errors actionable"
