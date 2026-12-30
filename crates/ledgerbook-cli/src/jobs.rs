@@ -483,12 +483,25 @@ fn read_record_json(record: &Path) -> Json {
         .unwrap_or_default()
 }
 
+/// Result of listing background jobs, including whether older jobs were omitted.
+pub struct JobList {
+    pub jobs: Vec<Job>,
+    pub total: usize,
+    pub truncated: bool,
+}
+
 /// The jobs in `dir`, the newest first: at most `limit` of them, or every one.
 /// Lock, `.done`, `.batch`, and `.log` reads are deferred until after `truncate(limit)`.
-pub fn list(dir: &Path, limit: Option<usize>) -> Result<Vec<Job>, CliError> {
+pub fn list(dir: &Path, limit: Option<usize>) -> Result<JobList, CliError> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return Ok(JobList {
+                jobs: Vec::new(),
+                total: 0,
+                truncated: false,
+            })
+        }
         Err(e) => {
             return Err(CliError::io(
                 format!("could not list jobs directory {}", dir.display()),
@@ -513,15 +526,21 @@ pub fn list(dir: &Path, limit: Option<usize>) -> Result<Vec<Job>, CliError> {
             }
         }
     }
+    let total = headers.len();
     headers.sort_by(|a, b| (b.0, &b.1).cmp(&(a.0, &a.1)));
     headers.truncate(limit.unwrap_or(usize::MAX));
+    let truncated = total > headers.len();
     let mut jobs = Vec::with_capacity(headers.len());
     for (_, id, value) in headers {
         let mut job = metadata_from_json(dir, &id, value);
         job.last = tail(&job.log);
         jobs.push(job);
     }
-    Ok(jobs)
+    Ok(JobList {
+        jobs,
+        total,
+        truncated,
+    })
 }
 
 /// The job `id` in `dir`, or [`CliError::NoSuchJob`].
@@ -622,7 +641,7 @@ mod tests {
         let job = read(dir.path(), id).unwrap();
         assert_eq!(job.batch.as_deref(), Some("20261206T153012-77aa"));
         assert_eq!(job.exit, Some(0));
-        assert_eq!(list(dir.path(), None).unwrap().len(), 1);
+        assert_eq!(list(dir.path(), None).unwrap().jobs.len(), 1);
         assert!(matches!(
             read(dir.path(), "../x"),
             Err(CliError::NoSuchJob(_))
@@ -646,7 +665,7 @@ mod tests {
         )
         .unwrap();
         fs::write(dir.join("broken.json"), "{").unwrap();
-        let all = list(dir, None).unwrap();
+        let all = list(dir, None).unwrap().jobs;
         assert_eq!(all[0].id, "a");
         assert_eq!(all[0].last.as_deref(), Some("partial"));
         assert_eq!(all[0].state, "interrupted");
@@ -699,17 +718,23 @@ mod tests {
         ] {
             write_job(dir.path(), id, "");
         }
-        let ids = |jobs: Vec<Job>| jobs.into_iter().map(|j| j.id).collect::<Vec<_>>();
+        let ids = |listed: JobList| listed.jobs.into_iter().map(|j| j.id).collect::<Vec<_>>();
+        let all = list(dir.path(), None).unwrap();
+        assert!(!all.truncated);
+        assert_eq!(all.total, 3);
         assert_eq!(
-            ids(list(dir.path(), None).unwrap()),
+            ids(all),
             [
                 "20261208T090000-cccc-3",
                 "20261207T120000-bbbb-2",
                 "20261206T153012-aaaa-1"
             ]
         );
+        let limited = list(dir.path(), Some(2)).unwrap();
+        assert!(limited.truncated);
+        assert_eq!(limited.total, 3);
         assert_eq!(
-            ids(list(dir.path(), Some(2)).unwrap()),
+            ids(limited),
             ["20261208T090000-cccc-3", "20261207T120000-bbbb-2"]
         );
     }
@@ -761,7 +786,9 @@ mod tests {
         let before = METADATA_IO_COUNT.load(Ordering::Relaxed);
         let listed = list(dir.path(), Some(3)).unwrap();
         let after = METADATA_IO_COUNT.load(Ordering::Relaxed);
-        assert_eq!(listed.len(), 3);
+        assert_eq!(listed.jobs.len(), 3);
+        assert!(listed.truncated);
+        assert_eq!(listed.total, 25);
         assert_eq!(
             after - before,
             3,
@@ -800,7 +827,7 @@ mod tests {
         // 1. Spawn failure (nonexistent executable).
         let missing_exe = root.join("no-such-binary");
         assert!(start_with(&store, &spec, &[], "rev", false, &missing_exe, HANDOFF).is_err());
-        assert!(list(&jobs_dir, None).unwrap().is_empty());
+        assert!(list(&jobs_dir, None).unwrap().jobs.is_empty());
 
         #[cfg(unix)]
         {
@@ -815,7 +842,7 @@ mod tests {
                 HANDOFF
             )
             .is_err());
-            assert!(list(&jobs_dir, None).unwrap().is_empty());
+            assert!(list(&jobs_dir, None).unwrap().jobs.is_empty());
 
             // 3. Child hangs past handoff timeout -> killed, reaped, and cleaned up.
             let err = start_with(
@@ -832,7 +859,7 @@ mod tests {
                 err.to_string().contains("expired") || err.to_string().contains("handoff"),
                 "{err}"
             );
-            assert!(list(&jobs_dir, None).unwrap().is_empty());
+            assert!(list(&jobs_dir, None).unwrap().jobs.is_empty());
         }
     }
 
@@ -843,12 +870,14 @@ mod tests {
         fs::write(dir.path().join("bad.done"), "0").unwrap();
         let job = read(dir.path(), "bad").unwrap();
         assert_eq!(job.state, "unknown");
-        let rendered = crate::output::job(&job);
+        let rendered = crate::output::job(&job, false);
+        let crate::output::Answer::Text(text) = rendered else {
+            panic!("expected text answer");
+        };
         assert!(
-            rendered.text.contains("\tunknown\t"),
-            "job_line must match job.state: {}",
-            rendered.text
+            text.contains("\tunknown\t"),
+            "job_line must match job.state: {text}"
         );
-        assert!(!rendered.text.contains("finished, exit 0"));
+        assert!(!text.contains("finished, exit 0"));
     }
 }

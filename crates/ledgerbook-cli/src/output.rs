@@ -3,7 +3,7 @@
 
 use std::fmt::Write;
 
-use ledgerbook::domain::{Direction, Observation, Run, RunId, Value};
+use ledgerbook::domain::{Direction, Observation, Run, RunId, Value, COMPLETED};
 use ledgerbook::overview::MeasurementOverview;
 use ledgerbook::store::ScanStats;
 use ledgerbook::summary::{
@@ -12,29 +12,39 @@ use ledgerbook::summary::{
 use ledgerbook::workflow::{utc, BATCH};
 use ledgerbook_json::{self as run_json, direction_name, kind_name};
 use ledgerbook_runner::RecordedRun;
-use ledgerbook_spec::Output;
+use ledgerbook_spec::{Lifetime, Output};
 use serde_json::{json, Value as Json};
 
-/// A command's answer, in both forms. `main` prints one of them.
+/// A command's rendered answer in the single representation the caller requested.
 #[derive(Debug)]
-pub struct Answer {
-    pub text: String,
-    pub json: Json,
+pub enum Answer {
+    Text(String),
+    Json(Json),
 }
 
-pub fn json_text(value: &Json) -> String {
-    let text = serde_json::to_string_pretty(value).expect("a JSON value always serialises");
-    format!("{text}\n")
-}
-
-pub fn recorded(id: RunId) -> Answer {
-    Answer {
-        text: format!("recorded run {}\n", id.0),
-        json: json!({ "id": id.0 }),
+pub fn recorded(id: RunId, as_json: bool) -> Answer {
+    if as_json {
+        Answer::Json(json!({ "id": id.0 }))
+    } else {
+        Answer::Text(format!("recorded run {}\n", id.0))
     }
 }
 
-pub fn migration_preview(preview: &ledgerbook_sqlite::MigrationPreview) -> Answer {
+pub fn migration_preview(preview: &ledgerbook_sqlite::MigrationPreview, as_json: bool) -> Answer {
+    if as_json {
+        return Answer::Json(json!({
+            "dry_run": true,
+            "store": preview.store.display().to_string(),
+            "from_version": preview.from_version,
+            "to_version": preview.to_version,
+            "needs_migration": preview.needs_migration,
+            "migrated": false,
+            "backup": preview.default_backup.as_ref().map(|p| p.display().to_string()),
+            "runs": preview.runs,
+            "tags": preview.tags,
+            "raw_rows": preview.raw_rows,
+        }));
+    }
     let text = if preview.needs_migration {
         format!(
             "migrate preview: {} schema v{} -> v{} (runs={}, tags={}, raw_rows={}, backup={})\n",
@@ -59,24 +69,26 @@ pub fn migration_preview(preview: &ledgerbook_sqlite::MigrationPreview) -> Answe
             preview.raw_rows
         )
     };
-    Answer {
-        text,
-        json: json!({
-            "dry_run": true,
-            "store": preview.store.display().to_string(),
-            "from_version": preview.from_version,
-            "to_version": preview.to_version,
-            "needs_migration": preview.needs_migration,
-            "migrated": false,
-            "backup": preview.default_backup.as_ref().map(|p| p.display().to_string()),
-            "runs": preview.runs,
-            "tags": preview.tags,
-            "raw_rows": preview.raw_rows,
-        }),
-    }
+    Answer::Text(text)
 }
 
-pub fn migration_report(report: &ledgerbook_sqlite::MigrationReport) -> Answer {
+pub fn migration_report(report: &ledgerbook_sqlite::MigrationReport, as_json: bool) -> Answer {
+    if as_json {
+        return Answer::Json(json!({
+            "dry_run": false,
+            "store": report.store.display().to_string(),
+            "from_version": report.from_version,
+            "to_version": report.to_version,
+            "needs_migration": false,
+            "migrated": report.migrated,
+            "backup": report.backup.as_ref().map(|p| p.display().to_string()),
+            "runs": report.runs,
+            "tags": report.tags,
+            "condition_sets": report.condition_sets,
+            "batches": report.batches,
+            "raw_rows": report.raw_rows,
+        }));
+    }
     let text = if report.migrated {
         format!(
             "migrated {} from schema v{} to v{} (runs={}, tags={}, condition_sets={}, batches={}, raw_rows={}, backup={})\n",
@@ -102,23 +114,7 @@ pub fn migration_report(report: &ledgerbook_sqlite::MigrationReport) -> Answer {
             report.tags
         )
     };
-    Answer {
-        text,
-        json: json!({
-            "dry_run": false,
-            "store": report.store.display().to_string(),
-            "from_version": report.from_version,
-            "to_version": report.to_version,
-            "needs_migration": false,
-            "migrated": report.migrated,
-            "backup": report.backup.as_ref().map(|p| p.display().to_string()),
-            "runs": report.runs,
-            "tags": report.tags,
-            "condition_sets": report.condition_sets,
-            "batches": report.batches,
-            "raw_rows": report.raw_rows,
-        }),
-    }
+    Answer::Text(text)
 }
 
 /// A run's JSON with its tags (ADR yufv).
@@ -133,7 +129,24 @@ pub fn runs(
     runs: &[Run],
     tags: Option<&[std::collections::BTreeSet<String>]>,
     stats: ScanStats,
+    as_json: bool,
 ) -> Answer {
+    if as_json {
+        let all: Vec<Json> = match tags {
+            Some(tags) => runs
+                .iter()
+                .zip(tags)
+                .map(|(run, tags)| with_tags(run, tags))
+                .collect(),
+            None => Vec::new(),
+        };
+        return Answer::Json(json!({
+            "runs": all,
+            "truncated": stats.truncated,
+            "scanned": stats.scanned,
+            "matched": stats.matched
+        }));
+    }
     let mut text = String::new();
     for run in runs {
         let group = run.data.group.as_deref().unwrap_or("-");
@@ -150,26 +163,13 @@ pub fn runs(
             observations.join("  ")
         );
     }
-    let json = match tags {
-        Some(tags) => {
-            let all: Vec<Json> = runs
-                .iter()
-                .zip(tags)
-                .map(|(run, tags)| with_tags(run, tags))
-                .collect();
-            json!({
-                "runs": all,
-                "truncated": stats.truncated,
-                "scanned": stats.scanned,
-                "matched": stats.matched
-            })
-        }
-        None => Json::Null,
-    };
-    Answer { text, json }
+    Answer::Text(text)
 }
 
-pub fn run(run: &Run, tags: &std::collections::BTreeSet<String>) -> Answer {
+pub fn run(run: &Run, tags: &std::collections::BTreeSet<String>, as_json: bool) -> Answer {
+    if as_json {
+        return Answer::Json(with_tags(run, tags));
+    }
     let data = &run.data;
     let mut text = String::new();
     let _ = writeln!(text, "run {}", run.id.0);
@@ -191,34 +191,35 @@ pub fn run(run: &Run, tags: &std::collections::BTreeSet<String>) -> Answer {
             tags.iter().cloned().collect::<Vec<_>>().join(", ")
         );
     }
-    Answer {
-        text,
-        json: with_tags(run, tags),
-    }
+    Answer::Text(text)
 }
 
 /// The summaries of a measurement: for each observation, a line per group (ADR yufv).
-pub fn summary(measurement: &str, summaries: &[(String, Vec<GroupSummary>)]) -> Answer {
+pub fn summary(
+    measurement: &str,
+    summaries: &[(String, Vec<GroupSummary>)],
+    as_json: bool,
+) -> Answer {
+    if as_json {
+        let all: Vec<Json> = summaries
+            .iter()
+            .map(|(observation, groups)| {
+                json!({
+                    "observation": observation,
+                    "groups": groups.iter().map(group_json).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        return Answer::Json(json!({ "measurement": measurement, "summaries": all }));
+    }
     let mut text = String::new();
     for (observation, groups) in summaries.iter().filter(|(_, groups)| !groups.is_empty()) {
         let _ = writeln!(text, "{observation}");
         for group in groups {
-            let _ = write!(text, "  {}", group_line(group));
+            let _ = write!(text, "  {}", group_line(observation, group));
         }
     }
-    let all: Vec<Json> = summaries
-        .iter()
-        .map(|(observation, groups)| {
-            json!({
-                "observation": observation,
-                "groups": groups.iter().map(group_json).collect::<Vec<_>>(),
-            })
-        })
-        .collect();
-    Answer {
-        text,
-        json: json!({ "measurement": measurement, "summaries": all }),
-    }
+    Answer::Text(text)
 }
 
 /// What `summary --require-completed`, `--require-one-value` (ADR j3at) and
@@ -228,62 +229,115 @@ pub fn summary_required(
     answer: &mut Answer,
     passed: Option<&ledgerbook::summary::CompletedCheck>,
     one_value: Option<&ledgerbook::summary::OneValueCheck>,
-    median_at_most: Option<&ledgerbook::summary::MedianBoundCheck>,
+    median_at_most: &[ledgerbook::summary::MedianBoundCheck],
 ) {
     let word = |met: bool| if met { "met" } else { "not met" };
-    if let Some(c) = passed {
-        let _ = writeln!(
-            answer.text,
-            "required: every run completed: {} ({} of {} runs failed)",
-            word(c.met),
-            c.failed,
-            c.runs
-        );
+    match answer {
+        Answer::Text(text) => {
+            if let Some(c) = passed {
+                let _ = writeln!(
+                    text,
+                    "required: every run completed: {} ({} of {} runs failed)",
+                    word(c.met),
+                    c.failed,
+                    c.runs
+                );
+            }
+            if let Some(c) = one_value {
+                let _ = writeln!(
+                    text,
+                    "required: one value of {}: {} ({} values in {} runs)",
+                    c.observation,
+                    word(c.met),
+                    c.values,
+                    c.runs
+                );
+            }
+            for c in median_at_most {
+                let over = if c.over.is_empty() {
+                    String::new()
+                } else {
+                    format!("; over it: {}", c.over.join(", "))
+                };
+                let _ = writeln!(
+                    text,
+                    "required: median of {} at most {}: {} ({} groups{over})",
+                    c.observation,
+                    number_text(c.bound),
+                    word(c.met),
+                    c.groups
+                );
+            }
+        }
+        Answer::Json(json) => {
+            let bound_json = |c: &ledgerbook::summary::MedianBoundCheck| {
+                json!({
+                    "observation": c.observation,
+                    "bound": c.bound,
+                    "met": c.met,
+                    "groups": c.groups,
+                    "over": c.over,
+                })
+            };
+            let median_json = match median_at_most {
+                [] => Json::Null,
+                [one] => bound_json(one),
+                many => Json::Array(many.iter().map(bound_json).collect()),
+            };
+            json["required"] = if passed.is_none()
+                && one_value.is_none()
+                && median_at_most.is_empty()
+            {
+                Json::Null
+            } else {
+                json!({
+                    "completed": passed.map(|c| json!({ "met": c.met, "runs": c.runs, "failed": c.failed })),
+                    "one_value": one_value.map(|c| json!({
+                        "observation": c.observation, "met": c.met, "runs": c.runs, "values": c.values,
+                    })),
+                    "median_at_most": median_json,
+                })
+            };
+        }
     }
-    if let Some(c) = one_value {
-        let _ = writeln!(
-            answer.text,
-            "required: one value of {}: {} ({} values in {} runs)",
-            c.observation,
-            word(c.met),
-            c.values,
-            c.runs
-        );
-    }
-    if let Some(c) = median_at_most {
-        let over = if c.over.is_empty() {
-            String::new()
-        } else {
-            format!("; over it: {}", c.over.join(", "))
-        };
-        let _ = writeln!(
-            answer.text,
-            "required: median of {} at most {}: {} ({} groups{over})",
-            c.observation,
-            number_text(c.bound),
-            word(c.met),
-            c.groups
-        );
-    }
-    answer.json["required"] = if passed.is_none() && one_value.is_none() && median_at_most.is_none()
-    {
-        Json::Null
-    } else {
-        json!({
-            "completed": passed.map(|c| json!({ "met": c.met, "runs": c.runs, "failed": c.failed })),
-            "one_value": one_value.map(|c| json!({
-                "observation": c.observation, "met": c.met, "runs": c.runs, "values": c.values,
-            })),
-            "median_at_most": median_at_most.map(|c| json!({
-                "observation": c.observation, "bound": c.bound, "met": c.met,
-                "groups": c.groups, "over": c.over,
-            })),
-        })
-    };
 }
 
 /// What the store holds, one entry per measurement (ADR yufv).
-pub fn measurements(all: &[MeasurementOverview], compact: bool) -> Answer {
+pub fn measurements(all: &[MeasurementOverview], compact: bool, as_json: bool) -> Answer {
+    if as_json {
+        let json_all: Vec<Json> = all
+            .iter()
+            .map(|m| {
+                let mut item = json!({
+                    "measurement": m.measurement,
+                    "runs": m.runs,
+                    "first_recorded_ms": m.first_recorded_ms,
+                    "last_recorded_ms": m.last_recorded_ms,
+                    "groups": m.groups,
+                    "batches": m.batches,
+                    "last_batch": m.last_batch,
+                    "observations": m.observations.iter().map(|o| json!({
+                        "name": o.name,
+                        "kind": kind_name(o.kind),
+                        "unit": o.unit,
+                        "better": o.better.map(direction_name),
+                        "runs": o.runs,
+                    })).collect::<Vec<_>>(),
+                });
+                if !compact {
+                    item["batch_details"] = json!(m
+                        .batch_details
+                        .iter()
+                        .map(|b| json!({
+                            "id": b.id,"first_recorded_ms":b.first_recorded_ms,"runs":b.runs
+                        }))
+                        .collect::<Vec<_>>());
+                }
+                item
+            })
+            .collect();
+        return Answer::Json(json!({ "measurements": json_all }));
+    }
     let mut text = String::new();
     for m in all {
         let batches = match (&m.last_batch, m.batches) {
@@ -330,41 +384,7 @@ pub fn measurements(all: &[MeasurementOverview], compact: bool) -> Answer {
             .collect();
         let _ = writeln!(text, "  observations: {}", observations.join(", "));
     }
-    let json_all: Vec<Json> = all
-        .iter()
-        .map(|m| {
-            let mut item = json!({
-                "measurement": m.measurement,
-                "runs": m.runs,
-                "first_recorded_ms": m.first_recorded_ms,
-                "last_recorded_ms": m.last_recorded_ms,
-                "groups": m.groups,
-                "batches": m.batches,
-                "last_batch": m.last_batch,
-                "observations": m.observations.iter().map(|o| json!({
-                    "name": o.name,
-                    "kind": kind_name(o.kind),
-                    "unit": o.unit,
-                    "better": o.better.map(direction_name),
-                    "runs": o.runs,
-                })).collect::<Vec<_>>(),
-            });
-            if !compact {
-                item["batch_details"] = json!(m
-                    .batch_details
-                    .iter()
-                    .map(|b| json!({
-                        "id": b.id,"first_recorded_ms":b.first_recorded_ms,"runs":b.runs
-                    }))
-                    .collect::<Vec<_>>());
-            }
-            item
-        })
-        .collect();
-    Answer {
-        text,
-        json: json!({ "measurements": json_all }),
-    }
+    Answer::Text(text)
 }
 
 /// An instant for a table: UTC to the second, `2026-12-06T15:19:36Z`.
@@ -380,23 +400,35 @@ pub fn comparison(
     a: &GroupSummary,
     b: &GroupSummary,
     compared: &GroupComparison,
+    as_json: bool,
 ) -> Answer {
     let key = |side: Side| match side {
         Side::A => a.key.as_str(),
         Side::B => b.key.as_str(),
     };
+    if as_json {
+        let mut json = match compared {
+            GroupComparison::Spread(compared) => spread_comparison_json(a, compared, key),
+            GroupComparison::Flags(compared) => flag_comparison_json(compared, key),
+        };
+        json["required"] = Json::Null;
+        json["observation"] = json!(observation);
+        json["a"] = group_json(a);
+        json["b"] = group_json(b);
+        return Answer::Json(json);
+    }
     let mut text = String::new();
-    let _ = write!(text, "{}{}", group_line(a), group_line(b));
-    let json = match compared {
-        GroupComparison::Spread(compared) => spread_comparison(&mut text, a, compared, key),
-        GroupComparison::Flags(compared) => flag_comparison(&mut text, compared, key),
-    };
-    let mut json = json;
-    json["required"] = Json::Null;
-    json["observation"] = json!(observation);
-    json["a"] = group_json(a);
-    json["b"] = group_json(b);
-    Answer { text, json }
+    let _ = write!(
+        text,
+        "{}{}",
+        group_line(observation, a),
+        group_line(observation, b)
+    );
+    match compared {
+        GroupComparison::Spread(compared) => spread_comparison_text(&mut text, a, compared, key),
+        GroupComparison::Flags(compared) => flag_comparison_text(&mut text, compared, key),
+    }
+    Answer::Text(text)
 }
 
 /// A paired comparison (ADR 3e7w): the pairs, the median of their differences, and whether that
@@ -408,15 +440,54 @@ pub fn paired(
     b: &str,
     analysis: &ledgerbook::pairing::Analysis,
     coverage: bool,
+    as_json: bool,
 ) -> Answer {
     let paired = &analysis.test;
+    if as_json {
+        let mut json = json!({
+            "observation": observation,
+            "paired_by": key,
+            "a": a,
+            "b": b,
+            "pairs": paired.pairs,
+            "median_difference": paired.median_difference,
+            "p_value": paired.p_value,
+            "within_noise": paired.within_noise,
+            "better": paired.better.map(|side| match side {
+                Side::A => a,
+                Side::B => b,
+            }),
+            "required": Json::Null,
+        });
+        if coverage {
+            let excluded = |counts: &ledgerbook::pairing::Exclusions| {
+                json!({
+                    "failed": counts.failed,
+                    "missing_key": counts.missing_key,
+                    "missing_observation": counts.missing_observation,
+                    "unmatched_keys": counts.unmatched,
+                })
+            };
+            json["coverage"] = json!({
+                "unit": analysis.unit,
+                "differing": analysis.differing,
+                "tied": paired.pairs - analysis.differing,
+                "a": excluded(&analysis.a),
+                "b": excluded(&analysis.b),
+            });
+        }
+        return Answer::Json(json);
+    }
     let verdict = if paired.within_noise {
         "within the noise: p is above 0.05".to_string()
     } else {
         match paired.better {
             Some(Side::A) => format!("{a} is better: p is at most 0.05"),
             Some(Side::B) => format!("{b} is better: p is at most 0.05"),
-            None => "beyond the noise, but the observation has no direction".to_string(),
+            None if analysis.direction == Direction::NoPreference => {
+                "beyond the noise, but the observation has no direction".to_string()
+            }
+            None => "beyond the noise, but the median of paired differences is zero".to_string(),
         }
     };
     let mut text = format!(
@@ -435,39 +506,7 @@ pub fn paired(
             counts.failed, counts.missing_key, counts.missing_observation, counts.unmatched
         );
     }
-    let mut json = json!({
-        "observation": observation,
-        "paired_by": key,
-        "a": a,
-        "b": b,
-        "pairs": paired.pairs,
-        "median_difference": paired.median_difference,
-        "p_value": paired.p_value,
-        "within_noise": paired.within_noise,
-        "better": paired.better.map(|side| match side {
-            Side::A => a,
-            Side::B => b,
-        }),
-        "required": Json::Null,
-    });
-    if coverage {
-        let excluded = |counts: &ledgerbook::pairing::Exclusions| {
-            json!({
-                "failed": counts.failed,
-                "missing_key": counts.missing_key,
-                "missing_observation": counts.missing_observation,
-                "unmatched_keys": counts.unmatched,
-            })
-        };
-        json["coverage"] = json!({
-            "unit": analysis.unit,
-            "differing": analysis.differing,
-            "tied": paired.pairs - analysis.differing,
-            "a": excluded(&analysis.a),
-            "b": excluded(&analysis.b),
-        });
-    }
-    Answer { text, json }
+    Answer::Text(text)
 }
 
 /// What a comparison may be required to show of a group (ADR j3at).
@@ -500,31 +539,45 @@ impl Rule {
 /// Adds to a comparison the verdict that was required of it (ADR j3at): in the text, a line, and
 /// in the JSON, `required` with the group, the rule, the tolerance (ADR 2etn) and whether the
 /// verdict held it.
-pub fn required(answer: &mut Answer, rule: Rule, group: &str, met: bool, tolerance: Option<f64>) {
+pub fn required(
+    answer: &mut Answer,
+    rule: Rule,
+    group: &str,
+    met: bool,
+    tolerance: Option<f64>,
+    selection_winner: Option<Option<&str>>,
+) {
     let (name, words) = rule.name();
-    let within = tolerance
-        .map(|percent| format!(" within {} %", number_text(percent)))
-        .unwrap_or_default();
-    let _ = writeln!(
-        answer.text,
-        "required: {group} {words}{within}: {}",
-        if met { "met" } else { "not met" }
-    );
-    answer.json["required"] = json!({
-        "group": group, "rule": name, "met": met, "tolerance_percent": tolerance,
-    });
-    crate::verdict::acceptance(answer, group, met);
+    match answer {
+        Answer::Text(text) => {
+            let within = tolerance
+                .map(|percent| format!(" within {} %", number_text(percent)))
+                .unwrap_or_default();
+            let _ = writeln!(
+                text,
+                "required: {group} {words}{within}: {}",
+                if met { "met" } else { "not met" }
+            );
+        }
+        Answer::Json(json) => {
+            json["required"] = json!({
+                "group": group, "rule": name, "met": met, "tolerance_percent": tolerance,
+            });
+        }
+    }
+    if let Some(winner) = selection_winner {
+        crate::verdict::acceptance(answer, group, winner, met);
+    }
 }
 
-/// Two groups of numbers or predictions: the difference of medians, and whether it is beyond the
-/// noise: the p-value of the rank test, and the overlap of the ranges for groups too small for it
-/// (ADR j3at).
-fn spread_comparison<'a>(
+/// Two groups of numbers or predictions (text): the difference of medians, and whether it is beyond
+/// the noise.
+fn spread_comparison_text<'a>(
     text: &mut String,
     a: &GroupSummary,
     compared: &SpreadComparison,
     key: impl Fn(Side) -> &'a str,
-) -> Json {
+) {
     let comparison = &compared.comparison;
     let winner = compared.better.map(key);
     let reason = if comparison.p_value <= SIGNIFICANCE {
@@ -532,12 +585,17 @@ fn spread_comparison<'a>(
     } else {
         "p is above the limit, but the ranges do not overlap".to_string()
     };
+    let no_direction = a
+        .number
+        .as_ref()
+        .is_some_and(|n| n.better == Direction::NoPreference);
     let verdict = match (comparison.within_spread, winner) {
         (true, _) => format!("within the noise: p is above {SIGNIFICANCE} and the ranges overlap"),
         (false, Some(key)) => format!("{key} is better, and {reason}"),
-        (false, None) => {
+        (false, None) if no_direction => {
             format!("beyond the noise, as {reason}; no direction is set for this observation")
         }
+        (false, None) => format!("beyond the noise, as {reason}, but the medians are tied"),
     };
     let _ = writeln!(
         text,
@@ -557,6 +615,15 @@ fn spread_comparison<'a>(
         p_text(comparison.p_value)
     );
     let _ = writeln!(text, "verdict: {verdict}");
+}
+
+fn spread_comparison_json<'a>(
+    a: &GroupSummary,
+    compared: &SpreadComparison,
+    key: impl Fn(Side) -> &'a str,
+) -> Json {
+    let comparison = &compared.comparison;
+    let winner = compared.better.map(key);
     json!({
         "kind": if a.predicted.is_some() { "predicted" } else { "number" },
         "difference": comparison.difference,
@@ -572,11 +639,11 @@ fn spread_comparison<'a>(
 
 /// Two groups of flags (ADR dz8c): the shares of true, their difference, and the p-value of
 /// Fisher's exact test.
-fn flag_comparison<'a>(
+fn flag_comparison_text<'a>(
     text: &mut String,
     compared: &FlagComparison,
     key: impl Fn(Side) -> &'a str,
-) -> Json {
+) {
     let larger = compared.larger.map(key);
     let verdict = match larger {
         None => format!("within the noise: p is above {SIGNIFICANCE}"),
@@ -607,6 +674,10 @@ fn flag_comparison<'a>(
         p_text(compared.p_value)
     );
     let _ = writeln!(text, "verdict: {verdict}");
+}
+
+fn flag_comparison_json<'a>(compared: &FlagComparison, key: impl Fn(Side) -> &'a str) -> Json {
+    let larger = compared.larger.map(key);
     json!({
         "kind": "flag",
         "difference": compared.difference,
@@ -621,7 +692,7 @@ fn flag_comparison<'a>(
 }
 
 /// A p-value for people: three decimals, or two significant digits below 0.001.
-fn p_text(p: f64) -> String {
+pub fn p_text(p: f64) -> String {
     if p != 0.0 && p < 0.001 {
         format!("{p:.1e}")
     } else {
@@ -629,12 +700,35 @@ fn p_text(p: f64) -> String {
     }
 }
 
-/// A spec, checked: its measurement, its runs per cell, and each cell as JSON.
+fn format_command_text(value: &Json) -> String {
+    match value.as_array() {
+        Some(items) if !items.is_empty() => items
+            .iter()
+            .filter_map(Json::as_str)
+            .collect::<Vec<_>>()
+            .join(" "),
+        _ => "none".to_string(),
+    }
+}
+
+fn format_predictions_text(value: &Json) -> String {
+    match value.as_object() {
+        Some(map) if !map.is_empty() => map
+            .iter()
+            .map(|(name, cmd)| format!("{name}={}", format_command_text(cmd)))
+            .collect::<Vec<_>>()
+            .join(", "),
+        _ => "none".to_string(),
+    }
+}
+
+/// A spec, checked: its measurement, its runs per cell, and each cell as JSON or text.
 pub fn spec_checked(
     spec: &ledgerbook_spec::Spec,
     hash: &str,
     cwd: &std::path::Path,
     mut cells: Vec<(usize, Json)>,
+    as_json: bool,
 ) -> Answer {
     use ledgerbook_spec::SpecOrder;
     let (measurement, warmup, repeat, output) =
@@ -646,9 +740,12 @@ pub fn spec_checked(
         SpecOrder::Shuffled { seed: None } => "shuffled (seed chosen at launch)",
     };
     let service = spec.service.as_ref().map(|s| {
+        let lifetime = match s.lifetime {
+            Lifetime::Cell => "cell",
+            Lifetime::Run => "run",
+        };
         format!(
-            "{:?}, ready within {} ms",
-            s.lifetime,
+            "{lifetime}, ready within {} ms",
             s.ready_timeout.as_millis()
         )
     });
@@ -673,19 +770,55 @@ pub fn spec_checked(
     }
     let warmups = cells.len() as u64 * u64::from(warmup);
     let executions = cells.len() as u64 * u64::from(repeat);
+    let recorded = (output != Output::Lines).then(|| u64::from(repeat) * cells.len() as u64);
+    if as_json {
+        // A cell's `cell` is its position in the spec's grid, as `spec run` records it, so a subset
+        // chosen with `--cell` keeps the numbers the runs have.
+        let cells: Vec<Json> = cells
+            .into_iter()
+            .map(|(position, mut cell)| {
+                cell["cell"] = json!(position);
+                cell
+            })
+            .collect();
+        return Answer::Json(json!({
+            "measurement": measurement,
+            "warmup": warmup,
+            "repeat": repeat,
+            "output": output.name(),
+            "execution":{"working_directory":cwd.display().to_string(),"spec_sha256":hash,"order":order,"timeout_ms":spec.timeout.as_millis(),
+            "warmups":warmups,"recorded_executions":executions,"setup_once":spec.setup().is_some(),"service":service,"http":spec.http.is_some(),"group_matches":groups},
+            "recorded_runs": recorded,
+            "cells": cells,
+        }));
+    }
     let what = match output {
         Output::One => "recorded runs",
         Output::Lines => "recorded executions, one run for each line they print,",
         Output::None => "recorded runs, with only what the runner measures,",
     };
+    let group_matches_text = if groups.is_empty() {
+        "none".to_string()
+    } else {
+        groups
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     let mut text = format!(
         "{measurement}: {} cells, {warmup} warm-up and {repeat} {what} each\n",
         cells.len()
     );
-    let _=writeln!(text,"cwd={} spec_sha256={hash} order={order} timeout_ms={} warmups={warmups} recorded_executions={executions}",cwd.display(),spec.timeout.as_millis());
     let _ = writeln!(
         text,
-        "setup_once={} service={} http={} group_matches={groups:?}",
+        "cwd={} spec_sha256={hash} order={order} timeout_ms={} warmups={warmups} recorded_executions={executions}",
+        cwd.display(),
+        spec.timeout.as_millis()
+    );
+    let _ = writeln!(
+        text,
+        "setup_once={} service={} http={} group_matches={group_matches_text}",
         spec.setup().is_some(),
         service.as_deref().unwrap_or("none"),
         spec.http.is_some()
@@ -711,32 +844,13 @@ pub fn spec_checked(
         let _ = writeln!(
             text,
             "  prepare={} command={} predictors={} cleanup={}",
-            cell["prepare"], cell["command"], cell["predictions"], cell["cleanup"]
+            format_command_text(&cell["prepare"]),
+            format_command_text(&cell["command"]),
+            format_predictions_text(&cell["predictions"]),
+            format_command_text(&cell["cleanup"]),
         );
     }
-    let recorded = (output != Output::Lines).then(|| u64::from(repeat) * cells.len() as u64);
-    // A cell's `cell` is its position in the spec's grid, as `spec run` records it, so a subset
-    // chosen with `--cell` keeps the numbers the runs have.
-    let cells: Vec<Json> = cells
-        .into_iter()
-        .map(|(position, mut cell)| {
-            cell["cell"] = json!(position);
-            cell
-        })
-        .collect();
-    Answer {
-        text,
-        json: json!({
-            "measurement": measurement,
-            "warmup": warmup,
-            "repeat": repeat,
-            "output": output.name(),
-            "execution":{"working_directory":cwd.display().to_string(),"spec_sha256":hash,"order":order,"timeout_ms":spec.timeout.as_millis(),
-            "warmups":warmups,"recorded_executions":executions,"setup_once":spec.setup().is_some(),"service":service,"http":spec.http.is_some(),"group_matches":groups},
-            "recorded_runs": recorded,
-            "cells": cells,
-        }),
-    }
+    Answer::Text(text)
 }
 
 fn hide_args(command: &mut Json) {
@@ -748,20 +862,32 @@ fn hide_args(command: &mut Json) {
 }
 
 /// The runs a spec recorded, with how many completed, and their batch.
-pub fn spec_run(recorded: &[RecordedRun], batch: &str) -> Answer {
+pub fn spec_run(recorded: &[RecordedRun], batch: &str, as_json: bool) -> Answer {
     let completed = recorded.iter().filter(|run| run.completed).count();
     let not_completed = recorded.len() - completed;
-    let runs: Vec<Json> = recorded
-        .iter()
-        .map(|run| json!({ "id": run.id.0, "cell": run.cell, "completed": run.completed }))
-        .collect();
-    Answer {
-        text: format!(
-            "recorded {} runs: {completed} completed, {not_completed} not completed, batch {batch}\n",
-            recorded.len()
-        ),
-        json: json!({ "runs": runs, "completed": completed, "not_completed": not_completed, "batch": batch, "progress_tail": [] }),
+    if as_json {
+        let runs: Vec<Json> = recorded
+            .iter()
+            .map(|run| json!({ "id": run.id.0, "cell": run.cell, "completed": run.completed }))
+            .collect();
+        return Answer::Json(json!({
+            "runs": runs,
+            "completed": completed,
+            "not_completed": not_completed,
+            "batch": batch,
+            "progress_tail": []
+        }));
     }
+    Answer::Text(format!(
+        "recorded {} runs: {completed} completed, {not_completed} not completed, batch {batch}\n",
+        recorded.len()
+    ))
+}
+
+fn escape_markdown_cell(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('|', "\\|")
+        .replace(['\r', '\n'], " ")
 }
 
 fn text_report(
@@ -773,13 +899,10 @@ fn text_report(
     let base = rows
         .iter()
         .find(|r| Some(r.summary.key.as_str()) == baseline);
-    let escape = |s: &str| {
-        s.replace('\\', "\\\\")
-            .replace('|', "\\|")
-            .replace(['\r', '\n'], " ")
-    };
     if markdown {
-        let head = baseline.map_or(String::new(), |b| format!(" Against {} |", escape(b)));
+        let head = baseline.map_or(String::new(), |b| {
+            format!(" Against {} |", escape_markdown_cell(b))
+        });
         let rule = if baseline.is_some() { "---|" } else { "" };
         let _ = writeln!(text, "| Group | n | Missing | Counts |{head}");
         let _ = writeln!(text, "|---|---|---|---|{rule}");
@@ -804,8 +927,8 @@ fn text_report(
             let _ = write!(
                 text,
                 "| {} | {n} | {missing} | {} |",
-                escape(key),
-                escape(&values)
+                escape_markdown_cell(key),
+                escape_markdown_cell(&values)
             );
             if let Some(label) = against {
                 let _ = write!(text, " {label} |");
@@ -827,7 +950,25 @@ pub fn report(
     baseline: Option<&str>,
     rows: &[ledgerbook::workflow::ReportRow],
     markdown: bool,
+    as_json: bool,
 ) -> Answer {
+    if as_json {
+        let json_rows: Vec<Json> = rows
+            .iter()
+            .map(|row| {
+                json!({
+                    "group": group_json(&row.summary),
+                    "percent": row.percent,
+                    "within_spread": row.within_spread,
+                    "drifted": row.drifted,
+                    "drift_percent": row.drift_percent,
+                })
+            })
+            .collect();
+        return Answer::Json(
+            json!({ "observation": observation, "baseline": baseline, "rows": json_rows }),
+        );
+    }
     let cell = |row: &ledgerbook::workflow::ReportRow| {
         let number = row.summary.number.as_ref();
         let median = number.map_or("-".to_string(), |n| number_text(n.spread.median));
@@ -870,7 +1011,9 @@ pub fn report(
     if rows.iter().any(|r| r.summary.texts.is_some()) {
         text = text_report(rows, baseline, markdown);
     } else if markdown {
-        let against_head = baseline.map_or(String::new(), |b| format!(" Against {b} |"));
+        let against_head = baseline.map_or(String::new(), |b| {
+            format!(" Against {} |", escape_markdown_cell(b))
+        });
         let against_rule = if baseline.is_some() { "---|" } else { "" };
         let _ = writeln!(
             text,
@@ -880,13 +1023,16 @@ pub fn report(
         for row in rows {
             let (key, n, median, range, unit, against, drift) = cell(row);
             let against = if baseline.is_some() {
-                format!(" {against} |")
+                format!(" {} |", escape_markdown_cell(&against))
             } else {
                 String::new()
             };
             let _ = writeln!(
                 text,
-                "| {key} | {n} | {median} | {range} | {unit} |{against} {drift} |"
+                "| {} | {n} | {median} | {range} | {} |{against} {} |",
+                escape_markdown_cell(&key),
+                escape_markdown_cell(&unit),
+                escape_markdown_cell(&drift)
             );
         }
     } else {
@@ -904,67 +1050,61 @@ pub fn report(
             let _ = writeln!(text, "{line}");
         }
     }
-    let json_rows: Vec<Json> = rows
-        .iter()
-        .map(|row| {
-            json!({
-                "group": group_json(&row.summary),
-                "percent": row.percent,
-                "within_spread": row.within_spread,
-                "drifted": row.drifted,
-                "drift_percent": row.drift_percent,
-            })
-        })
-        .collect();
-    Answer {
-        text,
-        json: json!({ "observation": observation, "baseline": baseline, "rows": json_rows }),
-    }
+    Answer::Text(text)
 }
 
 /// What `tag` did.
-pub fn tagged(tag: &str, removed: bool, runs: usize, changed: usize) -> Answer {
-    let verb = if removed { "taken off" } else { "put on" };
-    Answer {
-        text: format!("tag {tag} {verb} {changed} of {runs} runs\n"),
-        json: json!({ "tag": tag, "removed": removed, "runs": runs, "changed": changed }),
+pub fn tagged(tag: &str, removed: bool, runs: usize, changed: usize, as_json: bool) -> Answer {
+    if as_json {
+        return Answer::Json(
+            json!({ "tag": tag, "removed": removed, "runs": runs, "changed": changed }),
+        );
     }
+    let verb = if removed { "taken off" } else { "put on" };
+    Answer::Text(format!("tag {tag} {verb} {changed} of {runs} runs\n"))
 }
 
 /// What `rm` did.
-pub fn removed(count: usize) -> Answer {
-    Answer {
-        text: format!("removed {count} runs\n"),
-        json: json!({ "removed": count }),
+pub fn removed(count: usize, as_json: bool) -> Answer {
+    if as_json {
+        Answer::Json(json!({ "removed": count }))
+    } else {
+        Answer::Text(format!("removed {count} runs\n"))
     }
 }
 
 /// A job that `spec run --background` started.
-pub fn job_started(job: &crate::jobs::Job) -> Answer {
-    Answer {
-        text: format!(
+pub fn job_started(job: &crate::jobs::Job, as_json: bool) -> Answer {
+    if as_json {
+        Answer::Json(job.json())
+    } else {
+        Answer::Text(format!(
             "started job {}; its output is in {}; follow it with `ledgerbook status {}`\n",
             job.id,
             job.log.display(),
             job.id
-        ),
-        json: job.json(),
+        ))
     }
 }
 
 /// One job, for `status JOB`.
-pub fn job(job: &crate::jobs::Job) -> Answer {
-    Answer {
-        text: job_line(job),
-        json: job.json(),
+pub fn job(job: &crate::jobs::Job, as_json: bool) -> Answer {
+    if as_json {
+        Answer::Json(job.json())
+    } else {
+        Answer::Text(job_line(job))
     }
 }
 
 /// Every job, for `status`.
-pub fn jobs(jobs: &[crate::jobs::Job]) -> Answer {
-    Answer {
-        text: jobs.iter().map(job_line).collect(),
-        json: json!({ "jobs": jobs.iter().map(crate::jobs::Job::json).collect::<Vec<_>>() }),
+pub fn jobs(jobs: &[crate::jobs::Job], truncated: bool, as_json: bool) -> Answer {
+    if as_json {
+        Answer::Json(json!({
+            "jobs": jobs.iter().map(crate::jobs::Job::json).collect::<Vec<_>>(),
+            "truncated": truncated,
+        }))
+    } else {
+        Answer::Text(jobs.iter().map(job_line).collect())
     }
 }
 
@@ -1021,7 +1161,7 @@ fn group_json(group: &GroupSummary) -> Json {
     })
 }
 
-fn group_line(group: &GroupSummary) -> String {
+fn group_line(observation: &str, group: &GroupSummary) -> String {
     let mut parts = vec![group.key.clone(), format!("runs={}", group.runs)];
     if group.not_completed > 0 {
         parts.push(format!("not_completed={}", group.not_completed));
@@ -1047,7 +1187,12 @@ fn group_line(group: &GroupSummary) -> String {
         parts.push(format!("% of predicted {}", predicted.unit));
     }
     if let Some(flags) = &group.flags {
-        parts.push(format!("completed={}/{}", flags.completed, flags.total));
+        let label = if observation == COMPLETED {
+            "completed"
+        } else {
+            "true"
+        };
+        parts.push(format!("{label}={}/{}", flags.completed, flags.total));
     }
     if let Some(texts) = &group.texts {
         parts.push(texts_text(texts));

@@ -1782,7 +1782,7 @@ fn compare_of_flags_gives_the_counts_the_rates_and_the_p_value() {
     assert_eq!(code(&text), Some(0), "{}", stderr(&text));
     let shown = stdout(&text);
     assert!(
-        shown.contains("completed=10/10") && shown.contains("completed=2/10"),
+        shown.contains("true=10/10") && shown.contains("true=2/10"),
         "{shown}"
     );
     assert!(shown.contains("share of true: a 100%, b 20%"), "{shown}");
@@ -5690,4 +5690,493 @@ fn spec_check_and_run_and_paired_compare_surface_structured_diagnostics_and_reco
     let no_shared_err = json_of(&stderr(&no_shared));
     assert_eq!(no_shared_err["error"]["code"], "no_shared_pairs");
     assert!(no_shared_err["error"]["recovery"].is_string());
+}
+
+#[test]
+fn parse_bound_accepts_non_alphabetic_units_and_rejects_malformed_prefixes() {
+    let store = Store::new("parse-bound-units");
+    let run = r#"{
+        "measurement": "rates",
+        "group": "g",
+        "observations": [
+            {"name": "throughput", "kind": "number", "value": 12.0, "unit": "passes/hour", "better": "higher"},
+            {"name": "speed", "kind": "number", "value": 45.0, "unit": "tok/s", "better": "higher"},
+            {"name": "err_pct", "kind": "number", "value": 2.5, "unit": "%", "better": "lower"}
+        ]
+    }"#;
+    assert_eq!(code(&store.run(&["record"], run)), Some(0));
+
+    let pass = store.run(
+        &[
+            "summary",
+            "--measurement",
+            "rates",
+            "--require-median-at-most",
+            "throughput=15passes/hour",
+            "--require-median-at-most",
+            "speed=50tok/s",
+            "--require-median-at-most",
+            "err_pct=5%",
+        ],
+        "",
+    );
+    assert_eq!(code(&pass), Some(0), "{}", stderr(&pass));
+
+    let fail = store.run(
+        &[
+            "summary",
+            "--measurement",
+            "rates",
+            "--require-median-at-most",
+            "err_pct=1.5%",
+        ],
+        "",
+    );
+    assert_eq!(code(&fail), Some(3), "{}", stderr(&fail));
+
+    for bad in ["err_pct=1e", "err_pct=1E", "err_pct=1e+", "err_pct=1e-"] {
+        let refused = store.run(
+            &[
+                "--json",
+                "summary",
+                "--measurement",
+                "rates",
+                "--require-median-at-most",
+                bad,
+            ],
+            "",
+        );
+        assert_eq!(code(&refused), Some(2), "{bad}: {}", stderr(&refused));
+        assert_eq!(
+            json_of(&stderr(&refused))["error"]["code"],
+            "usage",
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn compare_help_omits_group_and_cli_rejects_it() {
+    let store = Store::new("compare-no-group");
+    let help = store.run(&["compare", "--help"], "");
+    assert_eq!(code(&help), Some(0), "{}", stderr(&help));
+    let help_text = stdout(&help);
+    assert!(!help_text.contains("--group"), "{help_text}");
+
+    let rejected = store.run(
+        &[
+            "--json",
+            "compare",
+            "--measurement",
+            "m",
+            "--observation",
+            "prompt_ms",
+            "--a",
+            "a",
+            "--b",
+            "b",
+            "--group",
+            "a",
+        ],
+        "",
+    );
+    assert_eq!(code(&rejected), Some(2), "{}", stderr(&rejected));
+    assert_eq!(json_of(&stderr(&rejected))["error"]["code"], "usage");
+}
+
+#[test]
+fn summary_supports_repeatable_group_and_repeatable_require_median_at_most() {
+    let store = Store::new("summary-repeatable");
+    let schema = schema_document();
+    for (group, ms, mib) in [("a", 10.0, 512.0), ("b", 20.0, 1024.0), ("c", 90.0, 4096.0)] {
+        let run = format!(
+            r#"{{
+                "measurement": "multi",
+                "group": "{group}",
+                "conditions": {{"batch": "20261230T100000-aaaa"}},
+                "observations": [
+                    {{"name": "walk_ms", "kind": "number", "value": {ms}, "unit": "ms", "better": "lower"}},
+                    {{"name": "peak", "kind": "number", "value": {mib}, "unit": "MiB", "better": "lower"}}
+                ]
+            }}"#
+        );
+        assert_eq!(code(&store.run(&["record"], &run)), Some(0));
+    }
+
+    // Repeatable --group selects only a and b (including with --batch last) and passes both bounds.
+    let ok_json = store.run(
+        &[
+            "--json",
+            "summary",
+            "--measurement",
+            "multi",
+            "--batch",
+            "last",
+            "--group",
+            "a",
+            "--group",
+            "b",
+            "--require-median-at-most",
+            "walk_ms=25",
+            "--require-median-at-most",
+            "peak=2GiB",
+        ],
+        "",
+    );
+    assert_eq!(code(&ok_json), Some(0), "{}", stderr(&ok_json));
+    assert_matches(&schema, "summary", &stdout(&ok_json));
+    let doc = json_of(&stdout(&ok_json));
+    let bounds = doc["required"]["median_at_most"].as_array().unwrap();
+    assert_eq!(bounds.len(), 2, "{doc}");
+    assert_eq!(bounds[0]["met"], true);
+    assert_eq!(bounds[1]["met"], true);
+    let groups: Vec<&str> = doc["summaries"][0]["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|g| g["group"].as_str())
+        .collect();
+    assert_eq!(groups, vec!["a", "b"]);
+
+    // When one of two repeated bounds fails, summary prints and exits 3.
+    let fail_json = store.run(
+        &[
+            "--json",
+            "summary",
+            "--measurement",
+            "multi",
+            "--group",
+            "a",
+            "--group",
+            "b",
+            "--require-median-at-most",
+            "walk_ms=25",
+            "--require-median-at-most",
+            "peak=700MiB",
+        ],
+        "",
+    );
+    assert_eq!(code(&fail_json), Some(3), "{}", stderr(&fail_json));
+    assert_matches(&schema, "summary", &stdout(&fail_json));
+    let fail_doc = json_of(&stdout(&fail_json));
+    let fail_bounds = fail_doc["required"]["median_at_most"].as_array().unwrap();
+    assert_eq!(fail_bounds[0]["met"], true);
+    assert_eq!(fail_bounds[1]["met"], false);
+    assert_eq!(fail_bounds[1]["over"], serde_json::json!(["b"]));
+
+    // Single --require-median-at-most keeps the single-object JSON shape.
+    let single_json = store.run(
+        &[
+            "--json",
+            "summary",
+            "--measurement",
+            "multi",
+            "--group",
+            "a",
+            "--require-median-at-most",
+            "walk_ms=25",
+        ],
+        "",
+    );
+    assert_eq!(code(&single_json), Some(0), "{}", stderr(&single_json));
+    assert_matches(&schema, "summary", &stdout(&single_json));
+    assert!(json_of(&stdout(&single_json))["required"]["median_at_most"].is_object());
+}
+
+#[test]
+fn record_validates_input_and_flags_before_creating_database() {
+    let dir = tempfile::Builder::new()
+        .prefix("ledgerbook-record-validate-")
+        .tempdir()
+        .unwrap();
+
+    // Bad JSON
+    let db1 = dir.path().join("nested1/bad-json.db");
+    let out1 = Store::at(db1.clone()).run(&["record"], "{not json");
+    assert_eq!(code(&out1), Some(2), "{}", stderr(&out1));
+    assert!(!db1.exists(), "bad JSON must not create db");
+    assert!(
+        !db1.parent().unwrap().exists(),
+        "bad JSON must not create parent dir"
+    );
+
+    // Bad --condition flag
+    let db2 = dir.path().join("nested2/bad-flag.db");
+    let out2 = Store::at(db2.clone()).run(&["record", "--condition", "missing_equals"], FLAG_RUN);
+    assert_eq!(code(&out2), Some(2), "{}", stderr(&out2));
+    assert!(!db2.exists(), "bad flag must not create db");
+
+    // Valid JSON, invalid domain (empty observations)
+    let db3 = dir.path().join("nested3/bad-domain.db");
+    let out3 = Store::at(db3.clone()).run(&["record"], r#"{"measurement":"m","observations":[]}"#);
+    assert_eq!(code(&out3), Some(2), "{}", stderr(&out3));
+    assert!(!db3.exists(), "domain validation error must not create db");
+}
+
+#[test]
+fn numeric_report_markdown_escapes_pipe_and_backslash_in_cells() {
+    let store = Store::new("markdown-escape");
+    let run = r#"{
+        "measurement": "esc",
+        "group": "g1",
+        "observations": [
+            {"name": "rate", "kind": "number", "value": 10.0, "unit": "a|b\\c", "better": "higher"}
+        ]
+    }"#;
+    assert_eq!(code(&store.run(&["record"], run)), Some(0));
+    let report = store.run(
+        &[
+            "report",
+            "--measurement",
+            "esc",
+            "--observation",
+            "rate",
+            "--markdown",
+        ],
+        "",
+    );
+    assert_eq!(code(&report), Some(0), "{}", stderr(&report));
+    let md = stdout(&report);
+    assert!(md.contains(r"a\|b\\c"), "{md}");
+}
+
+#[test]
+fn human_text_outputs_avoid_raw_debug_and_json_and_use_accurate_labels() {
+    let store = Store::new("text-hygiene");
+    for (group, ms, ok) in [
+        ("a", 1.0, true),
+        ("a", 10.0, true),
+        ("a", 10.0, true),
+        ("a", 10.0, true),
+        ("a", 10.0, true),
+        ("b", 10.0, false),
+        ("b", 10.0, false),
+        ("b", 10.0, false),
+        ("b", 10.0, false),
+        ("b", 100.0, false),
+    ] {
+        let run = format!(
+            r#"{{
+                "measurement": "hyg",
+                "group": "{group}",
+                "observations": [
+                    {{"name": "completed", "kind": "flag", "value": true}},
+                    {{"name": "ok", "kind": "flag", "value": {ok}}},
+                    {{"name": "lat", "kind": "number", "value": {ms}, "unit": "ms", "better": "lower"}}
+                ]
+            }}"#
+        );
+        assert_eq!(code(&store.run(&["record"], &run)), Some(0));
+    }
+
+    // 1. Flag labels: completed uses completed=X/Y, non-completed flag uses true=X/Y.
+    let cmp_completed = store.run(
+        &[
+            "compare",
+            "--measurement",
+            "hyg",
+            "--observation",
+            "completed",
+            "--a",
+            "a",
+            "--b",
+            "b",
+        ],
+        "",
+    );
+    assert_eq!(code(&cmp_completed), Some(0), "{}", stderr(&cmp_completed));
+    assert!(stdout(&cmp_completed).contains("completed=5/5"));
+
+    let cmp_ok = store.run(
+        &[
+            "compare",
+            "--measurement",
+            "hyg",
+            "--observation",
+            "ok",
+            "--a",
+            "a",
+            "--b",
+            "b",
+        ],
+        "",
+    );
+    assert_eq!(code(&cmp_ok), Some(0), "{}", stderr(&cmp_ok));
+    let ok_text = stdout(&cmp_ok);
+    assert!(
+        ok_text.contains("true=5/5") && ok_text.contains("true=0/5"),
+        "{ok_text}"
+    );
+    assert!(!ok_text.contains("completed="), "{ok_text}");
+
+    // 2. Tied medians with direction set say medians are tied (not "no direction").
+    let cmp_tied = store.run(
+        &[
+            "compare",
+            "--measurement",
+            "hyg",
+            "--observation",
+            "lat",
+            "--a",
+            "a",
+            "--b",
+            "b",
+        ],
+        "",
+    );
+    assert_eq!(code(&cmp_tied), Some(0), "{}", stderr(&cmp_tied));
+    let tied_text = stdout(&cmp_tied);
+    assert!(!tied_text.contains("no direction"), "{tied_text}");
+
+    // 3. Selection + verdict text have no raw Debug formatting (`Some(`, `n=(`, `{"`, `[]`).
+    let sel = store.run(
+        &[
+            "compare",
+            "--measurement",
+            "hyg",
+            "--observation",
+            "ok",
+            "--a",
+            "a",
+            "--b",
+            "b",
+            "--selection",
+            "--require-better",
+            "a",
+        ],
+        "",
+    );
+    assert_eq!(code(&sel), Some(0), "{}", stderr(&sel));
+    let sel_text = stdout(&sel);
+    assert!(
+        sel_text.contains("group=- conditions=none without_tags=none"),
+        "{sel_text}"
+    );
+    assert!(sel_text.contains("n=5/5"), "{sel_text}");
+    assert!(!sel_text.contains("Some("), "{sel_text}");
+    assert!(!sel_text.contains("n=("), "{sel_text}");
+    assert!(!sel_text.contains("{}"), "{sel_text}");
+    assert!(!sel_text.contains("[]"), "{sel_text}");
+
+    // 4. Mutation --dry-run text has no raw JSON quotes/brackets/nulls.
+    let dry_tag = store.run(&["tag", "--tag", "smoke", "1", "--dry-run"], "");
+    assert_eq!(code(&dry_tag), Some(0), "{}", stderr(&dry_tag));
+    let tag_text = stdout(&dry_tag);
+    assert!(!tag_text.contains("[\""), "{tag_text}");
+    assert!(!tag_text.contains("null"), "{tag_text}");
+
+    let dry_rm = store.run(&["rm", "1", "--dry-run"], "");
+    assert_eq!(code(&dry_rm), Some(0), "{}", stderr(&dry_rm));
+    let rm_text = stdout(&dry_rm);
+    assert!(!rm_text.contains("[\""), "{rm_text}");
+    assert!(!rm_text.contains("null"), "{rm_text}");
+
+    // 5. spec check text has no raw JSON/Debug formatting.
+    let dir = store.path.parent().unwrap();
+    let spec_path = dir.join("hygiene.toml");
+    std::fs::write(
+        &spec_path,
+        "spec = 1\nmeasurement = \"m\"\ncommand = [\"echo\", \"{mode}\"]\ntimeout = \"5s\"\nrepeat = 2\n[grid]\nmode = [\"fast\", \"slow\"]\n",
+    )
+    .unwrap();
+    let checked = store.run(&["spec", "check", spec_path.to_str().unwrap()], "");
+    assert_eq!(code(&checked), Some(0), "{}", stderr(&checked));
+    let check_text = stdout(&checked);
+    assert!(check_text.contains("mode=fast"), "{check_text}");
+    assert!(!check_text.contains("Some("), "{check_text}");
+    assert!(!check_text.contains("{\""), "{check_text}");
+    assert!(!check_text.contains("[\""), "{check_text}");
+}
+
+#[test]
+fn status_truncation_rm_tag_missing_db_and_cross_workspace_batch_hints() {
+    let schema = schema_document();
+
+    // 1. Missing --db on rm/tag returns store_unreachable (not io).
+    let dir = tempfile::Builder::new()
+        .prefix("ledgerbook-missing-mut-")
+        .tempdir()
+        .unwrap();
+    let missing = dir.path().join("does-not-exist.db");
+    for args in [
+        &["--json", "rm", "1", "--yes"][..],
+        &["--json", "tag", "--tag", "foo", "1"],
+    ] {
+        let res = Store::at(missing.clone()).run(args, "");
+        assert_eq!(code(&res), Some(1), "{args:?}: {}", stderr(&res));
+        assert_eq!(
+            json_of(&stderr(&res))["error"]["code"],
+            "store_unreachable",
+            "{args:?}: {}",
+            stderr(&res)
+        );
+    }
+
+    // 2. status truncation flag in JSON and stderr notice in text mode.
+    let status_store = Store::in_dir(dir.path());
+    assert_eq!(code(&status_store.run(&["record"], FLAG_RUN)), Some(0));
+    let jobs_dir = dir.path().join("store.db.jobs");
+    std::fs::create_dir_all(&jobs_dir).unwrap();
+    for i in 0..22 {
+        let id = format!("20261230T1000{:02}-{i:04x}", i);
+        let record = serde_json::json!({
+            "spec": "spec.toml",
+            "started_ms": 1_767_000_000_000_i64 + i as i64 * 1000,
+        });
+        std::fs::write(
+            jobs_dir.join(format!("{id}.json")),
+            serde_json::to_string(&record).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(jobs_dir.join(format!("{id}.done")), "0").unwrap();
+    }
+
+    let status_text = status_store.run(&["status"], "");
+    assert_eq!(code(&status_text), Some(0), "{}", stderr(&status_text));
+    assert!(
+        stderr(&status_text).contains("showing the newest 10 of 22 jobs"),
+        "{}",
+        stderr(&status_text)
+    );
+
+    let status_json = status_store.run(&["--json", "status"], "");
+    assert_eq!(code(&status_json), Some(0), "{}", stderr(&status_json));
+    assert_matches(&schema, "status", &stdout(&status_json));
+    let status_doc = json_of(&stdout(&status_json));
+    assert_eq!(status_doc["truncated"], true);
+    assert_eq!(status_doc["jobs"].as_array().unwrap().len(), 10);
+
+    let status_all = status_store.run(&["--json", "status", "--all"], "");
+    assert_eq!(code(&status_all), Some(0), "{}", stderr(&status_all));
+    assert_matches(&schema, "status", &stdout(&status_all));
+    let status_all_doc = json_of(&stdout(&status_all));
+    assert_eq!(status_all_doc["truncated"], false);
+    assert_eq!(status_all_doc["jobs"].as_array().unwrap().len(), 22);
+
+    // 3. Cross-workspace batch hints on rm --batch and tag --batch.
+    let machine = Machine::new("mut-cross-ws");
+    let ws_a = machine.folder("ws-a");
+    let ws_b = machine.folder("ws-b");
+    machine.init(&ws_a, "alpha");
+    machine.init(&ws_b, "beta");
+    let batch_id = "20261230T111111-beef";
+    let run_a = format!(
+        r#"{{"measurement":"m","conditions":{{"batch":"{batch_id}"}},"observations":[{{"name":"x","kind":"flag","value":true}}]}}"#
+    );
+    assert_eq!(code(&machine.run(&ws_a, &["record"], &run_a)), Some(0));
+    assert_eq!(code(&machine.run(&ws_b, &["record"], FLAG_RUN)), Some(0));
+
+    for args in [
+        &["--json", "rm", "--batch", batch_id, "--yes"][..],
+        &["--json", "tag", "--tag", "keep", "--batch", batch_id],
+    ] {
+        let res = machine.run(&ws_b, args, "");
+        assert_eq!(code(&res), Some(2), "{args:?}: {}", stderr(&res));
+        let err_doc = json_of(&stderr(&res));
+        assert_eq!(err_doc["error"]["code"], "no_batch", "{err_doc}");
+        assert_eq!(err_doc["error"]["batch"], batch_id, "{err_doc}");
+        let workspaces = err_doc["error"]["workspaces"].as_array().unwrap();
+        assert_eq!(workspaces.len(), 1, "{err_doc}");
+        assert_eq!(workspaces[0]["name"], "alpha", "{err_doc}");
+    }
 }

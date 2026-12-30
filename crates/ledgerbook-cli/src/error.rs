@@ -370,8 +370,8 @@ error_codes! {
     CliError::NotConfirmed => "not_confirmed", CliError::NotConfirmed;
     CliError::NoBatch | CliError::BatchMissing(..) => "no_batch", CliError::NoBatch;
     CliError::NoSuchJob(_) => "no_such_job", CliError::NoSuchJob("x".into());
-    CliError::VerdictNotMet(_) => "verdict_not_met", CliError::VerdictNotMet(Box::new(Unmet { group: "x".into(), answer: crate::output::Answer { text: String::new(), json: serde_json::Value::Null } }));
-    CliError::RequirementNotMet(_) => "requirement_not_met", CliError::RequirementNotMet(Box::new(crate::output::Answer { text: String::new(), json: serde_json::Value::Null }));
+    CliError::VerdictNotMet(_) => "verdict_not_met", CliError::VerdictNotMet(Box::new(Unmet { group: "x".into(), answer: crate::output::Answer::Text(String::new()) }));
+    CliError::RequirementNotMet(_) => "requirement_not_met", CliError::RequirementNotMet(Box::new(crate::output::Answer::Text(String::new())));
     CliError::Measure(MeasureError::Interrupted) => "interrupted", CliError::Measure(MeasureError::Interrupted);
     CliError::Measure(MeasureError::NoCommand) => "no_command", CliError::Measure(MeasureError::NoCommand);
     CliError::Measure(MeasureError::NotStarted(_)) => "command_not_started", CliError::Measure(MeasureError::NotStarted(sequester::Error::Machine(io::Error::other("x"))));

@@ -32,7 +32,7 @@ fn commands() -> Json {
             }).collect();
             let constraints: &[&str] = match name.as_str() {
                 "compare" => &[
-                    "distinct --a and --b, no --group",
+                    "distinct --a and --b",
                     "--tolerance requires --require-not-worse",
                     "--pair-coverage requires --pair-by",
                 ],
@@ -176,9 +176,12 @@ pub fn document() -> Json {
             "rm": { "type": "object", "required": ["removed"], "additionalProperties": false,
                 "properties": { "removed": { "type": "integer" } } },
             "spec_run_background": { "$ref": "#/$defs/job" },
-            "status": { "type": "object", "required": ["jobs"], "additionalProperties": false,
+            "status": { "type": "object", "required": ["jobs", "truncated"], "additionalProperties": false,
                 "description": "Every job, newest first (at most ten unless --all is given); `status JOB` prints one job as status_job.",
-                "properties": { "jobs": { "type": "array", "items": { "$ref": "#/$defs/job" } } } },
+                "properties": {
+                    "jobs": { "type": "array", "items": { "$ref": "#/$defs/job" } },
+                    "truncated": { "type": "boolean", "description": "True when older jobs were omitted; pass --all to list every job." }
+                } },
             "status_job": { "$ref": "#/$defs/job" },
             "spec_check": { "$ref": "#/$defs/spec_checked" },
             "spec_run": { "$ref": "#/$defs/spec_run" },
@@ -292,15 +295,29 @@ fn required_summary() -> Json {
                     "runs": { "type": "integer", "minimum": 0, "description": "The runs read that carry it." },
                     "values": { "type": "integer", "minimum": 0, "description": "The distinct values they gave." }
                 } },
-            "median_at_most": { "type": ["object", "null"], "description": "--require-median-at-most (ADR 2etn): null when not given.",
-                "required": ["observation", "bound", "met", "groups", "over"], "additionalProperties": false,
-                "properties": {
-                    "observation": { "type": "string" },
-                    "bound": { "type": "number", "description": "The bound, in the observation's unit." },
-                    "met": { "type": "boolean", "description": "Whether at least one group has numbers of it and no group's median is over the bound." },
-                    "groups": { "type": "integer", "minimum": 0, "description": "The groups read that have numbers of it." },
-                    "over": { "type": "array", "items": { "type": "string" }, "description": "The groups whose median is over the bound." }
-                } }
+            "median_at_most": {
+                "description": "--require-median-at-most (ADR 2etn): null when not given, one check object when given once, or an array of check objects when repeated.",
+                "anyOf": [
+                    { "type": "null" },
+                    { "type": "object", "required": ["observation", "bound", "met", "groups", "over"], "additionalProperties": false,
+                      "properties": {
+                          "observation": { "type": "string" },
+                          "bound": { "type": "number", "description": "The bound, in the observation's unit." },
+                          "met": { "type": "boolean", "description": "Whether at least one group has numbers of it and no group's median is over the bound." },
+                          "groups": { "type": "integer", "minimum": 0, "description": "The groups read that have numbers of it." },
+                          "over": { "type": "array", "items": { "type": "string" }, "description": "The groups whose median is over the bound." }
+                      } },
+                    { "type": "array", "minItems": 2,
+                      "items": { "type": "object", "required": ["observation", "bound", "met", "groups", "over"], "additionalProperties": false,
+                          "properties": {
+                              "observation": { "type": "string" },
+                              "bound": { "type": "number", "description": "The bound, in the observation's unit." },
+                              "met": { "type": "boolean", "description": "Whether at least one group has numbers of it and no group's median is over the bound." },
+                              "groups": { "type": "integer", "minimum": 0, "description": "The groups read that have numbers of it." },
+                              "over": { "type": "array", "items": { "type": "string" }, "description": "The groups whose median is over the bound." }
+                          } } }
+                ]
+            }
         }
     })
 }

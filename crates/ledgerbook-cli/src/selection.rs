@@ -94,22 +94,44 @@ impl SelectionScan {
         let names: BTreeSet<_> = observations.iter().chain(required).collect();
         let strict = !required.is_empty();
         let mut met = !group_names.is_empty();
-        let mut rows = Vec::new();
         let batch = filter.conditions.get(ledgerbook::workflow::BATCH);
-        let _ = writeln!(
-            answer.text,
-            "selection: {} batch={} scanned={} matched={} selected={} truncated={} include_failed={} group={:?} conditions={:?} without_tags={:?}",
-            filter.measurement.as_deref().unwrap_or_default(),
-            batch.map_or("any", String::as_str),
-            stats.scanned,
-            stats.matched,
-            self.selected,
-            stats.truncated,
-            self.include_failed,
-            filter.group,
-            filter.conditions,
-            filter.without_tags
-        );
+        let group_text = if filter_args.groups.is_empty() {
+            filter.group.as_deref().unwrap_or("-").to_string()
+        } else {
+            filter_args.groups.join(", ")
+        };
+        let cond_text = if filter.conditions.is_empty() {
+            "none".to_string()
+        } else {
+            filter
+                .conditions
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let tags_text = if filter.without_tags.is_empty() {
+            "none".to_string()
+        } else {
+            filter.without_tags.join(", ")
+        };
+        let mut rows = Vec::new();
+        if let Answer::Text(text) = answer {
+            let _ = writeln!(
+                text,
+                "selection: {} batch={} scanned={} matched={} selected={} truncated={} include_failed={} group={} conditions={} without_tags={}",
+                filter.measurement.as_deref().unwrap_or_default(),
+                batch.map_or("any", String::as_str),
+                stats.scanned,
+                stats.matched,
+                self.selected,
+                stats.truncated,
+                self.include_failed,
+                group_text,
+                cond_text,
+                tags_text
+            );
+        }
         for group in &group_names {
             let counts = self.groups.get(*group);
             let selected = counts.map_or(0, |c| c.selected);
@@ -129,43 +151,55 @@ impl SelectionScan {
                 if required.contains(name) {
                     met &= selected > 0 && completed == selected && missing == 0;
                 }
-                let _ = writeln!(
-                    answer.text,
-                    "  {group} {name} selected={selected} completed={completed} failed={failed} unreported={unreported} missing={missing} usable={usable}"
-                );
-                rows.push(json!({
-                    "group": group,
-                    "observation": name,
-                    "selected": selected,
-                    "completed": completed,
-                    "failed": failed,
-                    "unreported": unreported,
-                    "missing": missing,
-                    "usable": usable
-                }));
+                match answer {
+                    Answer::Text(text) => {
+                        let _ = writeln!(
+                            text,
+                            "  {group} {name} selected={selected} completed={completed} failed={failed} unreported={unreported} missing={missing} usable={usable}"
+                        );
+                    }
+                    Answer::Json(_) => {
+                        rows.push(json!({
+                            "group": group,
+                            "observation": name,
+                            "selected": selected,
+                            "completed": completed,
+                            "failed": failed,
+                            "unreported": unreported,
+                            "missing": missing,
+                            "usable": usable
+                        }));
+                    }
+                }
             }
         }
-        if strict {
-            let _ = writeln!(answer.text, "coverage met={met}");
+        match answer {
+            Answer::Text(text) => {
+                if strict {
+                    let _ = writeln!(text, "coverage met={met}");
+                }
+            }
+            Answer::Json(json) => {
+                json["selection"] = json!({
+                    "decisions": [],
+                    "measurement": filter.measurement,
+                    "batch": batch,
+                    "group": filter.group,
+                    "conditions": filter.conditions,
+                    "without_tags": filter.without_tags,
+                    "include_failed": self.include_failed,
+                    "scanned": stats.scanned,
+                    "matched": stats.matched,
+                    "truncated": stats.truncated,
+                    "selected": self.selected,
+                    "groups": group_names.into_iter().collect::<Vec<_>>(),
+                    "coverage": rows,
+                    "expected_groups": expected,
+                    "required_observations": required,
+                    "met": strict.then_some(met)
+                });
+            }
         }
-        answer.json["selection"] = json!({
-            "decisions": [],
-            "measurement": filter.measurement,
-            "batch": batch,
-            "group": filter.group,
-            "conditions": filter.conditions,
-            "without_tags": filter.without_tags,
-            "include_failed": self.include_failed,
-            "scanned": stats.scanned,
-            "matched": stats.matched,
-            "truncated": stats.truncated,
-            "selected": self.selected,
-            "groups": group_names.into_iter().collect::<Vec<_>>(),
-            "coverage": rows,
-            "expected_groups": expected,
-            "required_observations": required,
-            "met": strict.then_some(met)
-        });
         Ok(!strict || met)
     }
 }

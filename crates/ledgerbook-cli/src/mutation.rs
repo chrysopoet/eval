@@ -1,7 +1,7 @@
 //! Preview on a read snapshot. Re-resolve the same request under a SQLite write transaction.
 use crate::{
-    confirmed, filter_from, inspection_file, output, resolve_batch, Answer, CliError, FilterArgs,
-    NarrowArgs, ReadStore, RunId, RunStore, SqliteStore,
+    batch_locations, confirmed, filter_from, inspection_file, output, resolve_batch, Answer,
+    CliError, CommonNarrowArgs, FilterArgs, ReadStore, RunId, RunStore, SqliteStore,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -36,15 +36,17 @@ impl Scope {
         &self,
         store: &impl ReadStore,
         path: &Path,
+        db_override: bool,
         action: &Action,
     ) -> Result<(Vec<RunId>, Value), CliError> {
         let filter = resolve_batch(
             store,
             FilterArgs {
                 measurement: self.measurement.clone(),
-                narrow: NarrowArgs {
+                groups: Vec::new(),
+                narrow: CommonNarrowArgs {
                     batch: self.batch.clone(),
-                    ..NarrowArgs::default()
+                    ..CommonNarrowArgs::default()
                 },
             },
         )?;
@@ -60,9 +62,17 @@ impl Scope {
             }
             measurements.insert(name);
         }
-        if filter.narrow.batch.is_some() {
+        if let Some(batch_id) = filter.narrow.batch.as_deref() {
             let runs = store.list(&filter_from(&filter)?)?;
             if runs.is_empty() {
+                if self.batch.as_deref() != Some("last") {
+                    let places = if !db_override {
+                        batch_locations(path, batch_id)
+                    } else {
+                        Vec::new()
+                    };
+                    return Err(CliError::BatchMissing(batch_id.into(), places));
+                }
                 return Err(CliError::NoBatch);
             }
             for run in runs {
@@ -84,29 +94,53 @@ impl Scope {
         Ok((ids.into_iter().collect(), document))
     }
 
-    pub fn execute(self, db: Option<&Path>, action: Action) -> Result<Answer, CliError> {
+    pub fn execute(
+        self,
+        db: Option<&Path>,
+        action: Action,
+        as_json: bool,
+    ) -> Result<Answer, CliError> {
         let (file, _hold) = inspection_file(db)?;
+        // Inspect before canonicalize so a missing --db reports store_unreachable instead of io.
+        let inspected = SqliteStore::inspect(&file)?;
         let path = std::fs::canonicalize(&file).map_err(|e| {
             CliError::io(
                 format!("could not resolve store path {}", file.display()),
                 e,
             )
         })?;
-        let (ids, preview) = self.selection(&SqliteStore::inspect(&path)?, &path, &action)?;
+        let (ids, preview) = self.selection(&inspected, &path, db.is_some(), &action)?;
+        drop(inspected);
         if self.dry_run {
-            return Ok(Answer {
-                text: format!(
-                    "{} {} runs in {} batch={} measurements={} ids={} tag={}\n",
-                    preview["operation"],
-                    ids.len(),
-                    path.display(),
-                    preview["batch"],
-                    preview["measurements"],
-                    preview["ids"],
-                    preview["tag"]
-                ),
-                json: preview,
-            });
+            if as_json {
+                return Ok(Answer::Json(preview));
+            }
+            let op = preview["operation"].as_str().unwrap_or("mutation");
+            let batch = preview["batch"].as_str().unwrap_or("-");
+            let measurements = preview["measurements"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "-".into());
+            let ids_text = ids
+                .iter()
+                .map(|id| id.0.to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let tag_suffix = preview["tag"]
+                .as_str()
+                .map(|t| format!(" tag={t}"))
+                .unwrap_or_default();
+            return Ok(Answer::Text(format!(
+                "{op} {} runs in {} batch={batch} measurements={measurements} ids={ids_text}{tag_suffix}\n",
+                ids.len(),
+                path.display()
+            )));
         }
         let stale =
             || CliError::Usage("selection changed. Review a new --dry-run before retrying".into());
@@ -133,7 +167,7 @@ impl Scope {
             }
         }
         SqliteStore::open(&path)?.reviewed_write(|store| {
-            if self.selection(store, &path, &action)?.1 != preview {
+            if self.selection(store, &path, db.is_some(), &action)?.1 != preview {
                 return Err(stale());
             }
             match action {
@@ -143,9 +177,9 @@ impl Scope {
                     } else {
                         store.tag(&ids, &tag)?
                     };
-                    Ok(output::tagged(&tag, remove, ids.len(), changed))
+                    Ok(output::tagged(&tag, remove, ids.len(), changed, as_json))
                 }
-                Action::Remove { .. } => Ok(output::removed(store.delete(&ids)?)),
+                Action::Remove { .. } => Ok(output::removed(store.delete(&ids)?, as_json)),
             }
         })
     }

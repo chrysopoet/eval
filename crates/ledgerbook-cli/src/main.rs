@@ -175,7 +175,7 @@ enum Command {
         #[arg(long)]
         observation: Option<String>,
         #[command(flatten)]
-        filter: MeasurementFilter,
+        filter: SummaryFilter,
         /// Read every run, including those that failed (`completed` false). Without it, failed runs are
         /// left out of every observation but `completed`, and each group says how many (`not_completed`).
         #[arg(long)]
@@ -196,13 +196,13 @@ enum Command {
         #[arg(long, value_name = "OBSERVATION")]
         require_one_value: Option<String>,
         /// Exit 3 unless every group read that has numbers of this observation has a median at
-        /// most NUMBER, and at least one group has them: `walk_ms=20`. NUMBER is in the
-        /// observation's unit, or has a unit after it that converts to it: `peak=12GiB`. A memory
-        /// size needs the unit (`unit_required`), and a unit that does not convert is refused
+        /// most NUMBER, and at least one group has them: `walk_ms=20`. Can be repeated. NUMBER is in
+        /// the observation's unit, or has a unit after it that converts to it: `peak=12GiB`. A
+        /// memory size needs the unit (`unit_required`), and a unit that does not convert is refused
         /// (`unit_mismatch`). Flags, text and predictions are refused (`not_numeric`). The summary
         /// is printed either way.
         #[arg(long, value_name = "OBSERVATION=NUMBER[UNIT]", value_parser = parse_bound)]
-        require_median_at_most: Option<(String, summary::Bound)>,
+        require_median_at_most: Vec<(String, summary::Bound)>,
     },
     /// A table of one observation, one row per group, against a baseline.
     ///
@@ -285,7 +285,7 @@ enum Command {
         #[arg(long)]
         b: String,
         #[command(flatten)]
-        filter: MeasurementFilter,
+        filter: CompareFilter,
         /// Read every run, including those that failed (`completed` false). Without it, failed runs are
         /// left out of every observation but `completed`, and each group says how many (`not_completed`).
         #[arg(long)]
@@ -339,11 +339,14 @@ struct ListFilter {
     /// Only runs of this measurement.
     #[arg(long)]
     measurement: Option<String>,
+    /// Only runs in this group.
+    #[arg(long)]
+    group: Option<String>,
     #[command(flatten)]
-    narrow: NarrowArgs,
+    narrow: CommonNarrowArgs,
 }
 
-/// The filters of the commands that read one measurement: it is required.
+/// The filters of `report`: one required measurement and optional single group.
 #[derive(Args, Clone)]
 struct MeasurementFilter {
     /// Include resolved filters and per-group evidence counts in the result.
@@ -352,16 +355,45 @@ struct MeasurementFilter {
     /// The measurement whose runs are read.
     #[arg(long)]
     measurement: String,
-    #[command(flatten)]
-    narrow: NarrowArgs,
-}
-
-/// The filters every reading command takes beside the measurement.
-#[derive(Args, Clone, Default)]
-struct NarrowArgs {
     /// Only runs in this group.
     #[arg(long)]
     group: Option<String>,
+    #[command(flatten)]
+    narrow: CommonNarrowArgs,
+}
+
+/// The filters of `summary`: one required measurement and repeatable `--group`.
+#[derive(Args, Clone)]
+struct SummaryFilter {
+    /// Include resolved filters and per-group evidence counts in the result.
+    #[arg(long)]
+    selection: bool,
+    /// The measurement whose runs are read.
+    #[arg(long)]
+    measurement: String,
+    /// Only runs in this group. Can be repeated.
+    #[arg(long = "group", value_name = "GROUP")]
+    groups: Vec<String>,
+    #[command(flatten)]
+    narrow: CommonNarrowArgs,
+}
+
+/// The filters of `compare`: one required measurement, no `--group` (compare takes `--a` and `--b`).
+#[derive(Args, Clone)]
+struct CompareFilter {
+    /// Include resolved filters and per-group evidence counts in the result.
+    #[arg(long)]
+    selection: bool,
+    /// The measurement whose runs are read.
+    #[arg(long)]
+    measurement: String,
+    #[command(flatten)]
+    narrow: CommonNarrowArgs,
+}
+
+/// The filters every reading command shares beside measurement and group.
+#[derive(Args, Clone, Default)]
+struct CommonNarrowArgs {
     /// Only runs with this condition, as KEY=VALUE. Can be repeated.
     #[arg(long = "condition", value_name = "KEY=VALUE")]
     conditions: Vec<String>,
@@ -378,13 +410,15 @@ struct NarrowArgs {
 #[derive(Clone, Default)]
 struct FilterArgs {
     measurement: Option<String>,
-    narrow: NarrowArgs,
+    groups: Vec<String>,
+    narrow: CommonNarrowArgs,
 }
 
 impl From<ListFilter> for FilterArgs {
     fn from(filter: ListFilter) -> Self {
         Self {
             measurement: filter.measurement,
+            groups: filter.group.into_iter().collect(),
             narrow: filter.narrow,
         }
     }
@@ -394,6 +428,27 @@ impl From<MeasurementFilter> for FilterArgs {
     fn from(filter: MeasurementFilter) -> Self {
         Self {
             measurement: Some(filter.measurement),
+            groups: filter.group.into_iter().collect(),
+            narrow: filter.narrow,
+        }
+    }
+}
+
+impl From<SummaryFilter> for FilterArgs {
+    fn from(filter: SummaryFilter) -> Self {
+        Self {
+            measurement: Some(filter.measurement),
+            groups: filter.groups,
+            narrow: filter.narrow,
+        }
+    }
+}
+
+impl From<CompareFilter> for FilterArgs {
+    fn from(filter: CompareFilter) -> Self {
+        Self {
+            measurement: Some(filter.measurement),
+            groups: Vec::new(),
             narrow: filter.narrow,
         }
     }
@@ -413,12 +468,7 @@ fn main() -> ExitCode {
     let mut active_worker: Option<ActiveWorker> = None;
     match run(cli, &mut active_worker) {
         Ok(answer) => {
-            let text = if as_json {
-                output::json_text(&answer.json)
-            } else {
-                answer.text
-            };
-            let code = write_out_code(&text);
+            let code = write_answer_code(&answer);
             let _ = io::stderr().flush();
             if let Some(active) = active_worker {
                 if let Err(error) = active.worker.finish(code) {
@@ -442,12 +492,7 @@ fn main() -> ExitCode {
                 _ => None,
             };
             if let Some(answer) = unmet_answer {
-                let shown = if as_json {
-                    output::json_text(&answer.json)
-                } else {
-                    answer.text.clone()
-                };
-                let code = write_out_code(&shown);
+                let code = write_answer_code(answer);
                 if code != 0 {
                     let _ = io::stderr().flush();
                     if let Some(active) = active_worker {
@@ -474,10 +519,22 @@ fn main() -> ExitCode {
     }
 }
 
-/// Writes the result and returns the process exit code (0, 141 on broken pipe, or 1 on write error).
-fn write_out_code(text: &str) -> u8 {
+/// Writes an `Answer` directly to stdout (streaming JSON without building an intermediate String),
+/// returning 0 on success, 141 on broken pipe, or 1 on any other I/O error.
+fn write_answer_code(answer: &Answer) -> u8 {
     let mut out = io::stdout().lock();
-    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+    write_answer_to(&mut out, answer)
+}
+
+fn write_answer_to(out: &mut impl Write, answer: &Answer) -> u8 {
+    let result: io::Result<()> = match answer {
+        Answer::Text(text) => out.write_all(text.as_bytes()).and_then(|()| out.flush()),
+        Answer::Json(value) => serde_json::to_writer_pretty(&mut *out, value)
+            .map_err(io::Error::from)
+            .and_then(|()| out.write_all(b"\n"))
+            .and_then(|()| out.flush()),
+    };
+    match result {
         Ok(()) => 0,
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => EXIT_OUTPUT_CLOSED,
         Err(error) => {
@@ -490,9 +547,10 @@ fn write_out_code(text: &str) -> u8 {
     }
 }
 
-/// Writes the result. A closed output, as when piped into `head`, is exit code 141, not a crash.
+/// Writes text to stdout. A closed output, as when piped into `head`, is exit code 141, not a crash.
 fn write_out(text: &str) -> ExitCode {
-    ExitCode::from(write_out_code(text))
+    let mut out = io::stdout().lock();
+    ExitCode::from(write_answer_to(&mut out, &Answer::Text(text.to_owned())))
 }
 
 /// One line on standard error: `ledgerbook: <message>`, or a JSON object with the error's code.
@@ -629,10 +687,10 @@ fn run(cli: Cli, active_worker: &mut Option<ActiveWorker>) -> Result<Answer, Cli
             *hold.borrow_mut() = held;
             if dry_run {
                 let preview = SqliteStore::inspect_migration(&file)?;
-                Ok(output::migration_preview(&preview))
+                Ok(output::migration_preview(&preview, machine_output))
             } else {
                 let report = SqliteStore::migrate(&file, backup.as_deref())?;
-                Ok(output::migration_report(&report))
+                Ok(output::migration_report(&report, machine_output))
             }
         }
         Command::Store => {
@@ -655,14 +713,20 @@ fn run(cli: Cli, active_worker: &mut Option<ActiveWorker>) -> Result<Answer, Cli
                     .join(ledgerbook_sqlite::FILE_NAME);
                 ("workspace", Some(name.to_string()), path)
             };
-            Ok(Answer {
-                text: format!(
+            if machine_output {
+                Ok(Answer::Json(serde_json::json!({
+                    "source": source,
+                    "workspace": workspace,
+                    "path": path.display().to_string(),
+                    "exists": path.is_file()
+                })))
+            } else {
+                Ok(Answer::Text(format!(
                     "{source} {} {}\n",
                     workspace.as_deref().unwrap_or("-"),
                     path.display()
-                ),
-                json: serde_json::json!({"source":source,"workspace":workspace,"path":path.display().to_string(),"exists":path.is_file()}),
-            })
+                )))
+            }
         }
         Command::Report {
             observation,
@@ -710,7 +774,13 @@ fn run(cli: Cli, active_worker: &mut Option<ActiveWorker>) -> Result<Answer, Cli
                     row.summary.key
                 );
             }
-            let mut answer = output::report(&observation, baseline.as_deref(), &rows, markdown);
+            let mut answer = output::report(
+                &observation,
+                baseline.as_deref(),
+                &rows,
+                markdown,
+                machine_output,
+            );
             if let Some(sel) = &selection_scan {
                 sel.attach(
                     &filter,
@@ -752,7 +822,11 @@ fn run(cli: Cli, active_worker: &mut Option<ActiveWorker>) -> Result<Answer, Cli
         Command::Tag { tag, remove, scope } => {
             ledgerbook::domain::check_name(&tag)
                 .map_err(|_| CliError::Usage(format!("'{tag}' is not a tag name")))?;
-            scope.execute(db.as_deref(), mutation::Action::Tag(tag, remove))
+            scope.execute(
+                db.as_deref(),
+                mutation::Action::Tag(tag, remove),
+                machine_output,
+            )
         }
         Command::Rm { scope, yes } => scope.execute(
             db.as_deref(),
@@ -760,6 +834,7 @@ fn run(cli: Cli, active_worker: &mut Option<ActiveWorker>) -> Result<Answer, Cli
                 yes,
                 unattended: non_interactive,
             },
+            machine_output,
         ),
         Command::Status { job, all } => {
             let (store, file) = read()?;
@@ -792,27 +867,42 @@ fn run(cli: Cli, active_worker: &mut Option<ActiveWorker>) -> Result<Answer, Cli
                 Ok(job)
             };
             match job {
-                Some(id) => Ok(output::job(&count(jobs::read(&dir, &id)?)?)),
+                Some(id) => Ok(output::job(&count(jobs::read(&dir, &id)?)?, machine_output)),
                 None => {
                     let limit = (!all).then_some(STATUS_JOBS);
-                    let listed = jobs::list(&dir, limit)?
+                    let list = jobs::list(&dir, limit)?;
+                    let listed = list
+                        .jobs
                         .into_iter()
                         .map(count)
                         .collect::<Result<Vec<_>, _>>()?;
-                    Ok(output::jobs(&listed))
+                    if list.truncated && !machine_output {
+                        eprintln!(
+                            "ledgerbook: showing the newest {} of {} jobs; use --all to list every job",
+                            listed.len(),
+                            list.total
+                        );
+                    }
+                    Ok(output::jobs(&listed, list.truncated, machine_output))
                 }
             }
         }
         Command::Record { file, conditions } => {
-            let mut store = open()?;
+            // Confirm workspace resolution (without creating files) and validate flags, input JSON,
+            // and domain rules before creating or opening a store.
+            if db.is_none() {
+                let place = workroom_fs::here()?;
+                let room = workroom_fs::workroom(&place);
+                room.locate(&place.working_dir)?;
+            }
+            let from_flags = parse_conditions(&conditions)?;
             let text = read_input(file)?;
             let mut data = json::run_data_from_json(&text, now_ms()?)?;
-            data.conditions = layer_conditions(
-                machine_conditions(),
-                data.conditions,
-                parse_conditions(&conditions)?,
-            );
-            Ok(output::recorded(record(&mut store, data)?))
+            data.conditions = layer_conditions(machine_conditions(), data.conditions, from_flags);
+            data.validate()
+                .map_err(ledgerbook::error::RecordError::Invalid)?;
+            let mut store = open()?;
+            Ok(output::recorded(record(&mut store, data)?, machine_output))
         }
         Command::Run {
             conditions,
@@ -831,12 +921,9 @@ fn run(cli: Cli, active_worker: &mut Option<ActiveWorker>) -> Result<Answer, Cli
                 ledgerbook::error::RecordError::Store(e) => CliError::AfterRun(e),
                 other => CliError::Record(other),
             })?;
-            Ok(output::recorded(id))
+            Ok(output::recorded(id, machine_output))
         }
-        Command::Schema => Ok(Answer {
-            text: output::json_text(&schema::document()),
-            json: schema::document(),
-        }),
+        Command::Schema => Ok(Answer::Json(schema::document())),
         Command::Measurement {
             action: MeasurementAction::List { filter, compact },
         } => {
@@ -850,7 +937,7 @@ fn run(cli: Cli, active_worker: &mut Option<ActiveWorker>) -> Result<Answer, Cli
             if all.is_empty() {
                 check_missing_batch(&store, &file, &filter)?;
             }
-            Ok(output::measurements(&all, compact))
+            Ok(output::measurements(&all, compact, machine_output))
         }
         Command::List { filter, limit, all } => {
             let (store, file) = read()?;
@@ -891,13 +978,13 @@ fn run(cli: Cli, active_worker: &mut Option<ActiveWorker>) -> Result<Answer, Cli
             } else {
                 None
             };
-            Ok(output::runs(&runs, tags.as_deref(), stats))
+            Ok(output::runs(&runs, tags.as_deref(), stats, machine_output))
         }
         Command::Show { id } => {
             let (store, _) = read()?;
             let run = store.get(RunId(id))?;
             let tags = store.tags_of(run.id)?;
-            Ok(output::run(&run, &tags))
+            Ok(output::run(&run, &tags, machine_output))
         }
         Command::Summary {
             observation,
@@ -911,8 +998,14 @@ fn run(cli: Cli, active_worker: &mut Option<ActiveWorker>) -> Result<Answer, Cli
         } => {
             let (store, file) = read()?;
             let show_selection = filter.selection;
-            let filter = resolve_batch(&store, filter.into())?;
+            let mut filter_args: FilterArgs = filter.into();
+            // Deduplicate requested groups while preserving deterministic order.
+            let group_set: std::collections::BTreeSet<String> =
+                filter_args.groups.iter().cloned().collect();
+            filter_args.groups = group_set.iter().cloned().collect();
+            let filter = resolve_batch(&store, filter_args)?;
             let query = filter_from(&filter)?;
+            let multi_group = group_set.len() > 1;
             let needs_selection = show_selection || !require_coverage.is_empty();
             let which = which_runs(include_failed);
             let mut single_scan = observation
@@ -925,20 +1018,27 @@ fn run(cli: Cli, active_worker: &mut Option<ActiveWorker>) -> Result<Answer, Cli
             let mut one_value_scan = require_one_value
                 .as_deref()
                 .map(|name| summary::OneValueScan::new(name, which));
-            let reuse_primary_for_bound = match (&observation, &require_median_at_most) {
-                (Some(obs), Some((bound_obs, _))) => obs == bound_obs,
-                _ => false,
-            };
-            let mut bound_scan = if reuse_primary_for_bound {
-                None
-            } else {
-                require_median_at_most
-                    .as_ref()
-                    .map(|(name, _)| summary::SummaryScan::new(name, which))
-            };
+            // Only create extra SummaryScans when `--observation` is set and a bound names another observation.
+            let mut extra_bound_scans =
+                std::collections::BTreeMap::<String, summary::SummaryScan>::new();
+            if let Some(primary) = observation.as_deref() {
+                for (bound_obs, _) in &require_median_at_most {
+                    if bound_obs != primary && !extra_bound_scans.contains_key(bound_obs) {
+                        extra_bound_scans.insert(
+                            bound_obs.clone(),
+                            summary::SummaryScan::new(bound_obs, which),
+                        );
+                    }
+                }
+            }
             let mut selection_scan =
                 needs_selection.then(|| selection::SelectionScan::new(include_failed));
-            let stats = store.scan_with_stats(&query, scan_limits, &mut |run| {
+            let mut multi_group_matched = 0usize;
+            let mut stats = store.scan_with_stats(&query, scan_limits, &mut |run| {
+                if multi_group && !group_set.contains(run.group_key().as_ref()) {
+                    return Ok(());
+                }
+                multi_group_matched += 1;
                 if let Some(scan) = &mut single_scan {
                     scan.add_bounded(run, scan_limits)?;
                 }
@@ -951,7 +1051,7 @@ fn run(cli: Cli, active_worker: &mut Option<ActiveWorker>) -> Result<Answer, Cli
                 if let Some(scan) = &mut one_value_scan {
                     scan.add(run);
                 }
-                if let Some(scan) = &mut bound_scan {
+                for scan in extra_bound_scans.values_mut() {
                     scan.add_bounded(run, scan_limits)?;
                 }
                 if let Some(sel) = &mut selection_scan {
@@ -959,6 +1059,9 @@ fn run(cli: Cli, active_worker: &mut Option<ActiveWorker>) -> Result<Answer, Cli
                 }
                 Ok(())
             })?;
+            if multi_group {
+                stats.matched = multi_group_matched;
+            }
             if stats.matched == 0 {
                 check_missing_batch(&store, &file, &filter)?;
             }
@@ -968,31 +1071,31 @@ fn run(cli: Cli, active_worker: &mut Option<ActiveWorker>) -> Result<Answer, Cli
                 _ => Vec::new(),
             };
             let measurement = filter.measurement.as_deref().unwrap_or_default();
-            for name in [
-                require_one_value.as_deref(),
-                require_median_at_most
-                    .as_ref()
-                    .map(|(name, _)| name.as_str()),
-            ]
-            .into_iter()
-            .flatten()
-            {
+            if let Some(name) = require_one_value.as_deref() {
                 ledgerbook::overview::check_names(&store, measurement, Some(name))?;
             }
-            let median_at_most = match &require_median_at_most {
-                Some((name, bound)) if reuse_primary_for_bound => {
-                    let groups = summaries
-                        .first()
-                        .map(|(_, groups)| groups.as_slice())
-                        .unwrap_or(&[]);
-                    Some(summary::check_median_at_most(groups, name, bound)?)
+            let mut checked_bound_names = std::collections::BTreeSet::new();
+            for (name, _) in &require_median_at_most {
+                if checked_bound_names.insert(name.as_str()) {
+                    ledgerbook::overview::check_names(&store, measurement, Some(name))?;
                 }
-                Some((name, bound)) => {
-                    let groups = bound_scan.expect("bound scan initialized").finish()?;
-                    Some(summary::check_median_at_most(&groups, name, bound)?)
-                }
-                None => None,
-            };
+            }
+            let mut finished_extra = std::collections::BTreeMap::<String, Vec<GroupSummary>>::new();
+            for (name, scan) in extra_bound_scans {
+                finished_extra.insert(name, scan.finish()?);
+            }
+            let mut median_checks = Vec::with_capacity(require_median_at_most.len());
+            for (name, bound) in &require_median_at_most {
+                let groups: &[GroupSummary] =
+                    if let Some(found) = summaries.iter().find(|(obs, _)| obs == name) {
+                        &found.1
+                    } else if let Some(found) = finished_extra.get(name) {
+                        found.as_slice()
+                    } else {
+                        &[]
+                    };
+                median_checks.push(summary::check_median_at_most(groups, name, bound)?);
+            }
             let passed = completed_scan.map(summary::CompletedScan::finish);
             let one_value = one_value_scan.map(summary::OneValueScan::finish);
             if require_coverage.is_empty() && summaries.iter().all(|(_, groups)| groups.is_empty())
@@ -1002,12 +1105,13 @@ fn run(cli: Cli, active_worker: &mut Option<ActiveWorker>) -> Result<Answer, Cli
             let mut answer = output::summary(
                 filter.measurement.as_deref().unwrap_or_default(),
                 &summaries,
+                machine_output,
             );
             output::summary_required(
                 &mut answer,
                 passed.as_ref(),
                 one_value.as_ref(),
-                median_at_most.as_ref(),
+                &median_checks,
             );
             let covered = if let Some(sel) = &selection_scan {
                 let names: Vec<_> = summaries.iter().map(|(name, _)| name.clone()).collect();
@@ -1025,7 +1129,7 @@ fn run(cli: Cli, active_worker: &mut Option<ActiveWorker>) -> Result<Answer, Cli
             let met = covered
                 && passed.as_ref().is_none_or(|c| c.met)
                 && one_value.as_ref().is_none_or(|c| c.met)
-                && median_at_most.as_ref().is_none_or(|c| c.met);
+                && median_checks.iter().all(|c| c.met);
             if met {
                 Ok(answer)
             } else {
@@ -1044,10 +1148,8 @@ fn run(cli: Cli, active_worker: &mut Option<ActiveWorker>) -> Result<Answer, Cli
             pair_by,
             pair_coverage,
         } => {
-            if a == b || filter.narrow.group.is_some() {
-                return Err(CliError::Usage(
-                    "compare needs distinct --a and --b and cannot be narrowed with --group".into(),
-                ));
+            if a == b {
+                return Err(CliError::Usage("compare needs distinct --a and --b".into()));
             }
             let (rule, wanted) = match (require_better, require_not_worse) {
                 (Some(group), _) => (output::Rule::Better, Some(group)),
@@ -1084,6 +1186,7 @@ fn run(cli: Cli, active_worker: &mut Option<ActiveWorker>) -> Result<Answer, Cli
                     selection.as_ref().map(|sel| (sel, &filter, stats)),
                     rule,
                     wanted,
+                    machine_output,
                 );
             }
             summary::check_comparable(&runs, &observation)?;
@@ -1095,7 +1198,8 @@ fn run(cli: Cli, active_worker: &mut Option<ActiveWorker>) -> Result<Answer, Cli
             let group_b = find_group(&groups, &b)?;
             let compared = summary::compare_groups(&observation, group_a, group_b)
                 .map_err(|error| not_comparable(error, group_a, group_b))?;
-            let mut answer = output::comparison(&observation, group_a, group_b, &compared);
+            let mut answer =
+                output::comparison(&observation, group_a, group_b, &compared, machine_output);
             if let Some(sel) = &selection {
                 sel.attach(
                     &filter,
@@ -1123,7 +1227,13 @@ fn run(cli: Cli, active_worker: &mut Option<ActiveWorker>) -> Result<Answer, Cli
                     percent,
                 )?,
             };
-            output::required(&mut answer, rule, &group, met, tolerance);
+            let selection_winner = selection.as_ref().map(|_| {
+                compared.favoured().map(|s| match s {
+                    Side::A => a.as_str(),
+                    Side::B => b.as_str(),
+                })
+            });
+            output::required(&mut answer, rule, &group, met, tolerance, selection_winner);
             if met {
                 Ok(answer)
             } else {
@@ -1216,12 +1326,13 @@ fn compare_paired(
     selection: Option<(&selection::SelectionScan, &FilterArgs, ScanStats)>,
     rule: output::Rule,
     wanted: Option<String>,
+    as_json: bool,
 ) -> Result<Answer, CliError> {
     let measurement = filter.measurement.as_deref().unwrap_or_default();
     ledgerbook::overview::check_names(store, measurement, Some(observation))?;
     let analysis = ledgerbook::pairing::analyse(runs, observation, a, b, key, include_failed)?;
     let paired = &analysis.test;
-    let mut answer = output::paired(observation, key, a, b, &analysis, coverage);
+    let mut answer = output::paired(observation, key, a, b, &analysis, coverage, as_json);
     if let Some((selected, filter, stats)) = selection {
         selected.attach(
             filter,
@@ -1244,7 +1355,13 @@ fn compare_paired(
             paired.better != Some(other)
         }
     };
-    output::required(&mut answer, rule, &group, met, None);
+    let selection_winner = selection.as_ref().map(|_| {
+        paired.better.map(|s| match s {
+            Side::A => a,
+            Side::B => b,
+        })
+    });
+    output::required(&mut answer, rule, &group, met, None, selection_winner);
     if met {
         Ok(answer)
     } else {
@@ -1327,9 +1444,10 @@ fn filter_from(args: &FilterArgs) -> Result<Filter, CliError> {
             ));
         }
     }
+    let group = (args.groups.len() == 1).then(|| args.groups[0].clone());
     Ok(Filter {
         measurement: args.measurement.clone(),
-        group: narrow.group.clone(),
+        group,
         conditions,
         limit: None,
         without_tags: narrow.without_tags.clone(),
@@ -1343,11 +1461,27 @@ fn resolve_batch(store: &impl ReadStore, mut args: FilterArgs) -> Result<FilterA
     if args.narrow.batch.as_deref() == Some("last") {
         let mut without = args.clone();
         without.narrow.batch = None;
-        args.narrow.batch = Some(
-            store
-                .latest_batch(&filter_from(&without)?)?
-                .ok_or(CliError::NoBatch)?,
-        );
+        let query = filter_from(&without)?;
+        let latest = if args.groups.len() > 1 {
+            let group_set: std::collections::BTreeSet<&str> =
+                args.groups.iter().map(String::as_str).collect();
+            let mut newest: Option<((i64, RunId), String)> = None;
+            store.scan(&query, &mut |run| {
+                if !group_set.contains(run.group_key().as_ref()) {
+                    return;
+                }
+                if let Some(batch) = run.data.conditions.get(ledgerbook::workflow::BATCH) {
+                    let at = (run.data.recorded_at_ms, run.id);
+                    if newest.as_ref().is_none_or(|(best, _)| at > *best) {
+                        newest = Some((at, batch.clone()));
+                    }
+                }
+            })?;
+            newest.map(|(_, batch)| batch)
+        } else {
+            store.latest_batch(&query)?
+        };
+        args.narrow.batch = Some(latest.ok_or(CliError::NoBatch)?);
     }
     Ok(args)
 }
@@ -1448,6 +1582,7 @@ fn spec_command(
                 &sha256_hex(text.as_bytes()),
                 &cwd,
                 described,
+                machine_output,
             ))
         }
         SpecAction::Run {
@@ -1467,7 +1602,7 @@ fn spec_command(
                 &sha256_hex(text.as_bytes()),
                 db.is_none(),
             )?;
-            Ok(output::job_started(&job))
+            Ok(output::job_started(&job, machine_output))
         }
         SpecAction::Run {
             file,
@@ -1542,9 +1677,9 @@ fn spec_command(
                     }
                 })
                 .map_err(runner_error)?;
-            let mut result = output::spec_run(&recorded, &batch);
-            if machine_output {
-                result.json["progress_tail"] = serde_json::json!(progress);
+            let mut result = output::spec_run(&recorded, &batch, machine_output);
+            if let Answer::Json(json) = &mut result {
+                json["progress_tail"] = serde_json::json!(progress);
             }
             Ok(result)
         }
@@ -1590,7 +1725,8 @@ fn interrupt_flag() -> Arc<AtomicBool> {
 }
 
 /// `OBSERVATION=NUMBER[UNIT]` for `--require-median-at-most` (ADR 2etn): a name, a finite number
-/// and, after it, the unit it is written in.
+/// parsed from its leading numeric prefix, and an optional unit suffix (such as `GiB`, `tok/s`,
+/// `passes/hour`, or `%`).
 fn parse_bound(text: &str) -> Result<(String, summary::Bound), String> {
     let (name, rest) = text
         .split_once('=')
@@ -1598,16 +1734,56 @@ fn parse_bound(text: &str) -> Result<(String, summary::Bound), String> {
     if name.is_empty() {
         return Err(format!("'{text}' names no observation"));
     }
-    // The unit is the letters at the end: `12GiB`, `1e3MiB`; `1e3` has none.
-    let (number, unit) = rest.split_at(
-        rest.trim_end_matches(|c: char| c.is_ascii_alphabetic())
-            .len(),
-    );
+    let bytes = rest.as_bytes();
+    let mut idx = 0;
+    if bytes.get(idx).is_some_and(|b| *b == b'+' || *b == b'-') {
+        idx += 1;
+    }
+    let int_start = idx;
+    while bytes.get(idx).is_some_and(u8::is_ascii_digit) {
+        idx += 1;
+    }
+    let mut has_digits = idx > int_start;
+    if bytes.get(idx) == Some(&b'.') {
+        idx += 1;
+        let frac_start = idx;
+        while bytes.get(idx).is_some_and(u8::is_ascii_digit) {
+            idx += 1;
+        }
+        if idx > frac_start {
+            has_digits = true;
+        }
+    }
+    if !has_digits {
+        return Err(format!("'{rest}' is not a number"));
+    }
+    if bytes.get(idx).is_some_and(|b| *b == b'e' || *b == b'E') {
+        let mut exp = idx + 1;
+        let has_sign = bytes.get(exp).is_some_and(|b| *b == b'+' || *b == b'-');
+        if has_sign {
+            exp += 1;
+        }
+        let exp_digits_start = exp;
+        while bytes.get(exp).is_some_and(u8::is_ascii_digit) {
+            exp += 1;
+        }
+        if exp > exp_digits_start {
+            idx = exp;
+        } else if has_sign || exp == bytes.len() {
+            return Err(format!("'{rest}' has an incomplete exponent"));
+        }
+    }
+    let (number, unit) = rest.split_at(idx);
     let value: f64 = number
         .parse()
         .map_err(|_| format!("'{number}' is not a number"))?;
     if !value.is_finite() {
         return Err(format!("'{number}' is not a finite number"));
+    }
+    if !unit.is_empty() && unit.chars().any(char::is_whitespace) {
+        return Err(format!(
+            "unit '{unit}' in '{text}' may not contain whitespace"
+        ));
     }
     let unit = (!unit.is_empty()).then(|| unit.to_string());
     Ok((name.to_string(), summary::Bound { value, unit }))
@@ -1747,5 +1923,62 @@ mod tests {
     #[test]
     fn the_command_definition_is_valid() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn parse_bound_handles_real_units_and_rejects_malformed_prefixes() {
+        let cases = [
+            ("rate=10passes/hour", "rate", 10.0, Some("passes/hour")),
+            ("speed=42.5tok/s", "speed", 42.5, Some("tok/s")),
+            ("util=99.5%", "util", 99.5, Some("%")),
+            ("peak=1e3MiB", "peak", 1000.0, Some("MiB")),
+            ("lat=1.5e-2ms", "lat", 0.015, Some("ms")),
+            ("count=20", "count", 20.0, None),
+            ("delta=-3.5ms", "delta", -3.5, Some("ms")),
+            ("errs=5events", "errs", 5.0, Some("events")),
+        ];
+        for (input, exp_name, exp_val, exp_unit) in cases {
+            let (name, bound) = parse_bound(input).unwrap_or_else(|e| panic!("{input}: {e}"));
+            assert_eq!(name, exp_name);
+            assert!((bound.value - exp_val).abs() < 1e-12, "{input}");
+            assert_eq!(bound.unit.as_deref(), exp_unit, "{input}");
+        }
+        for bad in [
+            "x=1e", "x=1E", "x=1e+", "x=1e-", "x=1e+ms", "x=inf", "x=NaN", "x=abc", "=3", "x",
+            "x=10 ms",
+        ] {
+            assert!(parse_bound(bad).is_err(), "expected error for {bad}");
+        }
+    }
+
+    #[test]
+    fn write_answer_returns_141_on_broken_pipe_and_1_on_other_io_errors() {
+        struct FailingWriter(io::ErrorKind);
+        impl Write for FailingWriter {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::Error::from(self.0))
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let text = Answer::Text("hello\n".into());
+        let json = Answer::Json(serde_json::json!({"ok": true}));
+        assert_eq!(
+            write_answer_to(&mut FailingWriter(io::ErrorKind::BrokenPipe), &text),
+            EXIT_OUTPUT_CLOSED
+        );
+        assert_eq!(
+            write_answer_to(&mut FailingWriter(io::ErrorKind::BrokenPipe), &json),
+            EXIT_OUTPUT_CLOSED
+        );
+        assert_eq!(
+            write_answer_to(&mut FailingWriter(io::ErrorKind::PermissionDenied), &text),
+            1
+        );
+        assert_eq!(
+            write_answer_to(&mut FailingWriter(io::ErrorKind::PermissionDenied), &json),
+            1
+        );
     }
 }

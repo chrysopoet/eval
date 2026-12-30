@@ -1141,15 +1141,6 @@
         },
         {
           "conflicts": [],
-          "flag": "--group",
-          "help": "Only runs in this group",
-          "id": "group",
-          "repeatable": false,
-          "required": false,
-          "type": "string"
-        },
-        {
-          "conflicts": [],
           "flag": "--condition",
           "help": "Only runs with this condition, as KEY=VALUE. Can be repeated",
           "id": "conditions",
@@ -1280,7 +1271,7 @@
         }
       ],
       "constraints": [
-        "distinct --a and --b, no --group",
+        "distinct --a and --b",
         "--tolerance requires --require-not-worse",
         "--pair-coverage requires --pair-by"
       ],
@@ -2452,9 +2443,9 @@
         {
           "conflicts": [],
           "flag": "--group",
-          "help": "Only runs in this group",
-          "id": "group",
-          "repeatable": false,
+          "help": "Only runs in this group. Can be repeated",
+          "id": "groups",
+          "repeatable": true,
           "required": false,
           "type": "string"
         },
@@ -2533,9 +2524,9 @@
         {
           "conflicts": [],
           "flag": "--require-median-at-most",
-          "help": "Exit 3 unless every group read that has numbers of this observation has a median at most NUMBER, and at least one group has them: `walk_ms=20`. NUMBER is in the observation's unit, or has a unit after it that converts to it: `peak=12GiB`. A memory size needs the unit (`unit_required`), and a unit that does not convert is refused (`unit_mismatch`). Flags, text and predictions are refused (`not_numeric`). The summary is printed either way",
+          "help": "Exit 3 unless every group read that has numbers of this observation has a median at most NUMBER, and at least one group has them: `walk_ms=20`. Can be repeated. NUMBER is in the observation's unit, or has a unit after it that converts to it: `peak=12GiB`. A memory size needs the unit (`unit_required`), and a unit that does not convert is refused (`unit_mismatch`). Flags, text and predictions are refused (`not_numeric`). The summary is printed either way",
           "id": "require_median_at_most",
-          "repeatable": false,
+          "repeatable": true,
           "required": false,
           "type": "string"
         },
@@ -4673,10 +4664,15 @@
             "$ref": "#/$defs/job"
           },
           "type": "array"
+        },
+        "truncated": {
+          "description": "True when older jobs were omitted; pass --all to list every job.",
+          "type": "boolean"
         }
       },
       "required": [
-        "jobs"
+        "jobs",
+        "truncated"
       ],
       "type": "object"
     },
@@ -4754,44 +4750,88 @@
               ]
             },
             "median_at_most": {
-              "additionalProperties": false,
-              "description": "--require-median-at-most (ADR 2etn): null when not given.",
-              "properties": {
-                "bound": {
-                  "description": "The bound, in the observation's unit.",
-                  "type": "number"
+              "anyOf": [
+                {
+                  "type": "null"
                 },
-                "groups": {
-                  "description": "The groups read that have numbers of it.",
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                "met": {
-                  "description": "Whether at least one group has numbers of it and no group's median is over the bound.",
-                  "type": "boolean"
-                },
-                "observation": {
-                  "type": "string"
-                },
-                "over": {
-                  "description": "The groups whose median is over the bound.",
-                  "items": {
-                    "type": "string"
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "bound": {
+                      "description": "The bound, in the observation's unit.",
+                      "type": "number"
+                    },
+                    "groups": {
+                      "description": "The groups read that have numbers of it.",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "met": {
+                      "description": "Whether at least one group has numbers of it and no group's median is over the bound.",
+                      "type": "boolean"
+                    },
+                    "observation": {
+                      "type": "string"
+                    },
+                    "over": {
+                      "description": "The groups whose median is over the bound.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
                   },
+                  "required": [
+                    "observation",
+                    "bound",
+                    "met",
+                    "groups",
+                    "over"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "bound": {
+                        "description": "The bound, in the observation's unit.",
+                        "type": "number"
+                      },
+                      "groups": {
+                        "description": "The groups read that have numbers of it.",
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "met": {
+                        "description": "Whether at least one group has numbers of it and no group's median is over the bound.",
+                        "type": "boolean"
+                      },
+                      "observation": {
+                        "type": "string"
+                      },
+                      "over": {
+                        "description": "The groups whose median is over the bound.",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "observation",
+                      "bound",
+                      "met",
+                      "groups",
+                      "over"
+                    ],
+                    "type": "object"
+                  },
+                  "minItems": 2,
                   "type": "array"
                 }
-              },
-              "required": [
-                "observation",
-                "bound",
-                "met",
-                "groups",
-                "over"
               ],
-              "type": [
-                "object",
-                "null"
-              ]
+              "description": "--require-median-at-most (ADR 2etn): null when not given, one check object when given once, or an array of check objects when repeated."
             },
             "one_value": {
               "additionalProperties": false,
