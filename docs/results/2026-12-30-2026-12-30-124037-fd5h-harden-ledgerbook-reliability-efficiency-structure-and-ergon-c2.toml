@@ -1,6 +1,6 @@
 id = "2026-12-30-2026-12-30-124037-fd5h-harden-ledgerbook-reliability-efficiency-structure-and-ergon-c2"
 date = "2026-12-30"
-rev = "feat/harden-ledgerbook"
+rev = "9d15f94b561109c2df79c1b1b8d39b1a54b5bfca"
 claim = "chrysopoet/ledgerbook/fd5h/c2"
 check = "test crates/ledgerbook-sqlite/src/lib.rs::tags_of_many_and_delete_cascade_behave_accurately"
 status = "pass"

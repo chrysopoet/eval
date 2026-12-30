@@ -2,9 +2,6 @@
 
 Stage: incubating.
 
-## Goals
-- `chrysopoet/ledgerbook/harden-ledgerbook`: Harden Ledgerbook reliability, efficiency, structure, and ergonomics (14/14 gates)
-
 ## Architecture
 - `chrysopoet/ledgerbook/bdbx` [product]: ledgerbook: a product for measurements — ### The product
 - `chrysopoet/ledgerbook/tgwx` [data]: The store lives in a workroom workspace, and nothing secret is recorded — ### Workspaces are workroom's
