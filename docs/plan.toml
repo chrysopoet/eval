@@ -73,18 +73,6 @@ acceptance = "ledgerbook-http tests pass including draining a >10 MiB response w
 evidence = ["crates/ledgerbook-http/src/lib.rs constructs a fresh ureq::Agent inside Instant::now() on every call (including 10 Hz readiness polling), buffers the full body with read_to_vec() (hitting ureq's 10 MiB limit just to discard it), flattens all errors to ErrorKind::Other, and cannot cancel long spec HTTP requests on Ctrl-C."]
 
 [[item]]
-id = "chrysopoet/ledgerbook/cli-ergonomics-and-output-hygiene"
-horizon = "next"
-title = "Fix CLI flag bugs, repeatable summary filters, and text/JSON output parity"
-delivers = ["chrysopoet/ledgerbook/fd5h/c10"]
-category = "usability"
-impact = "high"
-effort = "medium"
-design = "Fix parse_bound to parse numeric prefixes cleanly and accept non-alphabetic units (passes/hour, tok/s, %); remove --group from compare's clap definition; make --require-median-at-most and --group repeatable on summary; validate record input and flags before opening/creating a store; format human text cleanly without raw Debug/JSON in mutation --dry-run, selection, spec check, and verdict; escape Markdown cells in numeric report --markdown; use neutral true/total labels for non-completed flag observations; fix tied-median wording in output.rs; add status truncation notice/flag and rm/tag --batch cross-workspace hints; fix missing-db error code in mutation.rs and write_out non-pipe exit code; avoid building schema::document() twice and stream JSON directly to stdout without eagerly building unused text/JSON representations.\n"
-acceptance = "CLI tests verify parse_bound with passes/hour, tok/s, %, and 1e rejection; compare --help omits --group; summary accepts repeatable --require-median-at-most and --group in one invocation; record fails on bad input without creating a DB file; Markdown/text outputs contain no raw Debug/JSON leakage and pass snapshot/parity checks."
-evidence = ["parse_bound rejects real units like passes/hour, tok/s, and % while accepting '1e'; compare advertises --group then rejects it; real result checks chain 3-5 summary calls because --require-median-at-most and --group are single-valued; text output leaks Rust Debug/JSON syntax in mutation --dry-run, selection, spec check, and verdict and labels arbitrary flag observations as completed=X/Y."]
-
-[[item]]
 id = "chrysopoet/ledgerbook/restructure-core-and-sqlite-types"
 horizon = "next"
 title = "Restructure core analytics modules and separate read-only vs writable SqliteStore types"
