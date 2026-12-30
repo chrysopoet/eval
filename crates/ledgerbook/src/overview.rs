@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::domain::{Direction, Kind, Run, RunId, Value};
 use crate::error::{LookupError, StoreError};
-use crate::store::{Filter, RunStore};
+use crate::store::{Filter, ReadStore, ScanLimits, ScanStats};
 use crate::workflow::BATCH;
 
 /// A batch within the filtered measurement.
@@ -59,34 +59,63 @@ pub struct ObservationOverview {
 }
 
 /// What the runs that match `filter` hold, one entry per measurement, sorted by name. The runs are
-/// read one at a time ([`RunStore::scan`]), so the memory held is the overview's.
-pub fn describe<S: RunStore + ?Sized>(
+/// read one at a time ([`ReadStore::scan`]), so the memory held is the overview's.
+pub fn describe<S: ReadStore + ?Sized>(
     store: &S,
     filter: &Filter,
 ) -> Result<Vec<MeasurementOverview>, StoreError> {
+    let (overviews, _) = describe_with_stats(store, filter, ScanLimits::default())?;
+    Ok(overviews)
+}
+
+/// Like [`describe`], while enforcing `limits` (row and retained-memory guardrails) and returning
+/// [`ScanStats`].
+pub fn describe_with_stats<S: ReadStore + ?Sized>(
+    store: &S,
+    filter: &Filter,
+    limits: ScanLimits,
+) -> Result<(Vec<MeasurementOverview>, ScanStats), StoreError> {
     let mut found: BTreeMap<String, Building> = BTreeMap::new();
-    store.scan(filter, &mut |run| {
-        found
-            .entry(run.data.measurement.clone())
-            .or_insert_with(|| Building::new(run))
-            .add(run);
+    let mut retained_bytes = 0usize;
+    let stats = store.scan_with_stats(filter, limits, &mut |run| {
+        let delta = if let Some(building) = found.get_mut(&run.data.measurement) {
+            building.add(run)
+        } else {
+            let mut building = Building::new(run);
+            let added = std::mem::size_of::<String>()
+                + run.data.measurement.len()
+                + std::mem::size_of::<Building>()
+                + building.add(run);
+            found.insert(run.data.measurement.clone(), building);
+            added
+        };
+        retained_bytes = retained_bytes.saturating_add(delta);
+        limits.check_memory(retained_bytes)
     })?;
-    Ok(found
+    let overviews = found
         .into_iter()
         .map(|(measurement, building)| building.finish(measurement))
-        .collect())
+        .collect();
+    Ok((overviews, stats))
 }
 
 /// Checks that `measurement`, and `observation` when given, are names the store holds: a run of the
 /// whole store has the measurement, and a run of the measurement has the observation. A caller asks
 /// when an answer came back empty, to tell a wrong name from filters that left no run.
-pub fn check_names<S: RunStore + ?Sized>(
+pub fn check_names<S: ReadStore + ?Sized>(
     store: &S,
     measurement: &str,
     observation: Option<&str>,
 ) -> Result<(), LookupError> {
-    let all = describe(store, &Filter::default())?;
-    let Some(found) = all.iter().find(|m| m.measurement == measurement) else {
+    let scoped = describe(
+        store,
+        &Filter {
+            measurement: Some(measurement.to_string()),
+            ..Filter::default()
+        },
+    )?;
+    let Some(found) = scoped.iter().find(|m| m.measurement == measurement) else {
+        let all = describe(store, &Filter::default())?;
         return Err(LookupError::UnknownMeasurement {
             name: measurement.to_string(),
             known: all.iter().map(|m| m.measurement.clone()).collect(),
@@ -130,57 +159,77 @@ impl Building {
         }
     }
 
-    fn add(&mut self, run: &Run) {
+    fn add(&mut self, run: &Run) -> usize {
+        let mut added = 0usize;
         let data = &run.data;
         self.runs += 1;
         self.first = self.first.min(data.recorded_at_ms);
         self.last = self.last.max(data.recorded_at_ms);
         if let Some(group) = &data.group {
             if !self.groups.contains(group) {
+                added += std::mem::size_of::<String>() + group.len();
                 self.groups.insert(group.clone());
             }
         }
         if let Some(batch) = data.conditions.get(BATCH) {
-            let entry = self
-                .batches
-                .entry(batch.clone())
-                .or_insert_with(|| BatchOverview {
-                    id: batch.clone(),
-                    first_recorded_ms: data.recorded_at_ms,
-                    runs: 0,
-                });
+            let entry = if let Some(entry) = self.batches.get_mut(batch) {
+                entry
+            } else {
+                added += std::mem::size_of::<String>()
+                    + batch.len() * 2
+                    + std::mem::size_of::<BatchOverview>();
+                self.batches
+                    .entry(batch.clone())
+                    .or_insert_with(|| BatchOverview {
+                        id: batch.clone(),
+                        first_recorded_ms: data.recorded_at_ms,
+                        runs: 0,
+                    })
+            };
             entry.runs += 1;
             entry.first_recorded_ms = entry.first_recorded_ms.min(data.recorded_at_ms);
             // The rule of `latest_batch`: the newest by time, then by id.
             let at = (data.recorded_at_ms, run.id);
-            if self
-                .newest_batch
-                .as_ref()
-                .is_none_or(|(newest, _)| at > *newest)
-            {
-                self.newest_batch = Some((at, batch.clone()));
+            match &mut self.newest_batch {
+                Some((newest, name)) if at > *newest => {
+                    *newest = at;
+                    if name != batch {
+                        name.clone_from(batch);
+                    }
+                }
+                None => self.newest_batch = Some((at, batch.clone())),
+                _ => {}
             }
         }
         for observation in &data.observations {
             let (unit, better) = match &observation.value {
-                Value::Number { unit, better, .. } => (Some(unit.clone()), Some(*better)),
-                Value::Predicted { unit, .. } => (Some(unit.clone()), None),
+                Value::Number { unit, better, .. } => (Some(unit.as_str()), Some(*better)),
+                Value::Predicted { unit, .. } => (Some(unit.as_str()), None),
                 Value::Flag(_) | Value::Text(_) => (None, None),
             };
             let kind = observation.value.kind();
             match self.observations.iter_mut().find(|o| {
-                o.name == observation.name && o.kind == kind && o.unit == unit && o.better == better
+                o.name == observation.name
+                    && o.kind == kind
+                    && o.unit.as_deref() == unit
+                    && o.better == better
             }) {
                 Some(known) => known.runs += 1,
-                None => self.observations.push(ObservationOverview {
-                    name: observation.name.clone(),
-                    kind,
-                    unit,
-                    better,
-                    runs: 1,
-                }),
+                None => {
+                    added += std::mem::size_of::<ObservationOverview>()
+                        + observation.name.len()
+                        + unit.map_or(0, str::len);
+                    self.observations.push(ObservationOverview {
+                        name: observation.name.clone(),
+                        kind,
+                        unit: unit.map(str::to_owned),
+                        better,
+                        runs: 1,
+                    });
+                }
             }
         }
+        added
     }
 
     fn finish(self, measurement: String) -> MeasurementOverview {
@@ -207,10 +256,7 @@ mod tests {
     /// A store of runs held in a list; `list` applies the filter, without tags or a limit.
     struct Runs(Vec<Run>);
 
-    impl RunStore for Runs {
-        fn insert(&mut self, _: RunData) -> Result<RunId, StoreError> {
-            unreachable!()
-        }
+    impl ReadStore for Runs {
         fn get(&self, id: RunId) -> Result<Run, StoreError> {
             Err(StoreError::NotFound(id))
         }
@@ -221,15 +267,6 @@ mod tests {
                 .filter(|r| filter.matches(r))
                 .cloned()
                 .collect())
-        }
-        fn delete(&mut self, _: &[RunId]) -> Result<usize, StoreError> {
-            unreachable!()
-        }
-        fn tag(&mut self, _: &[RunId], _: &str) -> Result<usize, StoreError> {
-            unreachable!()
-        }
-        fn untag(&mut self, _: &[RunId], _: &str) -> Result<usize, StoreError> {
-            unreachable!()
         }
         fn tags_of(&self, _: RunId) -> Result<BTreeSet<String>, StoreError> {
             Ok(BTreeSet::new())
@@ -370,6 +407,46 @@ mod tests {
                 name: "wal_time".into(),
                 known: vec!["completed".into(), "wall_time".into()],
             })
+        );
+    }
+
+    #[test]
+    fn check_names_scopes_to_target_measurement_before_falling_back() {
+        use std::cell::RefCell;
+
+        struct RecordingStore {
+            inner: Runs,
+            filters: RefCell<Vec<Option<String>>>,
+        }
+
+        impl ReadStore for RecordingStore {
+            fn get(&self, id: RunId) -> Result<Run, StoreError> {
+                self.inner.get(id)
+            }
+            fn list(&self, filter: &Filter) -> Result<Vec<Run>, StoreError> {
+                self.filters.borrow_mut().push(filter.measurement.clone());
+                self.inner.list(filter)
+            }
+            fn tags_of(&self, id: RunId) -> Result<BTreeSet<String>, StoreError> {
+                self.inner.tags_of(id)
+            }
+        }
+
+        let store = RecordingStore {
+            inner: store(),
+            filters: RefCell::new(Vec::new()),
+        };
+        assert_eq!(check_names(&store, "load", Some("wall_time")), Ok(()));
+        assert_eq!(*store.filters.borrow(), vec![Some("load".to_string())]);
+
+        store.filters.borrow_mut().clear();
+        assert!(matches!(
+            check_names(&store, "missing", None),
+            Err(LookupError::UnknownMeasurement { .. })
+        ));
+        assert_eq!(
+            *store.filters.borrow(),
+            vec![Some("missing".to_string()), None]
         );
     }
 }

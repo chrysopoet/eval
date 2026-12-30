@@ -29,7 +29,7 @@ pub fn property<S: Strategy>(strategy: S, test: impl Fn(S::Value) -> Result<(), 
 
 use ledgerbook::domain::{Conditions, Direction, Observation, Run, RunData, RunId, Value};
 use ledgerbook::error::StoreError;
-use ledgerbook::store::{Filter, RunStore};
+use ledgerbook::store::{Filter, ReadStore, RunStore, ScanLimits, ScanStats};
 
 #[derive(Default)]
 /// A store that keeps its runs in memory. It passes the same contract as the SQLite store.
@@ -40,6 +40,59 @@ pub struct InMemoryStore {
 }
 
 impl InMemoryStore {
+    /// Fetch one run by id. Equivalent to [`ReadStore::get`].
+    pub fn get(&self, id: RunId) -> Result<Run, StoreError> {
+        <Self as ReadStore>::get(self, id)
+    }
+
+    /// List runs matching `filter`, oldest first. Equivalent to [`ReadStore::list`].
+    pub fn list(&self, filter: &Filter) -> Result<Vec<Run>, StoreError> {
+        <Self as ReadStore>::list(self, filter)
+    }
+
+    /// Stream matching runs through `visit`. Equivalent to [`ReadStore::scan`].
+    pub fn scan(&self, filter: &Filter, visit: &mut dyn FnMut(&Run)) -> Result<(), StoreError> {
+        <Self as ReadStore>::scan(self, filter, visit)
+    }
+
+    /// Stream matching runs while enforcing `limits` and returning [`ScanStats`].
+    pub fn scan_with_stats(
+        &self,
+        filter: &Filter,
+        limits: ScanLimits,
+        visit: &mut dyn FnMut(&Run) -> Result<(), StoreError>,
+    ) -> Result<ScanStats, StoreError> {
+        <Self as ReadStore>::scan_with_stats(self, filter, limits, visit)
+    }
+
+    /// List matching runs while enforcing `limits` and returning [`ScanStats`].
+    pub fn list_with_stats(
+        &self,
+        filter: &Filter,
+        limits: ScanLimits,
+    ) -> Result<(Vec<Run>, ScanStats), StoreError> {
+        <Self as ReadStore>::list_with_stats(self, filter, limits)
+    }
+
+    /// Return the tags on one run. Equivalent to [`ReadStore::tags_of`].
+    pub fn tags_of(&self, id: RunId) -> Result<std::collections::BTreeSet<String>, StoreError> {
+        <Self as ReadStore>::tags_of(self, id)
+    }
+
+    /// Return the tags on many runs in one call. Equivalent to [`ReadStore::tags_of_many`].
+    pub fn tags_of_many(
+        &self,
+        ids: &[RunId],
+    ) -> Result<std::collections::BTreeMap<RunId, std::collections::BTreeSet<String>>, StoreError>
+    {
+        <Self as ReadStore>::tags_of_many(self, ids)
+    }
+
+    /// Return the newest matching batch id. Equivalent to [`ReadStore::latest_batch`].
+    pub fn latest_batch(&self, filter: &Filter) -> Result<Option<String>, StoreError> {
+        <Self as ReadStore>::latest_batch(self, filter)
+    }
+
     fn check_all(&self, ids: &[RunId]) -> Result<(), StoreError> {
         match ids
             .iter()
@@ -51,14 +104,7 @@ impl InMemoryStore {
     }
 }
 
-impl RunStore for InMemoryStore {
-    fn insert(&mut self, data: RunData) -> Result<RunId, StoreError> {
-        self.next += 1;
-        let id = RunId(self.next);
-        self.runs.push(Run { id, data });
-        Ok(id)
-    }
-
+impl ReadStore for InMemoryStore {
     fn get(&self, id: RunId) -> Result<Run, StoreError> {
         self.runs
             .iter()
@@ -85,6 +131,20 @@ impl RunStore for InMemoryStore {
         Ok(matching.into_iter().skip(skipped).cloned().collect())
     }
 
+    fn tags_of(&self, id: RunId) -> Result<std::collections::BTreeSet<String>, StoreError> {
+        self.check_all(&[id])?;
+        Ok(self.tags.get(&id).cloned().unwrap_or_default())
+    }
+}
+
+impl RunStore for InMemoryStore {
+    fn insert(&mut self, data: RunData) -> Result<RunId, StoreError> {
+        self.next += 1;
+        let id = RunId(self.next);
+        self.runs.push(Run { id, data });
+        Ok(id)
+    }
+
     fn delete(&mut self, ids: &[RunId]) -> Result<usize, StoreError> {
         self.check_all(ids)?;
         let before = self.runs.len();
@@ -96,6 +156,7 @@ impl RunStore for InMemoryStore {
     }
 
     fn tag(&mut self, ids: &[RunId], tag: &str) -> Result<usize, StoreError> {
+        ledgerbook::domain::check_name(tag).map_err(|_| StoreError::InvalidTag(tag.to_string()))?;
         self.check_all(ids)?;
         Ok(ids
             .iter()
@@ -108,11 +169,6 @@ impl RunStore for InMemoryStore {
             .iter()
             .filter(|id| self.tags.get_mut(id).is_some_and(|tags| tags.remove(tag)))
             .count())
-    }
-
-    fn tags_of(&self, id: RunId) -> Result<std::collections::BTreeSet<String>, StoreError> {
-        self.check_all(&[id])?;
-        Ok(self.tags.get(&id).cloned().unwrap_or_default())
     }
 }
 
@@ -331,6 +387,17 @@ pub fn run_store_contract<S: RunStore>(store: &mut S) {
         "an unknown id tags nothing"
     );
     assert!(!store.tags_of(id_a).expect("tags").contains("x"));
+    assert_eq!(
+        store.tag(&[id_a], "has space"),
+        Err(StoreError::InvalidTag("has space".into())),
+        "an invalid tag name is refused"
+    );
+    assert_eq!(
+        store.tag(&[id_a], ""),
+        Err(StoreError::InvalidTag(String::new())),
+        "an empty tag name is refused"
+    );
+    assert!(store.tags_of(id_a).expect("tags").contains("excluded"));
 
     // Removal takes the runs and their tags; an unknown id removes nothing.
     assert_eq!(

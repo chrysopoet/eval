@@ -1,0 +1,6 @@
+id = "2026-12-30-2026-12-30-124037-fd5h-harden-ledgerbook-reliability-efficiency-structure-and-ergon-c7"
+date = "2026-12-30"
+rev = "feat/harden-ledgerbook"
+claim = "chrysopoet/ledgerbook/fd5h/c7"
+check = "test crates/ledgerbook-cli/src/jobs.rs::failed_and_timed_out_launches_leave_no_phantom_job_records"
+status = "pass"

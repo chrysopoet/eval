@@ -1,0 +1,6 @@
+id = "2026-12-30-2026-12-30-124037-fd5h-harden-ledgerbook-reliability-efficiency-structure-and-ergon-c8"
+date = "2026-12-30"
+rev = "feat/harden-ledgerbook"
+claim = "chrysopoet/ledgerbook/fd5h/c8"
+check = "test crates/ledgerbook/src/summary/stats.rs::optimized_rank_test_matches_reference_dp_with_and_without_ties"
+status = "pass"

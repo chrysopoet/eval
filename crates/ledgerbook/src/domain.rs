@@ -1,11 +1,15 @@
 //! Domain types: a run of a measurement, its observations and its conditions.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::ValidationError;
 
 /// The longest name a measurement, group, observation or condition key may have.
 pub const MAX_NAME_LEN: usize = 128;
+
+/// The reserved observation name that marks whether a run completed.
+pub const COMPLETED: &str = "completed";
 
 /// Which way a number is better.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,6 +20,17 @@ pub enum Direction {
     HigherIsBetter,
     /// Neither is better: the number only describes.
     NoPreference,
+}
+
+impl Direction {
+    /// Short name for diagnostics and formatting.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::LowerIsBetter => "lower",
+            Self::HigherIsBetter => "higher",
+            Self::NoPreference => "none",
+        }
+    }
 }
 
 /// The kind of an observation. It follows from the value, so it is never stored separately.
@@ -29,6 +44,18 @@ pub enum Kind {
     Text,
     /// A predicted and a measured number, with a unit.
     Predicted,
+}
+
+impl Kind {
+    /// Short name for diagnostics and formatting.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Number => "number",
+            Self::Flag => "flag",
+            Self::Text => "text",
+            Self::Predicted => "predicted",
+        }
+    }
 }
 
 /// One value a run produced.
@@ -68,6 +95,16 @@ impl Value {
             Value::Predicted { .. } => Kind::Predicted,
         }
     }
+
+    /// Approximate heap and inline size in bytes, used to enforce scan memory bounds.
+    pub fn approx_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + match self {
+                Value::Number { unit, .. } | Value::Predicted { unit, .. } => unit.len(),
+                Value::Text(text) => text.len(),
+                Value::Flag(_) => 0,
+            }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -77,6 +114,13 @@ pub struct Observation {
     pub name: String,
     /// The value.
     pub value: Value,
+}
+
+impl Observation {
+    /// Approximate size in bytes, used to enforce scan memory bounds.
+    pub fn approx_bytes(&self) -> usize {
+        std::mem::size_of::<Self>() + self.name.len() + self.value.approx_bytes()
+    }
 }
 
 /// Facts that can change a run's values, such as the machine or the cache state. Ordered by key.
@@ -125,22 +169,70 @@ pub struct Run {
     pub data: RunData,
 }
 
+impl Run {
+    /// Whether this run failed: it carries the `completed` observation as `Value::Flag(false)`.
+    pub fn is_failed(&self) -> bool {
+        self.data.is_failed()
+    }
+
+    /// The group label used by summaries and reports: the explicit group name, or `"run <id>"`
+    /// when the run has no group.
+    pub fn group_key(&self) -> Cow<'_, str> {
+        match &self.data.group {
+            Some(group) => Cow::Borrowed(group.as_str()),
+            None => Cow::Owned(format!("run {}", self.id.0)),
+        }
+    }
+
+    /// Approximate size in bytes, used to enforce scan memory bounds.
+    pub fn approx_bytes(&self) -> usize {
+        std::mem::size_of::<RunId>() + self.data.approx_bytes()
+    }
+}
+
 impl RunData {
+    /// Approximate size in bytes, used to enforce scan memory bounds.
+    pub fn approx_bytes(&self) -> usize {
+        let conditions_bytes: usize = self
+            .conditions
+            .iter()
+            .map(|(k, v)| k.len() + v.len() + 2 * std::mem::size_of::<String>())
+            .sum();
+        let observations_bytes: usize = self
+            .observations
+            .iter()
+            .map(Observation::approx_bytes)
+            .sum();
+        std::mem::size_of::<Self>()
+            + self.measurement.len()
+            + self.group.as_ref().map_or(0, String::len)
+            + conditions_bytes
+            + observations_bytes
+            + self.raw.as_ref().map_or(0, String::len)
+    }
+
+    /// Whether this run failed: it carries the `completed` observation as `Value::Flag(false)`.
+    pub fn is_failed(&self) -> bool {
+        self.observations
+            .iter()
+            .any(|o| o.name == COMPLETED && o.value == Value::Flag(false))
+    }
+
     /// Checks names, values and conditions. A run that fails is never stored.
     pub fn validate(&self) -> Result<(), ValidationError> {
-        check_name(&self.measurement)?;
+        check_field_name("measurement", &self.measurement)?;
         if let Some(group) = &self.group {
-            check_name(group)?;
+            check_field_name("group", group)?;
         }
         for key in self.conditions.keys() {
-            check_name(key)?;
+            check_field_name("condition", key)?;
         }
         if self.observations.is_empty() {
             return Err(ValidationError::NoObservations);
         }
         let mut seen = BTreeSet::new();
         for observation in &self.observations {
-            check_name(&observation.name)?;
+            check_field_name("observation", &observation.name)?;
             if !seen.insert(observation.name.as_str()) {
                 return Err(ValidationError::DuplicateObservation(
                     observation.name.clone(),
@@ -154,16 +246,30 @@ impl RunData {
 
 /// A name is 1 to [`MAX_NAME_LEN`] characters: ASCII letters, digits, `_`, `-` and `.`.
 pub fn check_name(name: &str) -> Result<(), ValidationError> {
-    let well_formed = !name.is_empty()
-        && name.len() <= MAX_NAME_LEN
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
-    if well_formed {
+    if is_valid_name(name) {
         Ok(())
     } else {
         Err(ValidationError::InvalidName(name.to_string()))
     }
+}
+
+fn check_field_name(field: &'static str, name: &str) -> Result<(), ValidationError> {
+    if is_valid_name(name) {
+        Ok(())
+    } else {
+        Err(ValidationError::InvalidFieldName {
+            field,
+            name: name.to_string(),
+        })
+    }
+}
+
+fn is_valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_NAME_LEN
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
 }
 
 fn check_value(name: &str, value: &Value) -> Result<(), ValidationError> {

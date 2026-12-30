@@ -13,5 +13,5 @@ sha2 = "0.10"
 toml = "0.8"
 
 [dev-dependencies]
-jsonschema = "0.64"
+jsonschema.workspace = true
 ledgerbook-testkit = { path = "../ledgerbook-testkit" }

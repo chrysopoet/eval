@@ -1,10 +1,31 @@
 //! Separate statistical evidence from the optional acceptance rule.
-use crate::Answer;
+use crate::render::{number_text, p_text, Answer};
 use ledgerbook::domain::Direction;
 use ledgerbook::summary::{GroupComparison, GroupSummary, Side, SIGNIFICANCE};
 use ledgerbook_json::direction_name;
 use serde_json::{json, Value as Json};
 use std::fmt::Write;
+
+/// Closed enum values for `selection.decisions[].method`.
+pub const DECISION_METHODS: &[&str] =
+    &["fisher_exact", "mann_whitney", "wilcoxon_signed_rank_exact"];
+
+/// Closed enum values for `selection.decisions[].reason`.
+pub const DECISION_REASONS: &[&str] = &[
+    "no_preference",
+    "tied_effect",
+    "significant",
+    "disjoint_ranges",
+    "no_detected_winner",
+];
+
+/// Closed enum values for non-null `selection.decisions[].acceptance`.
+pub const DECISION_ACCEPTANCES: &[&str] = &[
+    "requirement_failed",
+    "no_opposing_winner",
+    "favoured",
+    "within_tolerance",
+];
 
 struct Evidence<'a> {
     method: &'static str,
@@ -32,16 +53,27 @@ impl Evidence<'_> {
             "no_detected_winner"
         };
         let direction = direction_name(self.direction);
-        let _ = writeln!(
-            out.text,
-            "{b} - {a}: {} {} ({direction}), {} n={:?} p={} reason={reason}",
-            self.effect, self.unit, self.method, self.counts, self.p
-        );
-        let row = json!({"a":a,"b":b,"method":self.method,"unit":self.unit,"direction":direction,
-            "n_a":self.counts[0],"n_b":self.counts[1],"effect":self.effect,"p_value":self.p,
-            "threshold":SIGNIFICANCE,"reason":reason,"winner":winner,"acceptance":null});
-        if let Some(rows) = out.json["selection"]["decisions"].as_array_mut() {
-            rows.push(row);
+        match out {
+            Answer::Text(text) => {
+                let _ = writeln!(
+                    text,
+                    "{b} - {a}: {} {} ({direction}), {} n={}/{} p={} reason={reason}",
+                    number_text(self.effect),
+                    self.unit,
+                    self.method,
+                    self.counts[0],
+                    self.counts[1],
+                    p_text(self.p)
+                );
+            }
+            Answer::Json(json) => {
+                let row = json!({"a":a,"b":b,"method":self.method,"unit":self.unit,"direction":direction,
+                    "n_a":self.counts[0],"n_b":self.counts[1],"effect":self.effect,"p_value":self.p,
+                    "threshold":SIGNIFICANCE,"reason":reason,"winner":winner,"acceptance":null});
+                if let Some(rows) = json["selection"]["decisions"].as_array_mut() {
+                    rows.push(row);
+                }
+            }
         }
     }
 }
@@ -101,24 +133,27 @@ pub fn paired(out: &mut Answer, a: &str, b: &str, analysis: &ledgerbook::pairing
     .append(out, a, b);
 }
 
-pub fn acceptance(out: &mut Answer, group: &str, met: bool) {
-    let Some(row) = out
-        .json
-        .get_mut("selection")
-        .and_then(|s| s["decisions"].get_mut(0))
-    else {
-        return;
-    };
-    let reason = match (met, row["winner"].as_str()) {
+pub fn acceptance(out: &mut Answer, group: &str, winner: Option<&str>, met: bool) {
+    let reason = match (met, winner) {
         (false, _) => "requirement_failed",
         (true, None) => "no_opposing_winner",
         (true, Some(name)) if name == group => "favoured",
         (true, _) => "within_tolerance",
     };
-    row["acceptance"] = Json::from(reason);
-    let _ = writeln!(out.text, "acceptance: {reason}");
-    if reason == "no_opposing_winner" {
-        out.text
-            .push_str("No opposing winner was detected. Equivalence remains untested.\n");
+    match out {
+        Answer::Text(text) => {
+            let _ = writeln!(text, "acceptance: {reason}");
+            if reason == "no_opposing_winner" {
+                text.push_str("No opposing winner was detected. Equivalence remains untested.\n");
+            }
+        }
+        Answer::Json(json) => {
+            if let Some(row) = json
+                .get_mut("selection")
+                .and_then(|s| s["decisions"].get_mut(0))
+            {
+                row["acceptance"] = Json::from(reason);
+            }
+        }
     }
 }

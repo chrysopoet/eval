@@ -9,6 +9,13 @@ use crate::domain::RunId;
 pub enum ValidationError {
     /// A name that is not 1 to 128 characters of letters, digits, `_`, `-` and `.`. Holds the name.
     InvalidName(String),
+    /// A named field in a run holds an invalid name.
+    InvalidFieldName {
+        /// Which field held the invalid name (`measurement`, `group`, `condition`, or `observation`).
+        field: &'static str,
+        /// The invalid name as given.
+        name: String,
+    },
     /// The run has no observation.
     NoObservations,
     /// Two observations of the run have this name.
@@ -22,10 +29,22 @@ pub enum ValidationError {
 impl fmt::Display for ValidationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidName(name) => write!(f, "'{name}' is not a valid name (letters, digits, '_', '-', '.'; up to 128 characters)"),
+            Self::InvalidName(name) => write!(
+                f,
+                "'{name}' is not a valid name (letters, digits, '_', '-', '.'; up to 128 characters)"
+            ),
+            Self::InvalidFieldName { field, name } => write!(
+                f,
+                "{field} '{name}' is not a valid name (letters, digits, '_', '-', '.'; up to 128 characters)"
+            ),
             Self::NoObservations => write!(f, "a run needs at least one observation"),
-            Self::DuplicateObservation(name) => write!(f, "observation '{name}' appears twice in one run"),
-            Self::NonFiniteNumber(name) => write!(f, "observation '{name}' has a value that is not a finite number"),
+            Self::DuplicateObservation(name) => {
+                write!(f, "observation '{name}' appears twice in one run")
+            }
+            Self::NonFiniteNumber(name) => write!(
+                f,
+                "observation '{name}' has a value that is not a finite number"
+            ),
             Self::MissingUnit(name) => write!(f, "observation '{name}' needs a unit"),
         }
     }
@@ -49,6 +68,19 @@ pub enum StoreError {
         /// The newest schema version this build reads.
         supported: i64,
     },
+    /// The tag name breaks the naming rules.
+    InvalidTag(String),
+    /// A query exceeded an explicit row or memory guardrail.
+    LimitExceeded {
+        /// Which guardrail was exceeded (`scanned_rows`, `matched_rows`, or `memory_bytes`).
+        kind: &'static str,
+        /// The configured bound.
+        limit: usize,
+        /// The observed count or approximate byte footprint when stopped.
+        observed: usize,
+        /// Actionable guidance for narrowing the query or raising the bound.
+        hint: String,
+    },
 }
 
 impl fmt::Display for StoreError {
@@ -58,11 +90,25 @@ impl fmt::Display for StoreError {
             Self::Unreachable(detail) => write!(f, "the store could not be used: {detail}"),
             Self::CorruptData(detail) => write!(f, "the store holds data this version cannot read: {detail}"),
             Self::UnsupportedSchema { found, supported } if found < supported => write!(
-                f,"store schema {found} is uninitialized or needs migration. Inspection requires schema {supported} and makes no changes"
+                f,
+                "store schema {found} is uninitialized or needs migration to schema {supported}. Inspection makes no changes; run `ledgerbook migrate --dry-run` to preview and `ledgerbook migrate` to upgrade"
             ),
             Self::UnsupportedSchema { found, supported } => write!(
                 f,
                 "the store was written by a newer version (schema {found}); this version reads schema {supported}"
+            ),
+            Self::InvalidTag(tag) => write!(
+                f,
+                "'{tag}' is not a valid name (letters, digits, '_', '-', '.'; up to 128 characters)"
+            ),
+            Self::LimitExceeded {
+                kind,
+                limit,
+                observed,
+                hint,
+            } => write!(
+                f,
+                "query exceeded {kind} limit ({observed} > {limit}): {hint}"
             ),
         }
     }
@@ -107,9 +153,19 @@ impl From<StoreError> for RecordError {
 pub enum SummaryError {
     /// A group holds figures of two kinds of this observation, such as numbers and flags, or two
     /// groups to compare hold different kinds.
-    MixedKinds(String),
+    MixedKinds {
+        /// The observation name.
+        observation: String,
+        /// Which group(s) and kinds disagreed.
+        detail: String,
+    },
     /// A group holds numbers of this observation with different units or directions.
-    MixedUnits(String),
+    MixedUnits {
+        /// The observation name.
+        observation: String,
+        /// Which group(s) and units or directions disagreed.
+        detail: String,
+    },
     /// The groups are so far apart that the difference of their medians is not a number.
     OutOfRange(String),
     /// A prediction of 0 in this observation: its relative error is not a number.
@@ -117,48 +173,90 @@ pub enum SummaryError {
     /// A group to compare has no figures of this observation at all: every run was left out, or
     /// none carries it. Not a mix of kinds.
     NoFigures(String),
-    /// The observation is carried only as text, which cannot be compared at all (ADR dz8c).
-    NotNumeric(String),
+    /// The observation is not numeric (text, flags, or predictions) where numeric figures are
+    /// required (ADR dz8c, ADR 2etn).
+    NotNumeric {
+        /// The observation name.
+        observation: String,
+        /// The kind found (`text`, `flags`, or `predictions`).
+        found: String,
+        /// The group where the non-numeric observation was found, when tied to one group.
+        group: Option<String>,
+    },
     /// A tolerance in percent of a median was asked for an observation of flags, which have no
     /// median (ADR 2etn).
     NoTolerance(String),
     /// A bound on a memory observation was given without a unit, so its unit would be a guess
     /// (ADR 2etn).
-    UnitRequired(String),
+    UnitRequired {
+        /// The observation name.
+        observation: String,
+        /// The memory unit of the observation.
+        unit: String,
+    },
     /// A bound's unit does not convert to the observation's unit (ADR 2etn).
-    UnitMismatch(String),
+    UnitMismatch {
+        /// The observation name.
+        observation: String,
+        /// The unit written on the bound.
+        bound_unit: String,
+        /// The unit of the observation.
+        observation_unit: String,
+    },
 }
 
 impl fmt::Display for SummaryError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::MixedKinds(name) => write!(
+            Self::MixedKinds {
+                observation,
+                detail,
+            } => write!(
                 f,
-                "observation '{name}' has figures of different kinds in the same group or in the groups to compare"
+                "observation '{observation}' has figures of different kinds ({detail})"
             ),
-            Self::MixedUnits(name) => write!(
+            Self::MixedUnits {
+                observation,
+                detail,
+            } => write!(
                 f,
-                "observation '{name}' has different units or directions in the same group"
+                "observation '{observation}' has different units or directions ({detail})"
             ),
             Self::NoFigures(name) => write!(
                 f,
                 "observation '{name}' has no figures in one of the groups to compare"
             ),
-            Self::NotNumeric(name) => write!(
+            Self::NotNumeric {
+                observation,
+                found,
+                group: Some(group),
+            } => write!(
                 f,
-                "observation '{name}' is text, which cannot be compared"
+                "observation '{observation}' in group '{group}' is {found}, which is not numeric"
+            ),
+            Self::NotNumeric {
+                observation,
+                found,
+                group: None,
+            } => write!(
+                f,
+                "observation '{observation}' is {found}, which cannot be compared"
             ),
             Self::NoTolerance(name) => write!(
                 f,
                 "observation '{name}' is flags, which have no median for a tolerance"
             ),
-            Self::UnitRequired(name) => write!(
+            Self::UnitRequired { observation, unit } => write!(
                 f,
-                "a bound on '{name}', a memory size, needs a unit, such as 512MiB"
+                "a bound on '{observation}' (unit '{unit}', a memory size) needs a unit, such as 512MiB"
             ),
-            Self::UnitMismatch(name) => write!(
+            Self::UnitMismatch {
+                observation,
+                bound_unit,
+                observation_unit,
+            } => write!(
                 f,
-                "the unit of the bound on '{name}' does not convert to the observation's unit"
+                "bound unit '{bound_unit}' on '{observation}' does not convert to the observation's unit '{observation_unit}'"
             ),
             Self::ZeroPrediction(name) => write!(
                 f,

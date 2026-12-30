@@ -78,11 +78,11 @@ fn golden_path() -> String {
 fn the_golden_path_of_the_main_readme_runs() {
     use std::process::{Command, Stdio};
 
-    let root = std::env::temp_dir().join(format!("ledgerbook-golden-path-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&root);
+    let temp = tempfile::tempdir().expect("create temp dir");
+    let root = temp.path();
     fs::create_dir_all(root.join("home")).unwrap();
     fs::create_dir_all(root.join("project")).unwrap();
-    let root = fs::canonicalize(&root).unwrap();
+    let root = fs::canonicalize(root).unwrap();
     let (home, project) = (root.join("home"), root.join("project"));
 
     // `ledgerbook` is on the PATH, as the README's last section makes it.
@@ -139,5 +139,4 @@ fn the_golden_path_of_the_main_readme_runs() {
     let listed = run("ledgerbook --json list");
     let value: serde_json::Value = serde_json::from_slice(&listed.stdout).expect("list is JSON");
     assert_eq!(value["runs"].as_array().map(Vec::len), Some(10));
-    let _ = fs::remove_dir_all(&root);
 }

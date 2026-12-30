@@ -16,23 +16,36 @@ use serde_json::{json, Map, Value as Json};
 pub enum JsonError {
     /// The text is not a valid run. The detail is for people.
     Malformed(String),
-    /// The kind is not one the format has. Holds the kind as written.
-    UnknownKind(String),
-    /// `better` is not `lower`, `higher` or `none`. Holds it as written.
-    UnknownDirection(String),
+    /// The kind is not one the format has.
+    UnknownKind {
+        /// Which observation carried the unknown kind.
+        observation: String,
+        /// The kind as written.
+        kind: String,
+    },
+    /// `better` is not `lower`, `higher` or `none`.
+    UnknownDirection {
+        /// Which observation carried the unknown direction.
+        observation: String,
+        /// The direction as written.
+        direction: String,
+    },
 }
 
 impl fmt::Display for JsonError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Malformed(detail) => write!(f, "malformed run: {detail}"),
-            Self::UnknownKind(kind) => write!(
+            Self::UnknownKind { observation, kind } => write!(
                 f,
-                "unknown kind '{kind}' (expected number, flag, text or predicted)"
+                "{observation}: unknown kind '{kind}' (expected number, flag, text or predicted)"
             ),
-            Self::UnknownDirection(direction) => write!(
+            Self::UnknownDirection {
+                observation,
+                direction,
+            } => write!(
                 f,
-                "unknown direction '{direction}' (expected lower, higher or none)"
+                "{observation}: unknown direction '{direction}' (expected lower, higher or none)"
             ),
         }
     }
@@ -127,7 +140,7 @@ pub fn conditions_from_json(value: &Json) -> Result<Conditions, JsonError> {
         Json::Null => Ok(Conditions::new()),
         Json::Object(map) => map
             .iter()
-            .map(|(k, v)| Ok((k.clone(), as_string(v, k)?)))
+            .map(|(k, v)| Ok((k.clone(), as_string(v, &format!("conditions.{k}"))?)))
             .collect(),
         _ => Err(malformed("conditions must be an object")),
     }
@@ -143,7 +156,11 @@ pub fn observations_from_json(value: &Json) -> Result<Vec<Observation>, JsonErro
     let items = value
         .as_array()
         .ok_or_else(|| malformed("observations must be a list"))?;
-    items.iter().map(observation_from_json).collect()
+    items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| observation_from_json(index, item))
+        .collect()
 }
 
 fn observation_to_json(observation: &Observation) -> Json {
@@ -168,10 +185,11 @@ fn observation_to_json(observation: &Observation) -> Json {
     }
 }
 
-fn observation_from_json(value: &Json) -> Result<Observation, JsonError> {
-    let object = as_object(value, "an observation")?;
-    let name = string(object, "name", "an observation")?;
-    let what = format!("observation '{name}'");
+fn observation_from_json(index: usize, value: &Json) -> Result<Observation, JsonError> {
+    let slot = format!("observations[{index}]");
+    let object = as_object(value, &slot)?;
+    let name = string(object, "name", &slot)?;
+    let what = format!("observations[{index}] ('{name}')");
     let kind = string(object, "kind", &what)?;
     let value = match kind.as_str() {
         "number" => {
@@ -179,7 +197,7 @@ fn observation_from_json(value: &Json) -> Result<Observation, JsonError> {
             Value::Number {
                 value: number(object, "value", &what)?,
                 unit: string(object, "unit", &what)?,
-                better: direction(object.get("better"))?,
+                better: direction(object.get("better"), &what)?,
             }
         }
         "flag" => {
@@ -201,21 +219,29 @@ fn observation_from_json(value: &Json) -> Result<Observation, JsonError> {
                 unit: string(object, "unit", &what)?,
             }
         }
-        other => return Err(JsonError::UnknownKind(other.to_string())),
+        other => {
+            return Err(JsonError::UnknownKind {
+                observation: what,
+                kind: other.to_string(),
+            });
+        }
     };
     Ok(Observation { name, value })
 }
 
-fn direction(value: Option<&Json>) -> Result<Direction, JsonError> {
+fn direction(value: Option<&Json>, what: &str) -> Result<Direction, JsonError> {
     match value {
         None | Some(Json::Null) => Ok(Direction::NoPreference),
         Some(Json::String(text)) => match text.as_str() {
             "lower" => Ok(Direction::LowerIsBetter),
             "higher" => Ok(Direction::HigherIsBetter),
             "none" => Ok(Direction::NoPreference),
-            other => Err(JsonError::UnknownDirection(other.to_string())),
+            other => Err(JsonError::UnknownDirection {
+                observation: what.to_string(),
+                direction: other.to_string(),
+            }),
         },
-        Some(_) => Err(malformed("better must be a string")),
+        Some(_) => Err(malformed(format!("{what}: 'better' must be a string"))),
     }
 }
 
@@ -267,7 +293,10 @@ fn as_string(value: &Json, field: &str) -> Result<String, JsonError> {
 }
 
 fn string(object: &Map<String, Json>, key: &str, what: &str) -> Result<String, JsonError> {
-    as_string(required(object, key, what)?, key)
+    required(object, key, what)?
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| malformed(format!("{what}: '{key}' must be a string")))
 }
 
 fn number(object: &Map<String, Json>, key: &str, what: &str) -> Result<f64, JsonError> {
@@ -283,7 +312,7 @@ pub fn input_schema() -> Json {
     let directions = json!({ "enum": DIRECTIONS });
     let observation_fields = |kind: &str, required: Json, extra: Json| {
         let mut properties = json!({
-            "name": { "type": "string", "pattern": name_pattern() },
+            "name": { "type": "string", "maxLength": MAX_NAME_LEN, "pattern": name_pattern() },
             "kind": { "const": kind },
         });
         if let (Json::Object(props), Json::Object(more)) = (&mut properties, extra) {
@@ -304,17 +333,18 @@ pub fn input_schema() -> Json {
         "required": ["measurement", "observations"],
         "additionalProperties": false,
         "properties": {
-            "measurement": { "type": "string", "pattern": name_pattern(), "description": "What was measured. Letters, digits, '_', '-' and '.', up to MAX_NAME_LEN characters." },
-            "group": nullable(json!({ "type": "string", "pattern": name_pattern(), "description": "Runs that repeat one measurement under the same conditions. Omit for none." })),
+            "measurement": { "type": "string", "maxLength": MAX_NAME_LEN, "pattern": name_pattern(), "description": format!("What was measured. Letters, digits, '_', '-' and '.', up to {MAX_NAME_LEN} characters.") },
+            "group": nullable(json!({ "type": "string", "maxLength": MAX_NAME_LEN, "pattern": name_pattern(), "description": "Runs that repeat one measurement under the same conditions. Omit for none." })),
             "recorded_at_ms": nullable(json!({ "type": "integer", "minimum": 0, "maximum": i64::MAX, "description": "When the run was measured, in milliseconds since 1970, for a run recorded later, such as an import. Omit for the time it is recorded." })),
             "conditions": nullable(json!({
                 "type": "object",
-                "propertyNames": { "pattern": name_pattern() },
+                "propertyNames": { "maxLength": MAX_NAME_LEN, "pattern": name_pattern() },
                 "additionalProperties": { "type": "string" },
                 "description": "Facts that can change the result, such as the cache state. Values are strings.",
             })),
             "observations": {
                 "type": "array",
+                "minItems": 1,
                 "items": { "$ref": "#/$defs/observation" },
             },
         },
@@ -426,7 +456,10 @@ mod tests {
         let text = r#"{"measurement":"m","observations":[{"name":"x","kind":"video","value":1}]}"#;
         assert_eq!(
             run_data_from_json(text, 0),
-            Err(JsonError::UnknownKind("video".into()))
+            Err(JsonError::UnknownKind {
+                observation: "observations[0] ('x')".into(),
+                kind: "video".into(),
+            })
         );
     }
 
@@ -435,7 +468,10 @@ mod tests {
         let text = r#"{"measurement":"m","observations":[{"name":"x","kind":"number","value":1,"unit":"s","better":"up"}]}"#;
         assert_eq!(
             run_data_from_json(text, 0),
-            Err(JsonError::UnknownDirection("up".into()))
+            Err(JsonError::UnknownDirection {
+                observation: "observations[0] ('x')".into(),
+                direction: "up".into(),
+            })
         );
     }
 

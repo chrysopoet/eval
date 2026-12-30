@@ -34,7 +34,7 @@ pub fn convert(value: f64, from: &str, to: &str) -> Option<f64> {
     if from == to {
         return Some(value);
     }
-    Some(value * bytes_in(from)? / bytes_in(to)?)
+    Some(value * (bytes_in(from)? / bytes_in(to)?))
 }
 
 #[cfg(test)]
@@ -66,5 +66,12 @@ mod tests {
         assert_eq!(convert(1.0, "MiB", "ms"), None);
         assert!(!convertible("MiB", "ms"));
         assert!(!convertible("mib", "MiB"), "units are matched exactly");
+    }
+
+    #[test]
+    fn converting_near_max_float_does_not_overflow_intermediately() {
+        let converted = convert(f64::MAX, "MiB", "GiB").unwrap();
+        assert!(converted.is_finite());
+        assert_eq!(converted, f64::MAX / 1024.0);
     }
 }

@@ -1,0 +1,6 @@
+id = "2026-12-30-2026-12-30-124037-fd5h-harden-ledgerbook-reliability-efficiency-structure-and-ergon-c4"
+date = "2026-12-30"
+rev = "feat/harden-ledgerbook"
+claim = "chrysopoet/ledgerbook/fd5h/c4"
+check = "test crates/ledgerbook-sqlite/src/lib.rs::v2_to_v3_migration_preserves_ids_sequence_raw_tags_batches_and_creates_0o600_backup"
+status = "pass"

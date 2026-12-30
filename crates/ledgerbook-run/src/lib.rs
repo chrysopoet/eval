@@ -42,6 +42,7 @@ pub fn machine_details(program: &dyn Program) -> Conditions {
     let run = |argv: &[&str]| -> Option<String> {
         let argv: Vec<std::ffi::OsString> = argv.iter().map(std::ffi::OsString::from).collect();
         let execution = Start::from_argv(&argv)
+            .map(|start| start.stderr(sequester::Stderr::Tail))
             .and_then(|start| program.execute(&start, Some(std::time::Duration::from_secs(5))))
             .ok()?;
         let text = String::from_utf8_lossy(&execution.stdout)
@@ -50,19 +51,21 @@ pub fn machine_details(program: &dyn Program) -> Conditions {
         (execution.code == Some(0) && !text.is_empty()).then_some(text)
     };
     if cfg!(target_os = "macos") {
-        let pairs = [
-            ("cpu", run(&["sysctl", "-n", "machdep.cpu.brand_string"])),
-            ("memory_bytes", run(&["sysctl", "-n", "hw.memsize"])),
-            ("os_version", run(&["sw_vers", "-productVersion"])),
-        ];
-        for (key, value) in pairs {
-            if let Some(value) = value {
-                found.insert(key.to_string(), value);
+        if let Some(combined) = run(&["sysctl", "-n", "machdep.cpu.brand_string", "hw.memsize"]) {
+            let mut lines = combined.lines().map(str::trim).filter(|l| !l.is_empty());
+            if let Some(cpu) = lines.next() {
+                found.insert("cpu".to_string(), cpu.to_string());
             }
+            if let Some(mem) = lines.next() {
+                found.insert("memory_bytes".to_string(), mem.to_string());
+            }
+        }
+        if let Some(version) = run(&["sw_vers", "-productVersion"]) {
+            found.insert("os_version".to_string(), version);
         }
     } else if cfg!(target_os = "linux") {
         let read = |path: &str| std::fs::read_to_string(path).ok();
-        if let Some(cpu) = read("/proc/cpuinfo").and_then(|text| field(&text, "model name", ':')) {
+        if let Some(cpu) = read("/proc/cpuinfo").and_then(|text| linux_cpu_name(&text)) {
             found.insert("cpu".to_string(), cpu);
         }
         if let Some(kib) = read("/proc/meminfo")
@@ -80,6 +83,24 @@ pub fn machine_details(program: &dyn Program) -> Conditions {
     found
 }
 
+/// Extracts a human-readable CPU identifier from Linux `/proc/cpuinfo`, supporting x86 (`model name`)
+/// as well as aarch64/ARM boards (`Model`, `Hardware`, `Processor`, or `CPU implementer` + `CPU part`).
+fn linux_cpu_name(cpuinfo: &str) -> Option<String> {
+    for key in ["model name", "Model", "Hardware", "Processor"] {
+        if let Some(value) = field(cpuinfo, key, ':').filter(|v| !v.is_empty()) {
+            return Some(value);
+        }
+    }
+    let implementer = field(cpuinfo, "CPU implementer", ':').filter(|v| !v.is_empty());
+    let part = field(cpuinfo, "CPU part", ':').filter(|v| !v.is_empty());
+    match (implementer, part) {
+        (Some(imp), Some(part)) => Some(format!("arm-{imp}-{part}")),
+        (Some(imp), None) => Some(format!("arm-{imp}")),
+        (None, Some(part)) => Some(format!("arm-{part}")),
+        (None, None) => None,
+    }
+}
+
 /// The value of the first line `KEY<sep>VALUE` of `text`, trimmed.
 fn field(text: &str, key: &str, separator: char) -> Option<String> {
     text.lines().find_map(|line| {
@@ -92,6 +113,11 @@ fn field(text: &str, key: &str, separator: char) -> Option<String> {
 pub fn read_run(stdout: &[u8], recorded_at_ms: i64) -> Result<RunData, JsonError> {
     let text = std::str::from_utf8(stdout)
         .map_err(|error| JsonError::Malformed(format!("the output is not UTF-8 text ({error})")))?;
+    if text.trim().is_empty() {
+        return Err(JsonError::Malformed(
+            "standard output was empty (expected a JSON run)".to_string(),
+        ));
+    }
     run_data_from_json(text, recorded_at_ms)
 }
 
@@ -156,14 +182,33 @@ impl LineReader {
     }
 
     /// Reads the next bytes of the output, in pieces of any size, and hands `line` each line they
-    /// complete.
+    /// complete. Oversized lines are rejected before copying into the internal buffer, and
+    /// contiguous complete lines are handed zero-copy directly from `bytes`.
     pub fn feed(&mut self, mut bytes: &[u8], line: &mut dyn FnMut(usize, &[u8])) {
         while self.stopped.is_none() && !bytes.is_empty() {
             match bytes.iter().position(|byte| *byte == b'\n') {
                 Some(at) => {
-                    self.partial.extend_from_slice(&bytes[..at]);
+                    let segment = &bytes[..at];
                     bytes = &bytes[at + 1..];
-                    self.end_line(line);
+                    if self.partial.is_empty() {
+                        let text = segment.strip_suffix(b"\r").unwrap_or(segment);
+                        self.emit_line(text, line);
+                    } else {
+                        let has_cr = segment.last() == Some(&b'\r')
+                            || (segment.is_empty() && self.partial.last() == Some(&b'\r'));
+                        let trimmed_len = self.partial.len() + segment.len() - usize::from(has_cr);
+                        if trimmed_len > self.max_line_bytes {
+                            self.number += 1;
+                            self.stopped = Some(LineLimit::TooLong {
+                                line: self.number,
+                                limit: self.max_line_bytes,
+                            });
+                            self.partial.clear();
+                            return;
+                        }
+                        self.partial.extend_from_slice(segment);
+                        self.end_line(line);
+                    }
                 }
                 None => {
                     // One byte more than the limit is held, for a `\r` that may come before `\n`.
@@ -172,6 +217,7 @@ impl LineReader {
                             line: self.number + 1,
                             limit: self.max_line_bytes,
                         });
+                        self.partial.clear();
                     } else {
                         self.partial.extend_from_slice(bytes);
                     }
@@ -195,10 +241,9 @@ impl LineReader {
         self.stopped
     }
 
-    /// The line held in `partial` has ended: hand it, unless it is empty or past a limit.
-    fn end_line(&mut self, line: &mut dyn FnMut(usize, &[u8])) {
+    /// Emits a single complete line slice (already stripped of trailing `\r`).
+    fn emit_line(&mut self, text: &[u8], line: &mut dyn FnMut(usize, &[u8])) {
         self.number += 1;
-        let text = self.partial.strip_suffix(b"\r").unwrap_or(&self.partial);
         if text.len() > self.max_line_bytes {
             self.stopped = Some(LineLimit::TooLong {
                 line: self.number,
@@ -214,7 +259,15 @@ impl LineReader {
                 line(self.number, text);
             }
         }
-        self.partial.clear();
+    }
+
+    /// The line held in `partial` has ended: hand it, unless it is empty or past a limit.
+    fn end_line(&mut self, line: &mut dyn FnMut(usize, &[u8])) {
+        let mut owned = std::mem::take(&mut self.partial);
+        let text = owned.strip_suffix(b"\r").unwrap_or(&owned);
+        self.emit_line(text, line);
+        owned.clear();
+        self.partial = owned;
     }
 }
 
@@ -603,7 +656,7 @@ mod tests {
             /// On Windows the text is in this file, removed on drop: a quote in an argument
             /// reaches `cmd` escaped as `\"`, which `echo` prints as it is.
             #[cfg(windows)]
-            file: std::path::PathBuf,
+            _file: tempfile::NamedTempFile,
         }
 
         impl Printing {
@@ -616,21 +669,20 @@ mod tests {
 
             #[cfg(windows)]
             fn new(text: &str) -> Self {
-                let file = std::env::temp_dir()
-                    .join(format!("ledgerbook-run-test-{}.txt", std::process::id()));
-                std::fs::write(&file, text).expect("write the text to print");
-                let path = file.to_str().expect("a temporary path in UTF-8");
+                use std::io::Write;
+                let mut file = tempfile::Builder::new()
+                    .prefix("ledgerbook-run-test-")
+                    .suffix(".txt")
+                    .tempfile()
+                    .expect("create temporary text file");
+                file.write_all(text.as_bytes())
+                    .expect("write the text to print");
+                file.flush().expect("flush text file");
+                let path = file.path().to_str().expect("a temporary path in UTF-8");
                 Printing {
                     argv: argv(&["cmd", "/C", "type", path]),
-                    file,
+                    _file: file,
                 }
-            }
-        }
-
-        #[cfg(windows)]
-        impl Drop for Printing {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_file(&self.file);
             }
         }
 
@@ -672,5 +724,68 @@ mod tests {
             let error = measure(&System::new(flag), &shell("sleep 30"), 0).unwrap_err();
             assert!(matches!(error, MeasureError::Interrupted), "{error:?}");
         }
+    }
+
+    #[test]
+    fn line_reader_bounds_oversized_single_chunk_and_handles_contiguous_lines_zero_copy() {
+        let mut reader = LineReader::new(10, 8);
+        let mut seen = Vec::new();
+        reader.feed(b"abc\r\ndef\n", &mut |n, line| {
+            seen.push((n, String::from_utf8_lossy(line).into_owned()));
+        });
+        assert_eq!(seen, [(1, "abc".to_string()), (2, "def".to_string())]);
+        assert_eq!(
+            reader.partial.capacity(),
+            0,
+            "contiguous complete lines should not allocate partial"
+        );
+
+        let mut oversized = LineReader::new(10, 8);
+        let big = vec![b'x'; 1024];
+        oversized.feed(&big, &mut |_, _| {
+            panic!("oversized line must not be emitted")
+        });
+        assert_eq!(
+            oversized.stopped(),
+            Some(LineLimit::TooLong { line: 1, limit: 8 })
+        );
+        assert_eq!(
+            oversized.partial.capacity(),
+            0,
+            "oversized single chunk must be rejected before extending partial"
+        );
+
+        let mut oversized_with_nl = LineReader::new(10, 8);
+        let mut big_nl = vec![b'y'; 1024];
+        big_nl.push(b'\n');
+        oversized_with_nl.feed(&big_nl, &mut |_, _| {
+            panic!("oversized line with newline must not be emitted")
+        });
+        assert_eq!(
+            oversized_with_nl.stopped(),
+            Some(LineLimit::TooLong { line: 1, limit: 8 })
+        );
+        assert_eq!(oversized_with_nl.partial.capacity(), 0);
+    }
+
+    #[test]
+    fn linux_cpu_name_supports_x86_and_arm_cpuinfo() {
+        assert_eq!(
+            linux_cpu_name("processor : 0\nmodel name : AMD EPYC 9654\n").as_deref(),
+            Some("AMD EPYC 9654")
+        );
+        assert_eq!(
+            linux_cpu_name("Model : Raspberry Pi 5 Model B\n").as_deref(),
+            Some("Raspberry Pi 5 Model B")
+        );
+        assert_eq!(
+            linux_cpu_name("Hardware : BCM2835\n").as_deref(),
+            Some("BCM2835")
+        );
+        assert_eq!(
+            linux_cpu_name("CPU implementer : 0x41\nCPU part : 0xd0c\n").as_deref(),
+            Some("arm-0x41-0xd0c")
+        );
+        assert_eq!(linux_cpu_name("flags : neon\n"), None);
     }
 }

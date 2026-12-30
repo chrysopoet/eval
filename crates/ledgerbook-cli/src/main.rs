@@ -2,43 +2,33 @@
 //! It follows the command-line rules of principle 0005: results on standard output, everything else
 //! on standard error, and `--json` for scripts.
 
+mod cmd;
 mod error;
 mod jobs;
 mod mutation;
-mod output;
+mod render;
 mod schema;
 mod selection;
 mod verdict;
 
 use std::ffi::OsString;
 use std::fs;
-use std::io::{self, BufRead, IsTerminal, Read, Write};
-use std::path::{Path, PathBuf};
+use std::io::{self, Read, Write};
+use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::{Args, Parser, Subcommand};
-use ledgerbook::domain::{layer_conditions, Conditions, Run, RunId};
-use ledgerbook::error::SummaryError;
-use ledgerbook::store::{record, Filter, RunStore};
-use ledgerbook::summary::{self, GroupSummary, Runs, Side};
-use ledgerbook_json as json;
-use ledgerbook_run::{machine_conditions, machine_details};
-use ledgerbook_runner::{Runner, RunnerError};
-use ledgerbook_spec::{sha256_hex, Spec, SpecError};
-use ledgerbook_sqlite::SqliteStore;
-use sequester_process::System;
-
-use error::CliError;
-use output::Answer;
+use ledgerbook::domain::Conditions;
+use ledgerbook::summary;
 use workroom_fs::FsHold;
 
-/// The exit code when standard output is closed before everything was written (principle 0005).
-const EXIT_OUTPUT_CLOSED: u8 = 141;
-/// How many jobs `status` lists without `--all`: the newest.
-const STATUS_JOBS: usize = 10;
+use error::CliError;
+
+/// Default maximum candidate rows a read command may scan before refusing (0 disables).
+pub(crate) const DEFAULT_MAX_SCAN_ROWS: usize = 5_000_000;
+/// Default maximum approximate heap memory a read command may retain (256 MiB; 0 disables).
+pub(crate) const DEFAULT_MAX_MEMORY_BYTES: usize = 256 * 1024 * 1024;
 
 /// The root help ends with this: what the product is for, and how to start. A test checks that each
 /// command in it is a real command, so it cannot go stale unseen.
@@ -64,25 +54,45 @@ codes) and the observations that every spec run records.";
     about = "Record, keep and compare measurements",
     after_help = START_HERE
 )]
-struct Cli {
+pub(crate) struct Cli {
     /// The store file. By default: ~/.chrysopoet/workspaces/<workspace>/ledgerbook/ledgerbook.db, for
     /// the workspace this directory belongs to. Create a workspace with `workroom init`.
     #[arg(long, global = true, env = "LEDGERBOOK_DB")]
-    db: Option<PathBuf>,
+    pub(crate) db: Option<PathBuf>,
     /// Print the result, or the error, as JSON.
     #[arg(long, global = true)]
-    json: bool,
+    pub(crate) json: bool,
     /// Refuse any operation requiring terminal confirmation unless --yes was supplied.
     #[arg(long, global = true)]
-    non_interactive: bool,
+    pub(crate) non_interactive: bool,
+    /// Maximum candidate rows a read command may scan before refusing (0 for unlimited).
+    #[arg(
+        long,
+        global = true,
+        env = "LEDGERBOOK_MAX_SCAN_ROWS",
+        value_name = "ROWS"
+    )]
+    pub(crate) max_scan_rows: Option<usize>,
+    /// Maximum approximate memory a read command may retain, such as 256MiB or 64KiB (0 for unlimited).
+    #[arg(long, global = true, env = "LEDGERBOOK_MAX_MEMORY", value_name = "SIZE", value_parser = parse_memory_limit)]
+    pub(crate) max_memory: Option<usize>,
     #[command(subcommand)]
-    command: Command,
+    pub(crate) command: Command,
 }
 
 #[derive(Subcommand)]
-enum Command {
+pub(crate) enum Command {
     /// Show the selected store path and source without creating a database or running work.
     Store,
+    /// Upgrade an older store file transactionally to the current SQLite schema with a 0o600 backup.
+    Migrate {
+        /// Preview the migration without modifying the store or creating a backup.
+        #[arg(long)]
+        dry_run: bool,
+        /// Path for the 0o600 pre-migration backup snapshot (defaults to `<db>.v<from>.bak`).
+        #[arg(long, value_name = "PATH")]
+        backup: Option<PathBuf>,
+    },
     /// Record one run from JSON, read from a file or from standard input.
     ///
     /// The format is in `ledgerbook schema`, under input.run.
@@ -105,7 +115,7 @@ enum Command {
         conditions: Vec<String>,
         /// The program and its arguments.
         #[arg(last = true, required = true, value_name = "COMMAND")]
-        command: Vec<std::ffi::OsString>,
+        command: Vec<OsString>,
     },
     /// Check and run specs: TOML files with a command, a grid and the runs per cell.
     ///
@@ -151,7 +161,7 @@ enum Command {
         #[arg(long)]
         observation: Option<String>,
         #[command(flatten)]
-        filter: MeasurementFilter,
+        filter: SummaryFilter,
         /// Read every run, including those that failed (`completed` false). Without it, failed runs are
         /// left out of every observation but `completed`, and each group says how many (`not_completed`).
         #[arg(long)]
@@ -172,13 +182,13 @@ enum Command {
         #[arg(long, value_name = "OBSERVATION")]
         require_one_value: Option<String>,
         /// Exit 3 unless every group read that has numbers of this observation has a median at
-        /// most NUMBER, and at least one group has them: `walk_ms=20`. NUMBER is in the
-        /// observation's unit, or has a unit after it that converts to it: `peak=12GiB`. A memory
-        /// size needs the unit (`unit_required`), and a unit that does not convert is refused
+        /// most NUMBER, and at least one group has them: `walk_ms=20`. Can be repeated. NUMBER is in
+        /// the observation's unit, or has a unit after it that converts to it: `peak=12GiB`. A
+        /// memory size needs the unit (`unit_required`), and a unit that does not convert is refused
         /// (`unit_mismatch`). Flags, text and predictions are refused (`not_numeric`). The summary
         /// is printed either way.
         #[arg(long, value_name = "OBSERVATION=NUMBER[UNIT]", value_parser = parse_bound)]
-        require_median_at_most: Option<(String, summary::Bound)>,
+        require_median_at_most: Vec<(String, summary::Bound)>,
     },
     /// A table of one observation, one row per group, against a baseline.
     ///
@@ -230,9 +240,9 @@ enum Command {
     },
     /// Follow the jobs `spec run --background` started.
     ///
-    /// For each, or for the one named: running or finished, its exit code, its last line of
-    /// progress, its batch and how many of the batch's runs in the store completed. Without a job,
-    /// the newest first, at most ten.
+    /// Lists the ten newest jobs, or shows one job named by its id. Each line gives the job's
+    /// state, how many runs of its batch completed, the spec, the last line of its log, and its
+    /// batch.
     Status {
         /// A job's id, as `spec run --background` printed it.
         job: Option<String>,
@@ -242,14 +252,8 @@ enum Command {
     },
     /// Compare two groups of one observation, and say whether the difference is noise.
     ///
-    /// Numbers and predictions are compared by their medians and a rank test (Mann-Whitney,
-    /// two-sided): the difference is within the noise when p is above 0.05 and the ranges of the two
-    /// groups overlap; the ranges alone decide for groups too small for p to reach 0.05, three runs
-    /// each. Flags, `completed` included, are compared by their counts: the share of
-    /// true in each group and the p-value of Fisher's exact test, two-sided. Text output includes
-    /// the 95% Newcombe interval for B minus A in percentage points. The difference is
-    /// within the noise when p is above 0.05. The test takes each run as independent; runs of one
-    /// case repeated tend to agree, which makes p smaller than the evidence deserves.
+    /// `--a` is the baseline; the difference is `b` minus `a`. A name the store does not hold is
+    /// refused with the names it does (`ledgerbook measurement list` shows them all).
     Compare {
         /// The observation to compare.
         #[arg(long)]
@@ -261,15 +265,16 @@ enum Command {
         #[arg(long)]
         b: String,
         #[command(flatten)]
-        filter: MeasurementFilter,
-        /// Read every run, including those that failed (`completed` false). Without it, failed runs are
-        /// left out of every observation but `completed`, and each group says how many (`not_completed`).
+        filter: CompareFilter,
+        /// Read every run, including those that failed (`completed` false). Without it, failed runs
+        /// are left out of every observation but `completed`, and each group says how many
+        /// (`not_completed`).
         #[arg(long)]
         include_failed: bool,
         /// Exit 3 unless the verdict names this group, one of --a and --b, as better: for numbers
-        /// and predictions the better side, when the difference is beyond the noise; for flags the side
-        /// with the larger share of true, when p is at most 0.05. The comparison is printed either
-        /// way; a verdict within the noise is not met.
+        /// and predictions the better side, when the difference is beyond the noise; for flags the
+        /// side with the larger share of true, when p is at most 0.05. The comparison is printed
+        /// either way; a verdict within the noise is not met.
         #[arg(long, value_name = "GROUP")]
         require_better: Option<String>,
         /// Exit 3 only when the verdict names the other group, of --a and --b, as better: this
@@ -295,7 +300,7 @@ enum Command {
 
 /// The actions on measurements.
 #[derive(Subcommand)]
-enum MeasurementAction {
+pub(crate) enum MeasurementAction {
     /// One entry per measurement: its runs, when they were recorded, its groups, its batches and
     /// its observations, with kind and unit.
     ///
@@ -309,897 +314,9 @@ enum MeasurementAction {
     },
 }
 
-/// The filters of `list` and `measurement list`: any measurement, or one.
-#[derive(Args, Clone)]
-struct ListFilter {
-    /// Only runs of this measurement.
-    #[arg(long)]
-    measurement: Option<String>,
-    #[command(flatten)]
-    narrow: NarrowArgs,
-}
-
-/// The filters of the commands that read one measurement: it is required.
-#[derive(Args, Clone)]
-struct MeasurementFilter {
-    /// Include resolved filters and per-group evidence counts in the result.
-    #[arg(long)]
-    selection: bool,
-    /// The measurement whose runs are read.
-    #[arg(long)]
-    measurement: String,
-    #[command(flatten)]
-    narrow: NarrowArgs,
-}
-
-/// The filters every reading command takes beside the measurement.
-#[derive(Args, Clone, Default)]
-struct NarrowArgs {
-    /// Only runs in this group.
-    #[arg(long)]
-    group: Option<String>,
-    /// Only runs with this condition, as KEY=VALUE. Can be repeated.
-    #[arg(long = "condition", value_name = "KEY=VALUE")]
-    conditions: Vec<String>,
-    /// Only runs of one batch (one `spec run`): its id, or `last` for the batch of the measurement's
-    /// newest run.
-    #[arg(long)]
-    batch: Option<String>,
-    /// Leave out runs that carry this tag. Can be repeated.
-    #[arg(long = "without-tag", value_name = "TAG")]
-    without_tags: Vec<String>,
-}
-
-/// The filter a command asked for, whatever flags it came from.
-#[derive(Clone, Default)]
-struct FilterArgs {
-    measurement: Option<String>,
-    narrow: NarrowArgs,
-}
-
-impl From<ListFilter> for FilterArgs {
-    fn from(filter: ListFilter) -> Self {
-        Self {
-            measurement: filter.measurement,
-            narrow: filter.narrow,
-        }
-    }
-}
-
-impl From<MeasurementFilter> for FilterArgs {
-    fn from(filter: MeasurementFilter) -> Self {
-        Self {
-            measurement: Some(filter.measurement),
-            narrow: filter.narrow,
-        }
-    }
-}
-
-fn main() -> ExitCode {
-    let cli = match Cli::try_parse() {
-        Ok(cli) => cli,
-        Err(error) => return parse_failure(error, wants_json(std::env::args_os())),
-    };
-    let as_json = cli.json;
-    match run(cli) {
-        Ok(answer) => write_out(&if as_json {
-            output::json_text(&answer.json)
-        } else {
-            answer.text
-        }),
-        Err(error) => {
-            // A required verdict or summary that did not hold still has its answer to show (ADR j3at).
-            let unmet_answer = match &error {
-                CliError::VerdictNotMet(unmet) => Some(&unmet.answer),
-                CliError::RequirementNotMet(answer) => Some(answer.as_ref()),
-                _ => None,
-            };
-            if let Some(answer) = unmet_answer {
-                let shown = if as_json {
-                    output::json_text(&answer.json)
-                } else {
-                    answer.text.clone()
-                };
-                if write_out(&shown) != ExitCode::SUCCESS {
-                    return ExitCode::from(EXIT_OUTPUT_CLOSED);
-                }
-            }
-            report(&error, as_json);
-            ExitCode::from(error.exit_code())
-        }
-    }
-}
-
-/// Writes the result. A closed output, as when piped into `head`, is exit code 141, not a crash.
-fn write_out(text: &str) -> ExitCode {
-    let mut out = io::stdout().lock();
-    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {
-            ExitCode::from(EXIT_OUTPUT_CLOSED)
-        }
-        Err(error) => {
-            let _ = writeln!(
-                io::stderr(),
-                "ledgerbook: could not write the result: {error}"
-            );
-            ExitCode::from(1)
-        }
-    }
-}
-
-/// One line on standard error: `ledgerbook: <message>`, or a JSON object with the error's code.
-fn report(error: &CliError, as_json: bool) {
-    let line = if as_json {
-        let mut body = serde_json::json!({ "code": error.code(), "message": error.to_string() });
-        body["recovery"] = serde_json::json!(match error {
-            CliError::NotConfirmed => "Review rm --dry-run before passing --yes.",
-            CliError::VerdictNotMet(_) | CliError::RequirementNotMet(_) =>
-                "Inspect the result on stdout and the selected evidence.",
-            CliError::NoBatch | CliError::BatchMissing(..) =>
-                "Inspect measurement list for batch IDs.",
-            CliError::AfterRun(_) =>
-                "Inspect program effects and the destination store before retrying.",
-            CliError::NoSuchJob(_) => "Check status --all in the same store.",
-            CliError::Usage(_) => "Check command arguments with ledgerbook schema.",
-            _ => "Check the error code and ledgerbook store before retrying.",
-        });
-        if let CliError::BatchMissing(id, places) = error {
-            body["batch"] = serde_json::json!(id);
-            body["workspaces"] = serde_json::json!(places
-                .iter()
-                .map(|(name, folder)| serde_json::json!({"name":name,"folder":folder}))
-                .collect::<Vec<_>>());
-        }
-        if let Some(known) = error.known() {
-            body["known"] = serde_json::json!(known);
-        }
-        serde_json::json!({ "error": body }).to_string()
-    } else {
-        format!("ledgerbook: {error}")
-    };
-    let _ = writeln!(io::stderr(), "{line}");
-}
-
-/// Whether `--json` appears before `--` on the command line. Read from the arguments, not from
-/// clap, so a usage error is reported as JSON even when clap cannot make sense of the rest.
-fn wants_json(args: impl Iterator<Item = OsString>) -> bool {
-    args.skip(1)
-        .take_while(|arg| arg != "--")
-        .any(|arg| arg == "--json")
-}
-
-/// Help and the version go to standard output with exit code 0. A usage error is reported like any
-/// other error: one line, exit code 2.
-fn parse_failure(error: clap::Error, as_json: bool) -> ExitCode {
-    use clap::error::ErrorKind;
-    match error.kind() {
-        ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => write_out(&error.to_string()),
-        ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
-            report(
-                &CliError::Usage("a command is needed; see --help".into()),
-                as_json,
-            );
-            ExitCode::from(2)
-        }
-        _ => {
-            report(&CliError::Usage(usage_message(&error.to_string())), as_json);
-            ExitCode::from(2)
-        }
-    }
-}
-
-/// clap's message as one line: every line before its `Usage:` and its hints, joined, so the
-/// argument it names is kept (ADR yufv).
-fn usage_message(rendered: &str) -> String {
-    let lines: Vec<&str> = rendered
-        .lines()
-        .map(str::trim)
-        .take_while(|line| !line.starts_with("Usage:"))
-        .filter(|line| !line.is_empty() && !line.starts_with("tip:"))
-        .map(|line| line.trim_start_matches("error:").trim())
-        .collect();
-    if lines.is_empty() {
-        return "the command line is not valid; see --help".into();
-    }
-    let mut message = lines[0].to_string();
-    for line in &lines[1..] {
-        if !message.ends_with(':') {
-            message.push(';');
-        }
-        message.push(' ');
-        message.push_str(line);
-    }
-    format!("{message}; see --help")
-}
-
-fn run(cli: Cli) -> Result<Answer, CliError> {
-    let Cli {
-        db,
-        command,
-        json: machine_output,
-        non_interactive,
-    } = cli;
-    let batch = match &command {
-        Command::List { filter, .. }
-        | Command::Measurement {
-            action: MeasurementAction::List { filter, .. },
-        } => filter.narrow.batch.clone(),
-        Command::Summary { filter, .. }
-        | Command::Report { filter, .. }
-        | Command::Compare { filter, .. } => filter.narrow.batch.clone(),
-        _ => None,
-    };
-    // The hold on the store's workspace lasts until the command ends.
-    let hold: std::cell::RefCell<Option<FsHold>> = std::cell::RefCell::new(None);
-    let read = || -> Result<(SqliteStore, PathBuf), CliError> {
-        let (file, held) = inspection_file(db.as_deref())?;
-        *hold.borrow_mut() = held;
-        let store = SqliteStore::inspect(&file)?;
-        if let Some(id) = batch.as_deref().filter(|id| *id != "last") {
-            if !store.contains_batch(id)? {
-                let places = if db.is_none() {
-                    batch_locations(&file, id)
-                } else {
-                    Vec::new()
-                };
-                return Err(CliError::BatchMissing(id.into(), places));
-            }
-        }
-        Ok((store, file))
-    };
-    let open = || -> Result<SqliteStore, CliError> {
-        let (file, held) = store_file(db.clone())?;
-        *hold.borrow_mut() = held;
-        Ok(SqliteStore::open(&file)?)
-    };
-    match command {
-        Command::Spec { action } => spec_command(action, db.as_deref(), machine_output),
-        Command::Store => {
-            let (source, workspace, path) = if let Some(path) = db {
-                ("standalone", None, std::path::absolute(path)?)
-            } else {
-                let place = workroom_fs::here()?;
-                let room = workroom_fs::workroom(&place);
-                let name = room.locate(&place.working_dir)?.name;
-                let path = room
-                    .show(name.as_str())?
-                    .folder
-                    .join(ledgerbook_sqlite::PRODUCT)
-                    .join(ledgerbook_sqlite::FILE_NAME);
-                ("workspace", Some(name.to_string()), path)
-            };
-            Ok(Answer {
-                text: format!(
-                    "{source} {} {}\n",
-                    workspace.as_deref().unwrap_or("-"),
-                    path.display()
-                ),
-                json: serde_json::json!({"source":source,"workspace":workspace,"path":path.display().to_string(),"exists":path.is_file()}),
-            })
-        }
-        Command::Report {
-            observation,
-            baseline,
-            markdown,
-            filter,
-            include_failed,
-        } => {
-            let (store, _) = read()?;
-            let show_selection = filter.selection;
-            let filter = resolve_batch(&store, filter.into())?;
-            let runs = store.list(&filter_from(&filter)?)?;
-            let selection = selection::Selection {
-                filter: &filter,
-                runs: &runs,
-                include_failed,
-            };
-            let rows = ledgerbook::workflow::report(
-                &runs,
-                &observation,
-                which_runs(include_failed),
-                baseline.as_deref(),
-            )?;
-            if rows.is_empty() {
-                explain_empty(&store, &filter, Some(&observation), machine_output)?;
-            }
-            if let Some(base) = &baseline {
-                if !rows.iter().any(|row| row.summary.key == *base) {
-                    return Err(no_such_group(base, rows.iter().map(|row| &row.summary)));
-                }
-            }
-            for row in rows
-                .iter()
-                .filter(|row| !machine_output && row.drifted == Some(true))
-            {
-                let size = row.drift_percent.map_or(String::new(), |p| {
-                    format!(", by {}", output::percent_text(p))
-                });
-                eprintln!(
-                    "ledgerbook: group '{}' drifted{size}: its earlier and later runs differ beyond the noise",
-                    row.summary.key
-                );
-            }
-            let mut answer = output::report(&observation, baseline.as_deref(), &rows, markdown);
-            if show_selection {
-                selection.attach(&mut answer, std::slice::from_ref(&observation), &[], &[])?;
-                if let Some(base) = rows
-                    .iter()
-                    .find(|r| Some(&r.summary.key) == baseline.as_ref())
-                {
-                    for row in rows.iter().filter(|r| r.summary.key != base.summary.key) {
-                        if base.summary.texts.is_some()
-                            || row.summary.texts.is_some()
-                            || !has_figures(&base.summary)
-                            || !has_figures(&row.summary)
-                        {
-                            continue;
-                        }
-                        let test =
-                            summary::compare_groups(&observation, &base.summary, &row.summary)?;
-                        verdict::compare(&mut answer, &base.summary, &row.summary, &test);
-                    }
-                }
-            }
-            Ok(answer)
-        }
-        Command::Tag { tag, remove, scope } => {
-            ledgerbook::domain::check_name(&tag)
-                .map_err(|_| CliError::Usage(format!("'{tag}' is not a tag name")))?;
-            scope.execute(db.as_deref(), mutation::Action::Tag(tag, remove))
-        }
-        Command::Rm { scope, yes } => scope.execute(
-            db.as_deref(),
-            mutation::Action::Remove {
-                yes,
-                unattended: non_interactive,
-            },
-        ),
-        Command::Status { job, all } => {
-            let (store, file) = read()?;
-            let file = fs::canonicalize(file)?;
-            let dir = jobs::dir(&file);
-            let legacy = file.with_file_name("jobs");
-            if !machine_output
-                && legacy.read_dir().is_ok_and(|mut entries| {
-                    entries.any(|entry| {
-                        entry.is_ok_and(|e| e.path().extension().is_some_and(|ext| ext == "json"))
-                    })
-                })
-            {
-                eprintln!(
-                    "ledgerbook: older records in {} have no store identity and are excluded",
-                    legacy.display()
-                );
-            }
-            let count = |mut job: jobs::Job| -> Result<jobs::Job, CliError> {
-                if let Some(batch) = &job.batch {
-                    let (completed, not_completed) = store.batch_counts(batch)?;
-                    job.completed = Some(completed);
-                    job.not_completed = Some(not_completed);
-                }
-                Ok(job)
-            };
-            match job {
-                Some(id) => Ok(output::job(&count(jobs::read(&dir, &id)?)?)),
-                None => {
-                    let limit = (!all).then_some(STATUS_JOBS);
-                    let listed = jobs::list(&dir, limit)?
-                        .into_iter()
-                        .map(count)
-                        .collect::<Result<Vec<_>, _>>()?;
-                    Ok(output::jobs(&listed))
-                }
-            }
-        }
-        Command::Record { file, conditions } => {
-            let mut store = open()?;
-            let text = read_input(file)?;
-            let mut data = json::run_data_from_json(&text, now_ms()?)?;
-            data.conditions = layer_conditions(
-                machine_conditions(),
-                data.conditions,
-                parse_conditions(&conditions)?,
-            );
-            Ok(output::recorded(record(&mut store, data)?))
-        }
-        Command::Run {
-            conditions,
-            command,
-        } => {
-            // Flags are checked before the command starts, so a bad flag runs nothing.
-            let from_flags = parse_conditions(&conditions)?;
-            if command.first().is_none_or(|name| name.is_empty()) {
-                return Err(CliError::Usage("run needs a program name".into()));
-            }
-            let mut store = open()?;
-            let program = measurement_system(interrupt_flag());
-            let mut data = ledgerbook_run::measure(&program, &command, now_ms()?)?;
-            data.conditions = layer_conditions(machine_conditions(), data.conditions, from_flags);
-            let id = record(&mut store, data).map_err(|error| match error {
-                ledgerbook::error::RecordError::Store(e) => CliError::AfterRun(e),
-                other => CliError::Record(other),
-            })?;
-            Ok(output::recorded(id))
-        }
-        Command::Schema => Ok(Answer {
-            text: output::json_text(&schema::document()),
-            json: schema::document(),
-        }),
-        Command::Measurement {
-            action: MeasurementAction::List { filter, compact },
-        } => {
-            let (store, _) = read()?;
-            let filter = resolve_batch(&store, filter.into())?;
-            let all = ledgerbook::overview::describe(&store, &filter_from(&filter)?)?;
-            Ok(output::measurements(&all, compact))
-        }
-        Command::List { filter, limit, all } => {
-            let (store, _) = read()?;
-            let filter = resolve_batch(&store, filter.into())?;
-            let shown = if all {
-                None
-            } else {
-                Some(limit.map_or(DEFAULT_LIST_LIMIT, |n| {
-                    usize::try_from(n).unwrap_or(usize::MAX)
-                }))
-            };
-            let mut filter = filter_from(&filter)?;
-            // One more than will be shown, to know whether any run is left out.
-            filter.limit = shown.map(|n| n.saturating_add(1));
-            let mut runs = store.list(&filter)?;
-            let truncated = shown.is_some_and(|n| runs.len() > n);
-            if truncated {
-                runs.remove(0);
-                let shown = match runs.len() {
-                    1 => "the newest run".to_string(),
-                    n => format!("the newest {n} runs"),
-                };
-                if !machine_output {
-                    eprintln!("ledgerbook: showing {shown}; more match. Use --limit N or --all");
-                }
-            }
-            let tags = runs
-                .iter()
-                .map(|run| store.tags_of(run.id))
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(output::runs(&runs, &tags, truncated))
-        }
-        Command::Show { id } => {
-            let (store, _) = read()?;
-            let run = store.get(RunId(id))?;
-            let tags = store.tags_of(run.id)?;
-            Ok(output::run(&run, &tags))
-        }
-        Command::Summary {
-            observation,
-            filter,
-            include_failed,
-            require_completed,
-            require_coverage,
-            expect_group,
-            require_one_value,
-            require_median_at_most,
-        } => {
-            let (store, _) = read()?;
-            let show_selection = filter.selection;
-            let filter = resolve_batch(&store, filter.into())?;
-            let query = filter_from(&filter)?;
-            let stream = observation.is_some()
-                && !show_selection
-                && !require_completed
-                && require_coverage.is_empty()
-                && expect_group.is_empty()
-                && require_one_value.is_none()
-                && require_median_at_most.is_none();
-            let runs = if stream {
-                Vec::new()
-            } else {
-                store.list(&query)?
-            };
-            let selection = selection::Selection {
-                filter: &filter,
-                runs: &runs,
-                include_failed,
-            };
-            let which = which_runs(include_failed);
-            let summaries = match &observation {
-                Some(name) if stream => {
-                    let mut scan = summary::SummaryScan::new(name, which);
-                    store.scan(&query, &mut |run| scan.add(run))?;
-                    vec![(name.clone(), scan.finish()?)]
-                }
-                Some(name) => vec![(name.clone(), summary::summarise(&runs, name, which)?)],
-                None => summary::summarise_all(&runs, which)?,
-            };
-            if require_coverage.is_empty() && summaries.iter().all(|(_, groups)| groups.is_empty())
-            {
-                explain_empty(&store, &filter, observation.as_deref(), machine_output)?;
-            }
-            let mut answer = output::summary(
-                filter.measurement.as_deref().unwrap_or_default(),
-                &summaries,
-            );
-            let measurement = filter.measurement.as_deref().unwrap_or_default();
-            for name in [
-                require_one_value.as_deref(),
-                require_median_at_most
-                    .as_ref()
-                    .map(|(name, _)| name.as_str()),
-            ]
-            .into_iter()
-            .flatten()
-            {
-                ledgerbook::overview::check_names(&store, measurement, Some(name))?;
-            }
-            let median_at_most = match &require_median_at_most {
-                Some((name, bound)) => {
-                    let groups = summary::summarise(&runs, name, which)?;
-                    Some(summary::check_median_at_most(&groups, name, bound)?)
-                }
-                None => None,
-            };
-            let passed = require_completed.then(|| summary::check_completed(&runs));
-            let one_value = require_one_value
-                .as_deref()
-                .map(|name| summary::check_one_value(&runs, name, which));
-            output::summary_required(
-                &mut answer,
-                passed.as_ref(),
-                one_value.as_ref(),
-                median_at_most.as_ref(),
-            );
-            let covered = if show_selection || !require_coverage.is_empty() {
-                let names: Vec<_> = summaries.iter().map(|(name, _)| name.clone()).collect();
-                selection.attach(&mut answer, &names, &expect_group, &require_coverage)?
-            } else {
-                true
-            };
-            let met = covered
-                && passed.as_ref().is_none_or(|c| c.met)
-                && one_value.as_ref().is_none_or(|c| c.met)
-                && median_at_most.as_ref().is_none_or(|c| c.met);
-            if met {
-                Ok(answer)
-            } else {
-                Err(CliError::RequirementNotMet(Box::new(answer)))
-            }
-        }
-        Command::Compare {
-            observation,
-            a,
-            b,
-            filter,
-            include_failed,
-            require_better,
-            require_not_worse,
-            tolerance,
-            pair_by,
-            pair_coverage,
-        } => {
-            if a == b || filter.narrow.group.is_some() {
-                return Err(CliError::Usage(
-                    "compare needs distinct --a and --b and cannot be narrowed with --group".into(),
-                ));
-            }
-            let (rule, wanted) = match (require_better, require_not_worse) {
-                (Some(group), _) => (output::Rule::Better, Some(group)),
-                (None, group) => (output::Rule::NotWorse, group),
-            };
-            if let Some(group) = &wanted {
-                if group != &a && group != &b {
-                    return Err(CliError::Usage(format!(
-                        "--{} names '{group}', which is neither --a '{a}' nor --b '{b}'",
-                        rule.flag()
-                    )));
-                }
-            }
-            let (store, _) = read()?;
-            let show_selection = filter.selection;
-            let filter = resolve_batch(&store, filter.into())?;
-            let runs = store.list(&filter_from(&filter)?)?;
-            let selection = selection::Selection {
-                filter: &filter,
-                runs: &runs,
-                include_failed,
-            };
-            if let Some(key) = pair_by {
-                return compare_paired(
-                    &runs,
-                    &observation,
-                    &a,
-                    &b,
-                    &key,
-                    include_failed,
-                    pair_coverage,
-                    show_selection.then_some(&selection),
-                    rule,
-                    wanted,
-                );
-            }
-            summary::check_comparable(&runs, &observation)?;
-            let groups = summary::summarise(&runs, &observation, which_runs(include_failed))?;
-            if groups.is_empty() {
-                explain_empty(&store, &filter, Some(&observation), machine_output)?;
-            }
-            let group_a = find_group(&groups, &a)?;
-            let group_b = find_group(&groups, &b)?;
-            let compared = summary::compare_groups(&observation, group_a, group_b)
-                .map_err(|error| not_comparable(error, group_a, group_b))?;
-            let mut answer = output::comparison(&observation, group_a, group_b, &compared);
-            if show_selection {
-                selection.attach(
-                    &mut answer,
-                    std::slice::from_ref(&observation),
-                    &[a.clone(), b.clone()],
-                    &[],
-                )?;
-                verdict::compare(&mut answer, group_a, group_b, &compared);
-            }
-            let Some(group) = wanted else {
-                return Ok(answer);
-            };
-            let side = if group == a { Side::A } else { Side::B };
-            let met = match (rule, tolerance) {
-                (output::Rule::Better, _) => compared.favoured() == Some(side),
-                (output::Rule::NotWorse, None) => compared.not_worse(side),
-                (output::Rule::NotWorse, Some(percent)) => summary::not_worse_within(
-                    &observation,
-                    group_a,
-                    group_b,
-                    &compared,
-                    side,
-                    percent,
-                )?,
-            };
-            output::required(&mut answer, rule, &group, met, tolerance);
-            if met {
-                Ok(answer)
-            } else {
-                Err(CliError::VerdictNotMet(Box::new(error::Unmet {
-                    group,
-                    answer,
-                })))
-            }
-        }
-    }
-}
-
-/// Inspection does not initialize a missing product directory or database.
-fn inspection_file(asked_for: Option<&Path>) -> Result<(PathBuf, Option<FsHold>), CliError> {
-    if let Some(path) = asked_for {
-        return Ok((path.to_owned(), None));
-    }
-    let place = workroom_fs::here()?;
-    let room = workroom_fs::workroom(&place);
-    let workspace = room.locate(&place.working_dir)?;
-    let file = room
-        .show(workspace.name.as_str())?
-        .folder
-        .join(ledgerbook_sqlite::PRODUCT)
-        .join(ledgerbook_sqlite::FILE_NAME);
-    if !file.is_file() {
-        return Err(ledgerbook::error::StoreError::Unreachable(format!(
-            "no readable store at {}",
-            file.display()
-        ))
-        .into());
-    }
-    let found = ledgerbook_sqlite::locate_store(&room, &place.working_dir)?;
-    Ok((found.file, Some(found.hold)))
-}
-
-fn batch_locations(local: &Path, id: &str) -> Vec<(String, String)> {
-    let Ok(place) = workroom_fs::here() else {
-        return vec![];
-    };
-    let Ok(entries) = workroom_fs::workroom(&place).list() else {
-        return vec![];
-    };
-    entries
-        .into_iter()
-        .filter_map(|entry| {
-            let file = entry
-                .folder
-                .join(ledgerbook_sqlite::PRODUCT)
-                .join(ledgerbook_sqlite::FILE_NAME);
-            if file == local || !file.is_file() {
-                return None;
-            }
-            SqliteStore::inspect(&file)
-                .ok()?
-                .contains_batch(id)
-                .ok()?
-                .then(|| {
-                    (
-                        entry.workspace.name.to_string(),
-                        entry.workspace.dir.display().to_string(),
-                    )
-                })
-        })
-        .collect()
-}
-
-fn store_file(asked_for: Option<PathBuf>) -> Result<(PathBuf, Option<FsHold>), CliError> {
-    let (path, hold) = match asked_for {
-        Some(path) => (path, None),
-        None => {
-            let place = workroom_fs::here()?;
-            let room = workroom_fs::workroom(&place);
-            let found = ledgerbook_sqlite::locate_store(&room, &place.working_dir)?;
-            (found.file, Some(found.hold))
-        }
-    };
-    if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
-        fs::create_dir_all(dir).map_err(CliError::DataDir)?;
-    }
-    Ok((path, hold))
-}
-
-/// `compare --pair-by KEY` (ADR 3e7w): the runs of `a` and `b` paired by the value of `key`, and
-/// the differences of the pairs tested.
-#[allow(clippy::too_many_arguments)]
-fn compare_paired(
-    runs: &[Run],
-    observation: &str,
-    a: &str,
-    b: &str,
-    key: &str,
-    include_failed: bool,
-    coverage: bool,
-    selection: Option<&selection::Selection<'_>>,
-    rule: output::Rule,
-    wanted: Option<String>,
-) -> Result<Answer, CliError> {
-    let analysis = ledgerbook::pairing::analyse(runs, observation, a, b, key, include_failed)
-        .map_err(CliError::Usage)?;
-    let paired = &analysis.test;
-    let mut answer = output::paired(observation, key, a, b, &analysis, coverage);
-    if let Some(selected) = selection {
-        selected.attach(
-            &mut answer,
-            &[observation.to_string()],
-            &[a.into(), b.into()],
-            &[],
-        )?;
-        verdict::paired(&mut answer, a, b, &analysis);
-    }
-    let Some(group) = wanted else {
-        return Ok(answer);
-    };
-    let side = if group == a { Side::A } else { Side::B };
-    let met = match rule {
-        output::Rule::Better => paired.better == Some(side),
-        output::Rule::NotWorse => {
-            let other = if side == Side::A { Side::B } else { Side::A };
-            paired.better != Some(other)
-        }
-    };
-    output::required(&mut answer, rule, &group, met, None);
-    if met {
-        Ok(answer)
-    } else {
-        Err(CliError::VerdictNotMet(Box::new(error::Unmet {
-            group,
-            answer,
-        })))
-    }
-}
-
-fn which_runs(include_failed: bool) -> Runs {
-    if include_failed {
-        Runs::All
-    } else {
-        Runs::Completed
-    }
-}
-
-fn find_group<'a>(groups: &'a [GroupSummary], key: &str) -> Result<&'a GroupSummary, CliError> {
-    groups
-        .iter()
-        .find(|group| group.key == key)
-        .ok_or_else(|| no_such_group(key, groups.iter()))
-}
-
-/// A group that is not there, with the groups that are.
-fn no_such_group<'a>(key: &str, groups: impl Iterator<Item = &'a GroupSummary>) -> CliError {
-    CliError::NoSuchGroup(key.to_string(), groups.map(|g| g.key.clone()).collect())
-}
-
-/// Why an answer is empty: a name the store does not hold is an error, with the names it does
-/// (the core's check); otherwise the filters left no run, which standard error says (ADR yufv).
-fn explain_empty(
-    store: &impl RunStore,
-    filter: &FilterArgs,
-    observation: Option<&str>,
-    machine_output: bool,
-) -> Result<(), CliError> {
-    let measurement = filter.measurement.as_deref().unwrap_or_default();
-    ledgerbook::overview::check_names(store, measurement, observation)?;
-    if machine_output {
-        return Ok(());
-    }
-    let what = match observation {
-        Some(name) => format!("a number, flag, text or prediction of '{name}'"),
-        None => "a number, flag, text or prediction".to_string(),
-    };
-    eprintln!("ledgerbook: no run of '{measurement}' that matches the filters has {what}");
-    Ok(())
-}
-
-/// The library's refusal of a group with no figures, with the group's name and the count of runs
-/// left out, so the command can say what to do: pass `--include-failed`.
-fn not_comparable(error: SummaryError, a: &GroupSummary, b: &GroupSummary) -> CliError {
-    let side = if has_figures(a) { b } else { a };
-    match error {
-        SummaryError::NoFigures(_) => CliError::NoFigures(side.key.clone(), side.not_completed),
-        other => CliError::Summary(other),
-    }
-}
-
-/// Whether a group has any figures of its observation.
-fn has_figures(group: &GroupSummary) -> bool {
-    group.number.is_some()
-        || group.predicted.is_some()
-        || group.flags.is_some()
-        || group.texts.is_some()
-}
-
-fn filter_from(args: &FilterArgs) -> Result<Filter, CliError> {
-    let narrow = &args.narrow;
-    let mut conditions = parse_conditions(&narrow.conditions)?;
-    if let Some(batch) = &narrow.batch {
-        if conditions
-            .insert(ledgerbook::workflow::BATCH.to_string(), batch.clone())
-            .is_some()
-        {
-            return Err(CliError::Usage(
-                "choose either --batch or --condition batch=...".into(),
-            ));
-        }
-    }
-    Ok(Filter {
-        measurement: args.measurement.clone(),
-        group: narrow.group.clone(),
-        conditions,
-        limit: None,
-        without_tags: narrow.without_tags.clone(),
-    })
-}
-
-/// The filter with `--batch last` replaced by the batch of the newest run that the rest of the
-/// filter selects (the core's rule).
-fn resolve_batch(store: &impl RunStore, mut args: FilterArgs) -> Result<FilterArgs, CliError> {
-    filter_from(&args)?;
-    if args.narrow.batch.as_deref() == Some("last") {
-        let mut without = args.clone();
-        without.narrow.batch = None;
-        let runs = store.list(&filter_from(&without)?)?;
-        args.narrow.batch =
-            Some(ledgerbook::workflow::latest_batch(&runs).ok_or(CliError::NoBatch)?);
-    }
-    Ok(args)
-}
-
-/// Asks, on a terminal, for the number of runs to be typed. Without a terminal nothing is asked,
-/// and nothing is confirmed.
-fn confirmed(count: usize) -> Result<bool, CliError> {
-    if !(io::stdin().is_terminal() && io::stderr().is_terminal()) {
-        return Ok(false);
-    }
-    eprint!("ledgerbook: type {count} to remove {count} runs: ");
-    let mut answer = String::new();
-    io::stdin().lock().read_line(&mut answer)?;
-    Ok(answer.trim() == count.to_string())
-}
-
-/// How many runs `list` shows unless told otherwise. Listing every run of a large store holds all of
-/// them in memory: 934 MiB at 100,000 runs (ADR j3at).
-const DEFAULT_LIST_LIMIT: usize = 1000;
-
 /// The actions on specs.
 #[derive(Subcommand)]
-enum SpecAction {
+pub(crate) enum SpecAction {
     /// Check a spec and list its cells, with their commands; runs nothing.
     ///
     /// Each cell is shown with its command, service, copies and predictors. The spec format is in
@@ -1242,173 +359,271 @@ enum SpecAction {
     },
 }
 
-/// Reads a spec file, checks it, and returns it with its text (which identifies it in the store).
-/// The runner checks what the spec says of the observations it records, so `spec check` refuses
-/// what `spec run` would.
-fn load_spec(file: &Path) -> Result<(Spec, String), CliError> {
-    let text = fs::read_to_string(file)
-        .map_err(|error| CliError::SpecUnreadable(file.display().to_string(), error))?;
-    let spec = Spec::parse(&text)?;
-    ledgerbook_runner::check(&spec)?;
-    Ok((spec, text))
+/// The filters of `list` and `measurement list`: any measurement, or one.
+#[derive(Args, Clone)]
+pub(crate) struct ListFilter {
+    /// Only runs of this measurement.
+    #[arg(long)]
+    pub(crate) measurement: Option<String>,
+    /// Only runs in this group.
+    #[arg(long)]
+    pub(crate) group: Option<String>,
+    #[command(flatten)]
+    pub(crate) narrow: CommonNarrowArgs,
 }
 
-fn spec_command(
-    action: SpecAction,
-    db: Option<&Path>,
-    machine_output: bool,
-) -> Result<Answer, CliError> {
-    match action {
-        SpecAction::Check { file, cell } => {
-            let (spec, text) = load_spec(&file)?;
-            let described = spec
-                .cells_named(&cell)?
-                .iter()
-                .map(|(position, cell)| Ok((*position, spec.describe(cell)?)))
-                .collect::<Result<Vec<_>, SpecError>>()?;
-            Ok(output::spec_checked(
-                &spec,
-                &sha256_hex(text.as_bytes()),
-                &std::env::current_dir()?,
-                described,
-            ))
+/// The filters of `report`: one required measurement and optional single group.
+#[derive(Args, Clone)]
+pub(crate) struct MeasurementFilter {
+    /// Include resolved filters and per-group evidence counts in the result.
+    #[arg(long)]
+    pub(crate) selection: bool,
+    /// The measurement whose runs are read.
+    #[arg(long)]
+    pub(crate) measurement: String,
+    /// Only runs in this group.
+    #[arg(long)]
+    pub(crate) group: Option<String>,
+    #[command(flatten)]
+    pub(crate) narrow: CommonNarrowArgs,
+}
+
+/// The filters of `summary`: one required measurement and repeatable `--group`.
+#[derive(Args, Clone)]
+pub(crate) struct SummaryFilter {
+    /// Include resolved filters and per-group evidence counts in the result.
+    #[arg(long)]
+    pub(crate) selection: bool,
+    /// The measurement whose runs are read.
+    #[arg(long)]
+    pub(crate) measurement: String,
+    /// Only runs in this group. Can be repeated.
+    #[arg(long = "group", value_name = "GROUP")]
+    pub(crate) groups: Vec<String>,
+    #[command(flatten)]
+    pub(crate) narrow: CommonNarrowArgs,
+}
+
+/// The filters of `compare`: `--a` and `--b` choose the two groups, so `--group` is omitted.
+#[derive(Args, Clone)]
+pub(crate) struct CompareFilter {
+    /// Include resolved filters and per-group evidence counts in the result.
+    #[arg(long)]
+    pub(crate) selection: bool,
+    /// The measurement whose runs are read.
+    #[arg(long)]
+    pub(crate) measurement: String,
+    #[command(flatten)]
+    pub(crate) narrow: CommonNarrowArgs,
+}
+
+#[derive(Args, Clone, Default)]
+pub(crate) struct CommonNarrowArgs {
+    /// Only runs with this condition, as KEY=VALUE. Can be repeated.
+    #[arg(long = "condition", value_name = "KEY=VALUE")]
+    pub(crate) conditions: Vec<String>,
+    /// Only runs of one batch (one `spec run`): its id, or `last` for the batch of the measurement's
+    /// newest run.
+    #[arg(long)]
+    pub(crate) batch: Option<String>,
+    /// Leave out runs that carry this tag. Can be repeated.
+    #[arg(long = "without-tag", value_name = "TAG")]
+    pub(crate) without_tags: Vec<String>,
+}
+
+/// The filter a command asked for, whatever flags it came from.
+#[derive(Clone, Default)]
+pub(crate) struct FilterArgs {
+    pub(crate) measurement: Option<String>,
+    pub(crate) groups: Vec<String>,
+    pub(crate) narrow: CommonNarrowArgs,
+}
+
+impl From<ListFilter> for FilterArgs {
+    fn from(filter: ListFilter) -> Self {
+        Self {
+            measurement: filter.measurement,
+            groups: filter.group.into_iter().collect(),
+            narrow: filter.narrow,
         }
-        SpecAction::Run {
-            file,
-            background: true,
-            cell,
-            ..
-        } => {
-            let (spec, text) = load_spec(&file)?;
-            spec.cells_named(&cell)?;
-            let (store, _hold) = store_file(db.map(Path::to_path_buf))?;
-            drop(SqliteStore::open(&store)?);
-            let job = jobs::start(
-                &store,
-                &file,
-                &cell,
-                &sha256_hex(text.as_bytes()),
-                db.is_none(),
-            )?;
-            Ok(output::job_started(&job))
+    }
+}
+
+impl From<MeasurementFilter> for FilterArgs {
+    fn from(filter: MeasurementFilter) -> Self {
+        Self {
+            measurement: Some(filter.measurement),
+            groups: filter.group.into_iter().collect(),
+            narrow: filter.narrow,
         }
-        SpecAction::Run {
-            file,
-            background: false,
-            cell,
-            worker_id,
-        } => {
-            let (spec, text) = load_spec(&file)?;
-            // A name no cell has is refused before the batch is announced.
-            spec.cells_named(&cell)?;
-            let (path, _hold) = store_file(db.map(Path::to_path_buf))?;
-            let mut store = SqliteStore::open(&path)?;
-            let revision = sha256_hex(text.as_bytes());
-            let worker = worker_id
-                .as_deref()
-                .map(|id| jobs::Worker::acquire(id, &path, &file, &cell, &revision, db.is_none()))
-                .transpose()?;
-            let result = (|| -> Result<Answer, CliError> {
-                // The clock is read once here, so a clock that cannot be read is reported, not hidden.
-                now_ms()?;
-                let clock = || now_ms().unwrap_or_default();
-                let interrupted = interrupt_flag();
-                let program = measurement_system(interrupted.clone());
-                let is_interrupted = || interrupted.load(Ordering::SeqCst);
-                let mut machine = machine_conditions();
-                machine.extend(machine_details(&program));
-                let started = now_ms()?;
-                let candidate = jobs::new_batch(started);
-                let batch = store.reserve_batch(started, &candidate)?;
-                let seed = candidate.seed;
-                let spec_dir = fs::canonicalize(&file)
-                    .ok()
-                    .and_then(|path| path.parent().map(Path::to_path_buf));
-                let runner = Runner {
-                    program: &program,
-                    clock: &clock,
-                    machine,
-                    spec_sha256: revision,
-                    http: &ledgerbook_http::System,
-                    poll: READY_POLL,
-                    interrupted: &is_interrupted,
-                    batch: batch.clone(),
-                    seed,
-                    spec_dir,
-                };
-                if !machine_output {
-                    eprintln!("batch {batch}");
+    }
+}
+
+impl From<SummaryFilter> for FilterArgs {
+    fn from(filter: SummaryFilter) -> Self {
+        Self {
+            measurement: Some(filter.measurement),
+            groups: filter.groups,
+            narrow: filter.narrow,
+        }
+    }
+}
+
+impl From<CompareFilter> for FilterArgs {
+    fn from(filter: CompareFilter) -> Self {
+        Self {
+            measurement: Some(filter.measurement),
+            groups: Vec::new(),
+            narrow: filter.narrow,
+        }
+    }
+}
+
+pub(crate) struct ActiveWorker {
+    pub(crate) worker: jobs::Worker,
+    pub(crate) _hold: Option<FsHold>,
+}
+
+fn main() -> ExitCode {
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) => return parse_failure(error, wants_json(std::env::args_os())),
+    };
+    let as_json = cli.json;
+    let mut active_worker: Option<ActiveWorker> = None;
+    match cmd::run(cli, &mut active_worker) {
+        Ok(answer) => {
+            let code = render::write_answer_code(&answer);
+            let _ = io::stderr().flush();
+            if let Some(active) = active_worker {
+                if let Err(error) = active.worker.finish(code) {
+                    let _ = writeln!(
+                        io::stderr(),
+                        "ledgerbook: could not publish job completion: {error}"
+                    );
+                    let _ = io::stderr().flush();
+                    if code == 0 {
+                        return ExitCode::from(1);
+                    }
                 }
-                if let Some(worker) = &worker {
-                    worker.batch(&batch)?;
-                }
-                let mut progress = std::collections::VecDeque::new();
-                let recorded = runner
-                    .run_cells(&spec, &cell, &mut store, &mut |line| {
-                        if machine_output {
-                            if progress.len() == 16 {
-                                progress.pop_front();
-                            }
-                            progress.push_back(line.chars().take(1024).collect::<String>());
-                        } else {
-                            eprintln!("{line}");
-                        }
-                    })
-                    .map_err(runner_error)?;
-                let mut result = output::spec_run(&recorded, &batch);
-                if machine_output {
-                    result.json["progress_tail"] = serde_json::json!(progress);
-                }
-                Ok(result)
-            })();
-            if let Some(worker) = worker {
-                worker.finish(result.as_ref().err().map_or(0, CliError::exit_code))?;
             }
-            result
+            ExitCode::from(code)
+        }
+        Err(error) => {
+            // A required verdict or summary that did not hold still has its answer to show (ADR j3at).
+            let unmet_answer = match &error {
+                CliError::VerdictNotMet(unmet) => Some(&unmet.answer),
+                CliError::RequirementNotMet(answer) => Some(answer.as_ref()),
+                _ => None,
+            };
+            if let Some(answer) = unmet_answer {
+                let code = render::write_answer_code(answer);
+                if code != 0 {
+                    let _ = io::stderr().flush();
+                    if let Some(active) = active_worker {
+                        let _ = active.worker.finish(code);
+                    }
+                    return ExitCode::from(code);
+                }
+            }
+            report(&error, as_json);
+            let _ = io::stdout().flush();
+            let _ = io::stderr().flush();
+            let code = error.exit_code();
+            if let Some(active) = active_worker {
+                if let Err(finish_err) = active.worker.finish(code) {
+                    let _ = writeln!(
+                        io::stderr(),
+                        "ledgerbook: could not publish job completion: {finish_err}"
+                    );
+                    let _ = io::stderr().flush();
+                }
+            }
+            ExitCode::from(code)
         }
     }
 }
 
-fn runner_error(error: RunnerError) -> CliError {
-    match error {
-        RunnerError::Spec(error) => CliError::Spec(error),
-        RunnerError::NotStarted(error) => {
-            CliError::Measure(ledgerbook_run::MeasureError::NotStarted(error))
+/// One line on standard error: `ledgerbook: <message>`, or a JSON object with the error's code.
+fn report(error: &CliError, as_json: bool) {
+    let line = if as_json {
+        let mut body = serde_json::json!({
+            "code": error.code(),
+            "message": error.to_string(),
+            "recovery": error.recovery(),
+        });
+        if let CliError::BatchMissing(id, places) = error {
+            body["batch"] = serde_json::json!(id);
+            body["workspaces"] = serde_json::json!(places
+                .iter()
+                .map(|(name, folder)| serde_json::json!({"name":name,"folder":folder}))
+                .collect::<Vec<_>>());
         }
-        RunnerError::ServiceNotStarted(error) => CliError::ServiceNotStarted(error),
-        RunnerError::Record(error) => CliError::Record(error),
-        RunnerError::SetupFailed(reason) => CliError::SetupFailed(reason),
-        RunnerError::Interrupted => CliError::Measure(ledgerbook_run::MeasureError::Interrupted),
+        if let Some(known) = error.known() {
+            body["known"] = serde_json::json!(known);
+        }
+        serde_json::json!({ "error": body }).to_string()
+    } else {
+        format!("ledgerbook: {error}")
+    };
+    let _ = writeln!(io::stderr(), "{line}");
+}
+
+/// Whether `--json` appears before `--` on the command line. Read from the arguments, not from
+/// clap, so a usage error is reported as JSON even when clap cannot make sense of the rest.
+fn wants_json(args: impl Iterator<Item = OsString>) -> bool {
+    args.skip(1)
+        .take_while(|arg| arg != "--")
+        .any(|arg| arg == "--json")
+}
+
+/// Help and the version go to standard output with exit code 0. A usage error is reported like any
+/// other error: one line, exit code 2.
+fn parse_failure(error: clap::Error, as_json: bool) -> ExitCode {
+    use clap::error::ErrorKind;
+    match error.kind() {
+        ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => render::write_out(&error.to_string()),
+        ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
+            report(
+                &CliError::Usage("a command is needed; see --help".into()),
+                as_json,
+            );
+            ExitCode::from(2)
+        }
+        _ => {
+            report(&CliError::Usage(usage_message(&error.to_string())), as_json);
+            ExitCode::from(2)
+        }
     }
 }
 
-/// The measurement keeps each launching thread alive while it owns a child.
-/// The detached job worker itself must survive the CLI that submitted it.
-fn measurement_system(interrupted: Arc<AtomicBool>) -> System {
-    let system = System::new(interrupted);
-    #[cfg(target_os = "linux")]
-    let system = system.kill_on_parent_exit();
-    system
-}
-
-/// How long the runner waits between two requests to a service's `ready` URL.
-const READY_POLL: Duration = Duration::from_millis(100);
-
-/// A flag that is set when the user interrupts with Ctrl-C (or the process is asked to end). The
-/// commands that start programs watch it, stop what they started, and exit 130 (ADR 23x5).
-fn interrupt_flag() -> Arc<AtomicBool> {
-    let flag = Arc::new(AtomicBool::new(false));
-    let set = flag.clone();
-    if let Err(error) = ctrlc::set_handler(move || set.store(true, Ordering::SeqCst)) {
-        eprintln!(
-            "ledgerbook: warning: Ctrl-C cannot be handled ({error}); an interrupt may leave a started program running"
-        );
+/// clap's message as one line: every line before its `Usage:` and its hints, joined, so the
+/// argument it names is kept (ADR yufv).
+fn usage_message(rendered: &str) -> String {
+    let lines: Vec<&str> = rendered
+        .lines()
+        .map(str::trim)
+        .take_while(|line| !line.starts_with("Usage:"))
+        .filter(|line| !line.is_empty() && !line.starts_with("tip:"))
+        .map(|line| line.trim_start_matches("error:").trim())
+        .collect();
+    if lines.is_empty() {
+        return "the command line is not valid; see --help".into();
     }
-    flag
+    let mut message = lines[0].to_string();
+    for line in &lines[1..] {
+        if !message.ends_with(':') {
+            message.push(';');
+        }
+        message.push(' ');
+        message.push_str(line);
+    }
+    format!("{message}; see --help")
 }
 
 /// `OBSERVATION=NUMBER[UNIT]` for `--require-median-at-most` (ADR 2etn): a name, a finite number
-/// and, after it, the unit it is written in.
+/// parsed from its leading numeric prefix, and an optional unit suffix (such as `GiB`, `tok/s`,
+/// `passes/hour`, or `%`).
 fn parse_bound(text: &str) -> Result<(String, summary::Bound), String> {
     let (name, rest) = text
         .split_once('=')
@@ -1416,16 +631,56 @@ fn parse_bound(text: &str) -> Result<(String, summary::Bound), String> {
     if name.is_empty() {
         return Err(format!("'{text}' names no observation"));
     }
-    // The unit is the letters at the end: `12GiB`, `1e3MiB`; `1e3` has none.
-    let (number, unit) = rest.split_at(
-        rest.trim_end_matches(|c: char| c.is_ascii_alphabetic())
-            .len(),
-    );
+    let bytes = rest.as_bytes();
+    let mut idx = 0;
+    if bytes.get(idx).is_some_and(|b| *b == b'+' || *b == b'-') {
+        idx += 1;
+    }
+    let int_start = idx;
+    while bytes.get(idx).is_some_and(u8::is_ascii_digit) {
+        idx += 1;
+    }
+    let mut has_digits = idx > int_start;
+    if bytes.get(idx) == Some(&b'.') {
+        idx += 1;
+        let frac_start = idx;
+        while bytes.get(idx).is_some_and(u8::is_ascii_digit) {
+            idx += 1;
+        }
+        if idx > frac_start {
+            has_digits = true;
+        }
+    }
+    if !has_digits {
+        return Err(format!("'{rest}' is not a number"));
+    }
+    if bytes.get(idx).is_some_and(|b| *b == b'e' || *b == b'E') {
+        let mut exp = idx + 1;
+        let has_sign = bytes.get(exp).is_some_and(|b| *b == b'+' || *b == b'-');
+        if has_sign {
+            exp += 1;
+        }
+        let exp_digits_start = exp;
+        while bytes.get(exp).is_some_and(u8::is_ascii_digit) {
+            exp += 1;
+        }
+        if exp > exp_digits_start {
+            idx = exp;
+        } else if has_sign || exp == bytes.len() {
+            return Err(format!("'{rest}' has an incomplete exponent"));
+        }
+    }
+    let (number, unit) = rest.split_at(idx);
     let value: f64 = number
         .parse()
         .map_err(|_| format!("'{number}' is not a number"))?;
     if !value.is_finite() {
         return Err(format!("'{number}' is not a finite number"));
+    }
+    if !unit.is_empty() && unit.chars().any(char::is_whitespace) {
+        return Err(format!(
+            "unit '{unit}' in '{text}' may not contain whitespace"
+        ));
     }
     let unit = (!unit.is_empty()).then(|| unit.to_string());
     Ok((name.to_string(), summary::Bound { value, unit }))
@@ -1439,7 +694,40 @@ fn parse_tolerance(text: &str) -> Result<f64, String> {
     }
 }
 
-fn parse_conditions(items: &[String]) -> Result<Conditions, CliError> {
+/// Memory size limit in bytes (e.g. `0`, `65536`, `64KiB`, `256MiB`, `1GiB`).
+fn parse_memory_limit(text: &str) -> Result<usize, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err("memory limit cannot be empty".into());
+    }
+    let (digits, unit) = trimmed.split_at(
+        trimmed
+            .trim_end_matches(|c: char| c.is_ascii_alphabetic())
+            .len(),
+    );
+    let value: usize = digits
+        .parse()
+        .map_err(|_| format!("'{text}' is not a memory size (e.g. 64KiB, 256MiB, or 0)"))?;
+    let multiplier: usize = match unit {
+        "" | "B" | "b" => 1,
+        "K" | "KB" | "kB" => 1_000,
+        "KiB" | "kib" => 1_024,
+        "M" | "MB" => 1_000_000,
+        "MiB" | "mib" => 1_024 * 1024,
+        "G" | "GB" => 1_000_000_000,
+        "GiB" | "gib" => 1_024 * 1024 * 1024,
+        _ => {
+            return Err(format!(
+                "unknown memory unit '{unit}' in '{text}'; use B, KiB, MiB, or GiB"
+            ))
+        }
+    };
+    value
+        .checked_mul(multiplier)
+        .ok_or_else(|| format!("memory limit '{text}' overflows"))
+}
+
+pub(crate) fn parse_conditions(items: &[String]) -> Result<Conditions, CliError> {
     let mut result = Conditions::new();
     for item in items {
         let Some((key, value)) = item.split_once('=').filter(|(k, _)| !k.is_empty()) else {
@@ -1454,12 +742,15 @@ fn parse_conditions(items: &[String]) -> Result<Conditions, CliError> {
     Ok(result)
 }
 
-fn read_input(file: Option<PathBuf>) -> Result<String, CliError> {
+pub(crate) fn read_input(file: Option<PathBuf>) -> Result<String, CliError> {
     match file {
-        Some(path) => Ok(fs::read_to_string(path)?),
+        Some(path) => fs::read_to_string(&path)
+            .map_err(|e| CliError::io(format!("could not read input file {}", path.display()), e)),
         None => {
             let mut text = String::new();
-            io::stdin().read_to_string(&mut text)?;
+            io::stdin()
+                .read_to_string(&mut text)
+                .map_err(|e| CliError::io("could not read standard input", e))?;
             Ok(text)
         }
     }
@@ -1529,5 +820,31 @@ mod tests {
     #[test]
     fn the_command_definition_is_valid() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn parse_bound_handles_real_units_and_rejects_malformed_prefixes() {
+        let cases = [
+            ("rate=10passes/hour", "rate", 10.0, Some("passes/hour")),
+            ("speed=42.5tok/s", "speed", 42.5, Some("tok/s")),
+            ("util=99.5%", "util", 99.5, Some("%")),
+            ("peak=1e3MiB", "peak", 1000.0, Some("MiB")),
+            ("lat=1.5e-2ms", "lat", 0.015, Some("ms")),
+            ("count=20", "count", 20.0, None),
+            ("delta=-3.5ms", "delta", -3.5, Some("ms")),
+            ("errs=5events", "errs", 5.0, Some("events")),
+        ];
+        for (input, exp_name, exp_val, exp_unit) in cases {
+            let (name, bound) = parse_bound(input).unwrap_or_else(|e| panic!("{input}: {e}"));
+            assert_eq!(name, exp_name);
+            assert!((bound.value - exp_val).abs() < 1e-12, "{input}");
+            assert_eq!(bound.unit.as_deref(), exp_unit, "{input}");
+        }
+        for bad in [
+            "x=1e", "x=1E", "x=1e+", "x=1e-", "x=1e+ms", "x=inf", "x=NaN", "x=abc", "=3", "x",
+            "x=10 ms",
+        ] {
+            assert!(parse_bound(bad).is_err(), "expected error for {bad}");
+        }
     }
 }
