@@ -1,5 +1,0 @@
-date = "2026-12-27"
-rev = "7cf22f554e1dd04449ea2d6552aa23b23b899c2a"
-claim = "chrysopoet/ledgerbook/spec-and-runner/c18"
-check = "test crates/ledgerbook-runner/src/lib.rs::a_line_that_is_not_a_run_does_not_pass_and_names_its_number_and_the_next_are_read"
-status = "pass"

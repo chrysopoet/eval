@@ -1,5 +1,0 @@
-date = "2026-12-27"
-rev = "7cf22f554e1dd04449ea2d6552aa23b23b899c2a"
-claim = "chrysopoet/ledgerbook/spec-and-runner/c6"
-check = "test crates/ledgerbook-spec/src/lib.rs::a_grid_over_the_limit_is_refused_before_it_is_built"
-status = "pass"

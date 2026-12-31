@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "7b26a5958def98e09636e550f77eeaa923c77fad"
-claim = "chrysopoet/ledgerbook/measurement-workflow/c1"
-check = "test crates/ledgerbook-cli/tests/cli.rs::setup_prepare_and_cleanup_are_not_timed_and_a_failing_setup_records_nothing"
-status = "pass"

@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "cab9f49bc6316ce0850ace8c83a12becf6b296c7"
-claim = "chrysopoet/ledgerbook/summary-and-compare/c35"
-check = "test crates/ledgerbook/src/summary.rs::a_tolerance_allows_the_other_group_better_by_at_most_that_percent_of_its_median"
-status = "pass"

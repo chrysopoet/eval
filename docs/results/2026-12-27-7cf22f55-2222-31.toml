@@ -1,5 +1,0 @@
-date = "2026-12-27"
-rev = "7cf22f554e1dd04449ea2d6552aa23b23b899c2a"
-claim = "chrysopoet/ledgerbook/spec-and-runner/c30"
-check = "test crates/ledgerbook-runner/src/lib.rs::lines_with_a_cell_service_are_kept_after_it_stops_with_its_peak_memory"
-status = "pass"

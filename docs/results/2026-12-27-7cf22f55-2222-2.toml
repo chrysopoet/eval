@@ -1,5 +1,0 @@
-date = "2026-12-27"
-rev = "7cf22f554e1dd04449ea2d6552aa23b23b899c2a"
-claim = "chrysopoet/ledgerbook/spec-and-runner/c2"
-check = "test crates/ledgerbook-cli/tests/cli.rs::run_of_a_missing_program_exits_1_with_its_own_code"
-status = "pass"

@@ -1,5 +1,0 @@
-date = "2026-12-16"
-rev = "09584c8cfb20140c8a5dd880465b3b7a1ac7a4be"
-claim = "chrysopoet/ledgerbook/summary-and-compare/c44"
-check = "test crates/ledgerbook-cli/tests/cli.rs::compare_paired_refuses_fewer_than_six_differing_pairs"
-status = "pass"

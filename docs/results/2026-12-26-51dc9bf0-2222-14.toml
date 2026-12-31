@@ -1,5 +1,0 @@
-date = "2026-12-26"
-rev = "51dc9bf0fefed9de9b5e68b2b7f8cd62525f1d2b"
-claim = "chrysopoet/ledgerbook/observers-and-services/c14"
-check = "test crates/ledgerbook-runner/src/lib.rs::a_body_file_is_read_with_its_placeholders_filled_in_and_its_path_recorded"
-status = "pass"

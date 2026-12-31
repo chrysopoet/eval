@@ -1,5 +1,0 @@
-date = "2026-12-13"
-rev = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
-claim = "chrysopoet/ledgerbook/store-and-workspaces/c8"
-check = "test crates/ledgerbook-cli/tests/cli.rs::a_workspace_renamed_with_workroom_keeps_ledgerbooks_data"
-status = "pass"

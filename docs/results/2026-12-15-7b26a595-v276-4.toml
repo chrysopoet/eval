@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "7b26a5958def98e09636e550f77eeaa923c77fad"
-claim = "chrysopoet/ledgerbook/measurement-workflow/c4"
-check = "test crates/ledgerbook/src/workflow.rs::a_report_gives_each_groups_percent_and_verdict_against_the_baseline"
-status = "pass"

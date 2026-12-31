@@ -1,5 +1,0 @@
-date = "2026-12-20"
-rev = "1fb623509f866ab830d8e06d50beb668f49d4208"
-claim = "chrysopoet/ledgerbook/measurement-workflow/c16"
-check = "test crates/ledgerbook-cli/tests/cli.rs::a_background_run_is_followed_with_status_until_it_ends"
-status = "pass"

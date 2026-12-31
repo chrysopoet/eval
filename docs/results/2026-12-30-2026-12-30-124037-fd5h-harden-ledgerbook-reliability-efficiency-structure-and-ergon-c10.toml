@@ -1,6 +1,0 @@
-id = "2026-12-30-2026-12-30-124037-fd5h-harden-ledgerbook-reliability-efficiency-structure-and-ergon-c10"
-date = "2026-12-30"
-rev = "9d15f94b561109c2df79c1b1b8d39b1a54b5bfca"
-claim = "chrysopoet/ledgerbook/hardening/c10"
-check = "test crates/ledgerbook-cli/tests/summary.rs::summary_supports_repeatable_group_and_repeatable_require_median_at_most"
-status = "pass"

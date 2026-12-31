@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "7b26a5958def98e09636e550f77eeaa923c77fad"
-claim = "chrysopoet/ledgerbook/measurement-workflow/c9"
-check = "test crates/ledgerbook-cli/tests/cli.rs::names_that_exist_with_filters_that_leave_no_run_are_an_empty_answer"
-status = "pass"

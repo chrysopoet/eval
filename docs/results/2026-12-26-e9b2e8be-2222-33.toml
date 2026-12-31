@@ -1,5 +1,0 @@
-date = "2026-12-26"
-rev = "e9b2e8be7df3c81fbce14b016db54828dd312e50"
-claim = "chrysopoet/ledgerbook/summary-and-compare/c32"
-check = "test crates/ledgerbook-cli/tests/cli.rs::compare_groups_whose_ranges_overlap_but_whose_ranks_are_shifted_name_the_better_one"
-status = "pass"

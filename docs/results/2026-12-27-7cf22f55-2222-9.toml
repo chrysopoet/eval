@@ -1,5 +1,0 @@
-date = "2026-12-27"
-rev = "7cf22f554e1dd04449ea2d6552aa23b23b899c2a"
-claim = "chrysopoet/ledgerbook/spec-and-runner/c9"
-check = "test crates/ledgerbook-spec/src/lib.rs::the_hash_identifies_the_bytes"
-status = "pass"

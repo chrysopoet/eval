@@ -1,6 +1,0 @@
-id = "2026-12-30-2026-12-30-124037-fd5h-harden-ledgerbook-reliability-efficiency-structure-and-ergon-c11"
-date = "2026-12-30"
-rev = "9d15f94b561109c2df79c1b1b8d39b1a54b5bfca"
-claim = "chrysopoet/ledgerbook/hardening/c11"
-check = "test crates/ledgerbook/src/workflow.rs::unchanged_runs_are_flagged_by_chance_in_2_of_70_orders_at_eight"
-status = "pass"

@@ -1,5 +1,0 @@
-date = "2026-12-27"
-rev = "7cf22f554e1dd04449ea2d6552aa23b23b899c2a"
-claim = "chrysopoet/ledgerbook/spec-and-runner/c17"
-check = "test crates/ledgerbook-spec/src/lib.rs::output_none_is_refused_with_observe_by_the_parser_and_the_schema"
-status = "pass"

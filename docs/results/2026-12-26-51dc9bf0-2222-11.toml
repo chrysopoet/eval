@@ -1,5 +1,0 @@
-date = "2026-12-26"
-rev = "51dc9bf0fefed9de9b5e68b2b7f8cd62525f1d2b"
-claim = "chrysopoet/ledgerbook/observers-and-services/c11"
-check = "test crates/ledgerbook-runner/src/lib.rs::a_predictor_that_fails_fails_the_run_which_is_recorded_without_that_prediction"
-status = "pass"

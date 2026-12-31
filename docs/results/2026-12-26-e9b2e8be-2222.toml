@@ -1,5 +1,0 @@
-date = "2026-12-26"
-rev = "e9b2e8be7df3c81fbce14b016db54828dd312e50"
-claim = "chrysopoet/ledgerbook/summary-and-compare/c45"
-check = "test crates/ledgerbook-consumer/tests/interval.rs::reference_intervals"
-status = "pass"

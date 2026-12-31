@@ -1,5 +1,0 @@
-date = "2026-12-16"
-rev = "dde1b1938e8102799fdbc0dbf84943bb890a4930"
-claim = "chrysopoet/ledgerbook/summary-and-compare/c43"
-check = "test crates/ledgerbook-cli/tests/cli.rs::compare_paired_json_has_the_schema_shape"
-status = "pass"

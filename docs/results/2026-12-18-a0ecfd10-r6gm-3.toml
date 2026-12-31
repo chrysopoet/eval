@@ -1,5 +1,0 @@
-date = "2026-12-18"
-rev = "a0ecfd10437c355799fd3d9835dfd6117520e683"
-claim = "chrysopoet/ledgerbook/spec-and-runner/c34"
-check = "test crates/ledgerbook-cli/tests/cli.rs::a_cell_no_spec_has_is_refused_before_anything_runs"
-status = "pass"

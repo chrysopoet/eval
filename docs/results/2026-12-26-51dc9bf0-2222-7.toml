@@ -1,5 +1,0 @@
-date = "2026-12-26"
-rev = "51dc9bf0fefed9de9b5e68b2b7f8cd62525f1d2b"
-claim = "chrysopoet/ledgerbook/observers-and-services/c7"
-check = "test crates/ledgerbook-runner/src/lib.rs::a_service_that_is_never_ready_makes_not_completed_runs_without_running_the_command"
-status = "pass"

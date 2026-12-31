@@ -1,6 +1,0 @@
-id = "2026-12-30-sqlite-schema-v3-c2"
-date = "2026-12-30"
-rev = "9d15f94b561109c2df79c1b1b8d39b1a54b5bfca"
-claim = "chrysopoet/ledgerbook/sqlite-schema-v3/c2"
-check = "test crates/ledgerbook-sqlite/src/lib.rs::v2_to_v3_migration_preserves_ids_sequence_raw_tags_batches_and_creates_0o600_backup"
-status = "pass"
