@@ -1,6 +1,6 @@
 # State: src
 
-Stage: incubating.
+Stage: public.
 
 ## Architecture
 - `chrysopoet/ledgerbook/bdbx` [product]: ledgerbook: a product for measurements — ### The product
