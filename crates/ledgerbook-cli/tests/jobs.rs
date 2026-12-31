@@ -180,17 +180,53 @@ fn workflow_guide_selects_both_groups_and_pins_the_job_batch() {
 #[cfg(unix)]
 #[test]
 fn workspace_worker_holds_until_death_and_status_recovers() {
+    struct Cleanup {
+        release: PathBuf,
+        child_pid: PathBuf,
+        worker_pid: Option<u32>,
+    }
+
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::write(&self.release, "");
+            if let Some(pid) = std::fs::read_to_string(&self.child_pid)
+                .ok()
+                .and_then(|text| text.trim().parse::<u32>().ok())
+            {
+                let _ = Command::new("kill")
+                    .args(["-KILL", &pid.to_string()])
+                    .stderr(std::process::Stdio::null())
+                    .status();
+            }
+            if let Some(pid) = self.worker_pid {
+                let _ = Command::new("kill")
+                    .args(["-KILL", &pid.to_string()])
+                    .stderr(std::process::Stdio::null())
+                    .status();
+            }
+        }
+    }
+
     let machine = Machine::new("worker-lock");
     let project = machine.folder("project");
     machine.init(&project, "project");
+    let mut cleanup = Cleanup {
+        release: project.join("release"),
+        child_pid: project.join("child.pid"),
+        worker_pid: None,
+    };
     let file = project.join("job.toml");
-    std::fs::write(&file,r#"spec=1
+    std::fs::write(
+        &file,
+        r#"spec=1
 measurement="worker"
-command=["sh","-c","if test -e first; then touch waiting; while test ! -e release; do sleep 0.05; done; else touch first; fi"]
+command=["sh","-c","if test -e first; then echo $$ > child.pid; touch waiting; i=0; while test ! -e release && test $i -lt 300; do sleep 0.05; i=$((i+1)); done; else touch first; fi"]
 repeat=2
 timeout="10s"
 output="none"
-"#).unwrap();
+"#,
+    )
+    .unwrap();
     let launch = machine.run(
         &project,
         &["--json", "spec", "run", "job.toml", "--background"],
@@ -204,6 +240,11 @@ output="none"
         assert!(start.elapsed() < std::time::Duration::from_secs(8), "{job}");
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    let child_pid = std::fs::read_to_string(&cleanup.child_pid)
+        .unwrap()
+        .trim()
+        .parse::<u32>()
+        .unwrap();
     let status = || {
         json_of(&stdout(&machine.run(
             &project,
@@ -223,14 +264,30 @@ output="none"
     let ready = PathBuf::from(job["log"].as_str().unwrap()).with_extension("ready");
     let pid = std::fs::read_to_string(ready)
         .unwrap()
+        .trim()
         .parse::<u32>()
         .unwrap();
+    cleanup.worker_pid = Some(pid);
     assert!(Command::new("kill")
         .args(["-KILL", &pid.to_string()])
         .status()
         .unwrap()
         .success());
-    std::fs::write(project.join("release"), "").unwrap();
+    cleanup.worker_pid = None;
+    std::fs::write(&cleanup.release, "").unwrap();
+    let child_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while Command::new("kill")
+        .args(["-0", &child_pid.to_string()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+    {
+        assert!(
+            std::time::Instant::now() < child_deadline,
+            "child shell {child_pid} did not exit after release"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while status()["state"] == "active" {
         assert!(std::time::Instant::now() < deadline);
