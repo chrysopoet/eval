@@ -1,5 +1,0 @@
-date = "2026-12-16"
-rev = "09584c8cfb20140c8a5dd880465b3b7a1ac7a4be"
-claim = "chrysopoet/ledgerbook/3e7w/c1"
-check = "test crates/ledgerbook/src/pairing.rs::every_difference_one_sided_gives_the_exact_probability"
-status = "pass"

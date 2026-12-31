@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "b9b456ee1c896ae7fbcee4cf66cffb932b3785d6"
-claim = "chrysopoet/ledgerbook/j3at/c1"
-check = "test crates/ledgerbook-cli/tests/cli.rs::list_shows_the_newest_1000_by_default_and_says_what_it_left_out"
-status = "pass"

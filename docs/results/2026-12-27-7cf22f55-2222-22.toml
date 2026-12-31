@@ -1,5 +1,5 @@
 date = "2026-12-27"
 rev = "7cf22f554e1dd04449ea2d6552aa23b23b899c2a"
-claim = "chrysopoet/ledgerbook/dz8c/c21"
+claim = "chrysopoet/ledgerbook/spec-and-runner/c21"
 check = "test crates/ledgerbook-cli/tests/cli.rs::spec_check_refuses_lines_with_copies_a_run_service_http_or_a_prediction"
 status = "pass"

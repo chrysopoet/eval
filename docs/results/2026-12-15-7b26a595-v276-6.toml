@@ -1,5 +1,5 @@
 date = "2026-12-15"
 rev = "7b26a5958def98e09636e550f77eeaa923c77fad"
-claim = "chrysopoet/ledgerbook/yufv/c6"
+claim = "chrysopoet/ledgerbook/measurement-workflow/c6"
 check = "test crates/ledgerbook-runner/src/lib.rs::the_variables_reach_the_command_and_its_steps_and_a_cell_has_its_own_command"
 status = "pass"

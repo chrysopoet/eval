@@ -1,5 +1,5 @@
 date = "2026-12-18"
 rev = "a0ecfd10437c355799fd3d9835dfd6117520e683"
-claim = "chrysopoet/ledgerbook/uehp/c9"
+claim = "chrysopoet/ledgerbook/spec-and-runner/c40"
 check = "test crates/ledgerbook-spec/src/lib.rs::a_name_no_cell_has_is_refused_with_the_names_there_are"
 status = "pass"

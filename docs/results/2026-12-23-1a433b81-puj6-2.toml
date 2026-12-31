@@ -1,5 +1,5 @@
 date = "2026-12-23"
 rev = "1a433b8194bc3b886cadc840df995a77845ac07f"
-claim = "chrysopoet/ledgerbook/q367/c2"
+claim = "chrysopoet/ledgerbook/store-and-workspaces/c13"
 check = "test crates/ledgerbook-consumer/tests/prompt.rs::reconcile_steps"
 status = "pass"

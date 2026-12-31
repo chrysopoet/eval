@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "b9b456ee1c896ae7fbcee4cf66cffb932b3785d6"
-claim = "chrysopoet/ledgerbook/j3at/c3"
-check = "test crates/ledgerbook/src/summary.rs::the_error_is_in_percent_of_the_predicted_number_and_the_signed_error_keeps_its_sign"
-status = "pass"

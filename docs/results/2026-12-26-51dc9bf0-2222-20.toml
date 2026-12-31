@@ -1,5 +1,5 @@
 date = "2026-12-26"
 rev = "51dc9bf0fefed9de9b5e68b2b7f8cd62525f1d2b"
-claim = "chrysopoet/ledgerbook/23x5/c20"
+claim = "chrysopoet/ledgerbook/observers-and-services/c20"
 check = "test crates/ledgerbook-runner/src/lib.rs::the_tree_footprint_is_not_recorded_when_sequester_gives_none"
 status = "pass"

@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "7b26a5958def98e09636e550f77eeaa923c77fad"
-claim = "chrysopoet/ledgerbook/j3at/c20"
-check = "test crates/ledgerbook-consumer/tests/consumer.rs::predictions_are_summarised_and_compared_through_the_library"
-status = "pass"

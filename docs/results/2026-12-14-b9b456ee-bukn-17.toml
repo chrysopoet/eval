@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "b9b456ee1c896ae7fbcee4cf66cffb932b3785d6"
-claim = "chrysopoet/ledgerbook/j3at/c17"
-check = "test crates/ledgerbook-cli/tests/cli.rs::a_required_group_that_is_neither_a_nor_b_is_a_usage_error_and_nothing_is_judged"
-status = "pass"

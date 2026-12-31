@@ -1,5 +1,5 @@
 date = "2026-12-26"
 rev = "e9b2e8be7df3c81fbce14b016db54828dd312e50"
-claim = "chrysopoet/ledgerbook/j3at/c6"
+claim = "chrysopoet/ledgerbook/summary-and-compare/c6"
 check = "test crates/ledgerbook/src/summary.rs::numbers_of_failed_runs_are_left_out_and_counted"
 status = "pass"

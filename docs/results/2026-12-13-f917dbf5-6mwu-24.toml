@@ -1,5 +1,0 @@
-date = "2026-12-13"
-rev = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
-claim = "chrysopoet/ledgerbook/j3at/c9"
-check = "test crates/ledgerbook/src/summary.rs::a_group_with_no_figures_is_refused_as_no_figures_not_as_a_mix"
-status = "pass"

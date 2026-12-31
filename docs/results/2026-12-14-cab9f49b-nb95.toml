@@ -1,5 +1,5 @@
 date = "2026-12-14"
 rev = "cab9f49bc6316ce0850ace8c83a12becf6b296c7"
-claim = "chrysopoet/ledgerbook/2etn/c1"
+claim = "chrysopoet/ledgerbook/summary-and-compare/c34"
 check = "test crates/ledgerbook/src/summary.rs::a_median_bound_holds_only_when_every_group_with_figures_is_at_or_under_it"
 status = "pass"

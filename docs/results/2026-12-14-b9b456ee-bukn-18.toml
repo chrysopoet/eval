@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "b9b456ee1c896ae7fbcee4cf66cffb932b3785d6"
-claim = "chrysopoet/ledgerbook/j3at/c18"
-check = "test crates/ledgerbook-cli/tests/cli.rs::compare_without_a_requirement_says_none_in_json_and_exits_0_whatever_the_verdict"
-status = "pass"

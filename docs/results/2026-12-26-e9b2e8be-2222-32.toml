@@ -1,5 +1,5 @@
 date = "2026-12-26"
 rev = "e9b2e8be7df3c81fbce14b016db54828dd312e50"
-claim = "chrysopoet/ledgerbook/j3at/c31"
+claim = "chrysopoet/ledgerbook/summary-and-compare/c31"
 check = "test crates/ledgerbook/src/summary.rs::groups_of_three_that_the_rank_test_cannot_tell_apart_keep_the_verdict_of_their_ranges"
 status = "pass"

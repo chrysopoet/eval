@@ -1,5 +1,5 @@
 date = "2026-12-14"
 rev = "cab9f49bc6316ce0850ace8c83a12becf6b296c7"
-claim = "chrysopoet/ledgerbook/2etn/c4"
+claim = "chrysopoet/ledgerbook/summary-and-compare/c37"
 check = "test crates/ledgerbook-cli/tests/cli.rs::compare_allows_a_tolerance_with_require_not_worse"
 status = "pass"

@@ -1,7 +1,7 @@
 +++
 id = "chrysopoet/ledgerbook/sqlite-schema-v3"
 area = "data"
-needs = ["chrysopoet/ledgerbook/fd5h"]
+needs = ["chrysopoet/ledgerbook/hardening"]
 
 [[claim]]
 id = "c1"

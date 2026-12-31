@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "9640ee9cab28e3d96fdbcfb4a57e2d0d5b8ac055"
-claim = "chrysopoet/ledgerbook/j3at/c22"
-check = "test crates/ledgerbook/src/summary.rs::one_value_leaves_out_failed_runs_unless_every_run_is_read"
-status = "pass"

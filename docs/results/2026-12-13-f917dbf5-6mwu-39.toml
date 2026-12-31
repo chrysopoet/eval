@@ -1,5 +1,0 @@
-date = "2026-12-13"
-rev = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
-claim = "chrysopoet/ledgerbook/23x5/c16"
-check = "test crates/ledgerbook-spec/src/lib.rs::a_body_file_with_a_body_or_without_post_is_refused"
-status = "pass"

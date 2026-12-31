@@ -1,5 +1,5 @@
 date = "2026-12-27"
 rev = "7cf22f554e1dd04449ea2d6552aa23b23b899c2a"
-claim = "chrysopoet/ledgerbook/dz8c/c23"
+claim = "chrysopoet/ledgerbook/spec-and-runner/c23"
 check = "test crates/ledgerbook-runner/src/lib.rs::a_number_some_copies_left_out_or_gave_in_another_unit_is_not_combined"
 status = "pass"

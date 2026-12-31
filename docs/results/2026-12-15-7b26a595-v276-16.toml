@@ -1,5 +1,5 @@
 date = "2026-12-15"
 rev = "7b26a5958def98e09636e550f77eeaa923c77fad"
-claim = "chrysopoet/ledgerbook/yufv/c15"
+claim = "chrysopoet/ledgerbook/measurement-workflow/c15"
 check = "test crates/ledgerbook-cli/tests/cli.rs::measurement_list_names_the_last_batch_of_a_spec_run"
 status = "pass"
