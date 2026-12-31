@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "7b26a5958def98e09636e550f77eeaa923c77fad"
-claim = "chrysopoet/ledgerbook/j3at/c25"
-check = "test crates/ledgerbook-cli/tests/cli.rs::summary_requiring_one_value_of_an_observation_the_measurement_lacks_is_refused_by_its_code"
-status = "pass"

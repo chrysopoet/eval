@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "b9b456ee1c896ae7fbcee4cf66cffb932b3785d6"
-claim = "chrysopoet/ledgerbook/j3at/c10"
-check = "test crates/ledgerbook/src/summary.rs::an_observation_carried_only_as_text_cannot_be_compared"
-status = "pass"

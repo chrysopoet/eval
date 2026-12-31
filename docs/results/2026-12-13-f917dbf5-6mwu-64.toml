@@ -1,5 +1,0 @@
-date = "2026-12-13"
-rev = "f917dbf5bc7ff3f2dd0a9db3a6ec0f45a90cd551"
-claim = "chrysopoet/ledgerbook/23x5/c5"
-check = "test crates/ledgerbook-runner/src/lib.rs::a_run_lifetime_starts_and_stops_a_service_around_every_run"
-status = "pass"

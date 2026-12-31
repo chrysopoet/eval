@@ -1,5 +1,5 @@
 date = "2026-12-26"
 rev = "e9b2e8be7df3c81fbce14b016db54828dd312e50"
-claim = "chrysopoet/ledgerbook/j3at/c15"
+claim = "chrysopoet/ledgerbook/summary-and-compare/c15"
 check = "test crates/ledgerbook-cli/tests/cli.rs::a_required_verdict_that_holds_exits_0_and_says_so"
 status = "pass"

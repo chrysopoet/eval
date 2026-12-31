@@ -1,5 +1,5 @@
 date = "2026-12-26"
 rev = "e9b2e8be7df3c81fbce14b016db54828dd312e50"
-claim = "chrysopoet/ledgerbook/j3at/c33"
+claim = "chrysopoet/ledgerbook/summary-and-compare/c33"
 check = "test crates/ledgerbook/tests/properties.rs::the_rank_test_gives_a_chance_that_does_not_depend_on_the_order_of_the_numbers"
 status = "pass"

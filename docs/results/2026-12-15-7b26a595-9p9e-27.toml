@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "7b26a5958def98e09636e550f77eeaa923c77fad"
-claim = "chrysopoet/ledgerbook/j3at/c30"
-check = "test crates/ledgerbook/src/summary.rs::a_gain_of_six_percent_over_fifty_runs_overlapping_in_range_is_beyond_the_noise"
-status = "pass"

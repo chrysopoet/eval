@@ -1,5 +1,5 @@
 date = "2026-12-15"
 rev = "7b26a5958def98e09636e550f77eeaa923c77fad"
-claim = "chrysopoet/ledgerbook/yufv/c2"
+claim = "chrysopoet/ledgerbook/measurement-workflow/c2"
 check = "test crates/ledgerbook-cli/tests/cli.rs::a_spec_run_is_one_batch_that_report_and_list_select"
 status = "pass"

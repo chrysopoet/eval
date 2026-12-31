@@ -1,5 +1,5 @@
 date = "2026-12-26"
 rev = "51dc9bf0fefed9de9b5e68b2b7f8cd62525f1d2b"
-claim = "chrysopoet/ledgerbook/23x5/c1"
+claim = "chrysopoet/ledgerbook/observers-and-services/c1"
 check = "test crates/ledgerbook-cli/tests/cli.rs::a_spec_with_a_url_records_request_times_and_peak_memory"
 status = "pass"

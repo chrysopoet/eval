@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "b9b456ee1c896ae7fbcee4cf66cffb932b3785d6"
-claim = "chrysopoet/ledgerbook/j3at/c19"
-check = "test crates/ledgerbook-cli/tests/cli.rs::for_flags_the_group_with_the_larger_share_of_true_is_the_better_one"
-status = "pass"

@@ -1,5 +1,5 @@
 date = "2026-12-15"
 rev = "7b26a5958def98e09636e550f77eeaa923c77fad"
-claim = "chrysopoet/ledgerbook/yufv/c5"
+claim = "chrysopoet/ledgerbook/measurement-workflow/c5"
 check = "test crates/ledgerbook/src/workflow.rs::a_group_drifts_when_its_earlier_and_later_halves_do_not_overlap"
 status = "pass"

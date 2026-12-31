@@ -87,7 +87,7 @@ For matched experiments, add `--pair-by case` to compare groups by a shared cond
 The exact two-sided signed-rank test drops zero differences and averages tied ranks. It refuses larger inputs without switching methods. The distribution needs n(n+1)+1 entries and cubic work. In Ledgerbook batch `20261222T143310-62fa`, the [release example](crates/ledgerbook/measurements/signed-rank/spec.toml) ran three times per size (32, 128, 256 and 512 positive differences). At the supported limit, process wall time was 29.338–34.318 ms (median 29.463) and peak memory was 3.969–4 MiB (median 3.984). These figures include startup and describe this machine only.
 
 - **Commands and formats:** `ledgerbook --help` lists the commands, and `ledgerbook schema` prints every format and error code.
-- **Decisions and parts:** the design is in [`docs/adr/`](docs/adr/), starting with [ADR bdbx](docs/adr/2026-12-03-095415-bdbx-ledgerbook-product.md). Each crate in [`crates/`](crates/) has its own README.
+- **Decisions and parts:** the design is in [`docs/adr/`](docs/adr/), starting with [store-and-workspaces](docs/adr/store-and-workspaces.md). Each crate in [`crates/`](crates/) has its own README.
 
 ## License
 
