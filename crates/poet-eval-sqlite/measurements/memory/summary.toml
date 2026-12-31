@@ -1,0 +1,18 @@
+spec = 1
+measurement = "poet-eval-summary-memory"
+command = ["target/release/examples/run_memory", "{method}"]
+group = "{method}"
+output = "none"
+repeat = 7
+warmup = 1
+order = "interleaved"
+timeout = "10s"
+
+[grid]
+method = ["list", "scan"]
+
+[conditions]
+item = "chrysopoet/eval/streaming-summary"
+fixture = "20000 synthetic SQLite records, all complete, single group, cost values 0..19999 ms"
+[conditions_from]
+revision = ["git", "describe", "--always", "--dirty"]

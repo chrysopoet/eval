@@ -1,5 +1,5 @@
 spec = 1
-measurement = "ledgerbook-grid-limit"
+measurement = "poet-eval-grid-limit"
 command = ["python3.14", "measurements/grid/audit.py", "8b76f08efaeeaf7cbcc8e17bd2bf19bdd8e3da18"]
 group = "project"
 repeat = 1
@@ -15,6 +15,6 @@ observe = [
   {name="at_limit", pointer="/at_limit", unit="files"},
 ]
 [conditions]
-item = "chrysopoet/ledgerbook/cell-limit-evidence"
+item = "chrysopoet/eval/cell-limit-evidence"
 corpus = "8b76f08efaeeaf7cbcc8e17bd2bf19bdd8e3da18"
 [grid]

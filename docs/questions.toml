@@ -4,7 +4,7 @@
 
 [[question]]
 id = "Q2"
-adr = "chrysopoet/ledgerbook/spec-and-runner"
+adr = "chrysopoet/eval/spec-and-runner"
 state = "open"
 text = '''
 **Shell commands.** `run` starts a program directly. A pipeline needs `sh -c` written out by the caller, who is then responsible for it. (From ADR spec-and-runner.)
@@ -12,7 +12,7 @@ text = '''
 
 [[question]]
 id = "Q3"
-adr = "chrysopoet/ledgerbook/store-and-workspaces"
+adr = "chrysopoet/eval/store-and-workspaces"
 state = "open"
 text = '''
 **Access on Windows.** It is the default of the user's profile. A stricter access list is not set. (From ADR store-and-workspaces.)
@@ -20,7 +20,7 @@ text = '''
 
 [[question]]
 id = "Q5"
-adr = "chrysopoet/ledgerbook/measurement-workflow"
+adr = "chrysopoet/eval/measurement-workflow"
 state = "open"
 text = '''
 **CSV output of `report`,** as hyperfine offers. Markdown and JSON cover what was needed. (From ADR measurement-workflow.)
@@ -28,7 +28,7 @@ text = '''
 
 [[question]]
 id = "Q6"
-adr = "chrysopoet/ledgerbook/spec-and-runner"
+adr = "chrysopoet/eval/spec-and-runner"
 state = "open"
 text = '''
 **Time and memory of a many-run command.** Recording them once for the whole execution would need a place in the store for something that belongs to no run. (From ADR spec-and-runner.)
@@ -36,20 +36,20 @@ text = '''
 
 [[question]]
 id = "Q7"
-adr = "chrysopoet/ledgerbook/measurement-workflow"
+adr = "chrysopoet/eval/measurement-workflow"
 state = "answered"
 answered = 2026-12-22
-answer_in = "chrysopoet/ledgerbook/measurement-workflow"
+answer_in = "chrysopoet/eval/measurement-workflow"
 text = '''
-**Which other workspaces are searched.** All workspaces under the chrysopoet workspaces folder, or only those the workroom lists for the same user. The proposal is the workroom list. (From ADR measurement-workflow.)
+**Which other workspaces are searched.** All workspaces under the chrysopoet workspaces folder, or only those the poet-workspace lists for the same user. The proposal is the poet-workspace list. (From ADR measurement-workflow.)
 '''
 
 [[question]]
 id = "Q8"
-adr = "chrysopoet/ledgerbook/measurement-workflow"
+adr = "chrysopoet/eval/measurement-workflow"
 state = "answered"
 answered = 2026-12-22
-answer_in = "chrysopoet/ledgerbook/measurement-workflow"
+answer_in = "chrysopoet/eval/measurement-workflow"
 text = '''
 **Whether `measurement list` shows every batch by default** or only with a flag. The proposal is every batch, since the summary line already hides them. (From ADR measurement-workflow.)
 '''

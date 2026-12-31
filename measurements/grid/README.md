@@ -12,17 +12,17 @@ limit. A smaller observed maximum alone does not justify breaking
 accepted specs. This audit cannot observe uncommitted or abandoned
 workloads, and repeat counts can make even a small grid costly.
 
-Run once from the Ledgerbook checkout with the parent project present.
+Run once from the Poet Eval checkout with the parent project present.
 Budget three minutes for a single offline pass.
 
 ```sh
-cargo build --offline --locked -p ledgerbook-cli
+cargo build --offline --locked -p poet-eval-cli
 python3.14 measurements/grid/audit.py --check
-target/debug/ledgerbook spec check measurements/grid/grid.toml
-cr8st --workspace chrysopoet scratch run grid -- target/debug/ledgerbook spec run measurements/grid/grid.toml
+target/debug/poet-eval spec check measurements/grid/grid.toml
+cr8st --workspace chrysopoet scratch run grid -- target/debug/poet-eval spec run measurements/grid/grid.toml
 ```
 
-Batch `20261227T160218-4402` in the Ledgerbook workspace used reader
+Batch `20261227T160218-4402` in the Poet Eval workspace used reader
 revision `fdfa580` and project revision `8b76f08`. All 475 specs passed.
 Another 57 TOML files were outside the version 1 cohort. The nearest-rank
 95th percentile was 17 cells and the maximum was 475. No size refusal

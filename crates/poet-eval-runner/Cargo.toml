@@ -1,0 +1,21 @@
+[package]
+name = "poet-eval-runner"
+description = "The runner of poet-eval: runs a spec's cells through the command port and records each run."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+poet-proc.workspace = true
+poet-eval = { path = "../poet-eval" }
+poet-eval-json = { path = "../poet-eval-json" }
+poet-eval-run = { path = "../poet-eval-run" }
+poet-eval-spec = { path = "../poet-eval-spec" }
+# A predictor prints JSON, and its number is read with a JSON Pointer (ADR 23x5).
+serde_json.workspace = true
+
+[dev-dependencies]
+poet-eval-testkit = { path = "../poet-eval-testkit" }
+tempfile.workspace = true

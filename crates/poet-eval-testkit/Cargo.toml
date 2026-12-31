@@ -1,0 +1,13 @@
+[package]
+name = "poet-eval-testkit"
+description = "Test support for poet-eval: an in-memory store, run fixtures and the store contract."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+poet-eval = { path = "../poet-eval" }
+serde_json.workspace = true
+proptest = "1"

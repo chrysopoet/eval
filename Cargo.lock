@@ -782,139 +782,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
-name = "ledgerbook"
-version = "0.1.0"
-dependencies = [
- "ledgerbook-testkit",
-]
-
-[[package]]
-name = "ledgerbook-cli"
-version = "0.1.0"
-dependencies = [
- "clap",
- "ctrlc",
- "jsonschema",
- "ledgerbook",
- "ledgerbook-http",
- "ledgerbook-json",
- "ledgerbook-run",
- "ledgerbook-runner",
- "ledgerbook-spec",
- "ledgerbook-sqlite",
- "ledgerbook-testkit",
- "rusqlite",
- "sequester",
- "sequester-process",
- "serde_json",
- "tempfile",
- "workroom",
- "workroom-fs",
-]
-
-[[package]]
-name = "ledgerbook-consumer"
-version = "0.1.0"
-dependencies = [
- "ledgerbook",
- "ledgerbook-http",
- "ledgerbook-json",
- "ledgerbook-run",
- "ledgerbook-runner",
- "ledgerbook-spec",
- "ledgerbook-sqlite",
- "sequester-process",
- "serde_json",
- "tempfile",
- "touchmark",
- "touchmark-aws-lc",
- "workroom",
- "workroom-fs",
-]
-
-[[package]]
-name = "ledgerbook-http"
-version = "0.1.0"
-dependencies = [
- "ledgerbook-runner",
- "rcgen",
- "rustls",
- "ureq",
-]
-
-[[package]]
-name = "ledgerbook-json"
-version = "0.1.0"
-dependencies = [
- "jsonschema",
- "ledgerbook",
- "ledgerbook-testkit",
- "serde_json",
-]
-
-[[package]]
-name = "ledgerbook-run"
-version = "0.1.0"
-dependencies = [
- "ledgerbook",
- "ledgerbook-json",
- "ledgerbook-testkit",
- "sequester",
- "sequester-process",
- "tempfile",
-]
-
-[[package]]
-name = "ledgerbook-runner"
-version = "0.1.0"
-dependencies = [
- "ledgerbook",
- "ledgerbook-json",
- "ledgerbook-run",
- "ledgerbook-spec",
- "ledgerbook-testkit",
- "sequester",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "ledgerbook-spec"
-version = "0.1.0"
-dependencies = [
- "jsonschema",
- "ledgerbook",
- "ledgerbook-testkit",
- "serde",
- "serde_json",
- "sha2",
- "toml",
-]
-
-[[package]]
-name = "ledgerbook-sqlite"
-version = "0.1.0"
-dependencies = [
- "ledgerbook",
- "ledgerbook-json",
- "ledgerbook-testkit",
- "rusqlite",
- "serde_json",
- "tempfile",
- "workroom",
- "workroom-fs",
-]
-
-[[package]]
-name = "ledgerbook-testkit"
-version = "0.1.0"
-dependencies = [
- "ledgerbook",
- "proptest",
- "serde_json",
-]
-
-[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1118,6 +985,186 @@ name = "pkg-config"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
+
+[[package]]
+name = "poet-eval"
+version = "0.2.0"
+dependencies = [
+ "poet-eval-testkit",
+]
+
+[[package]]
+name = "poet-eval-cli"
+version = "0.2.0"
+dependencies = [
+ "clap",
+ "ctrlc",
+ "jsonschema",
+ "poet-eval",
+ "poet-eval-http",
+ "poet-eval-json",
+ "poet-eval-run",
+ "poet-eval-runner",
+ "poet-eval-spec",
+ "poet-eval-sqlite",
+ "poet-eval-testkit",
+ "poet-proc",
+ "poet-proc-process",
+ "poet-workspace",
+ "poet-workspace-fs",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "poet-eval-consumer"
+version = "0.2.0"
+dependencies = [
+ "poet-eval",
+ "poet-eval-http",
+ "poet-eval-json",
+ "poet-eval-run",
+ "poet-eval-runner",
+ "poet-eval-spec",
+ "poet-eval-sqlite",
+ "poet-proc-process",
+ "poet-seal",
+ "poet-seal-aws-lc",
+ "poet-workspace",
+ "poet-workspace-fs",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "poet-eval-http"
+version = "0.2.0"
+dependencies = [
+ "poet-eval-runner",
+ "rcgen",
+ "rustls",
+ "ureq",
+]
+
+[[package]]
+name = "poet-eval-json"
+version = "0.2.0"
+dependencies = [
+ "jsonschema",
+ "poet-eval",
+ "poet-eval-testkit",
+ "serde_json",
+]
+
+[[package]]
+name = "poet-eval-run"
+version = "0.2.0"
+dependencies = [
+ "poet-eval",
+ "poet-eval-json",
+ "poet-eval-testkit",
+ "poet-proc",
+ "poet-proc-process",
+ "tempfile",
+]
+
+[[package]]
+name = "poet-eval-runner"
+version = "0.2.0"
+dependencies = [
+ "poet-eval",
+ "poet-eval-json",
+ "poet-eval-run",
+ "poet-eval-spec",
+ "poet-eval-testkit",
+ "poet-proc",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "poet-eval-spec"
+version = "0.2.0"
+dependencies = [
+ "jsonschema",
+ "poet-eval",
+ "poet-eval-testkit",
+ "serde",
+ "serde_json",
+ "sha2",
+ "toml",
+]
+
+[[package]]
+name = "poet-eval-sqlite"
+version = "0.2.0"
+dependencies = [
+ "poet-eval",
+ "poet-eval-json",
+ "poet-eval-testkit",
+ "poet-workspace",
+ "poet-workspace-fs",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "poet-eval-testkit"
+version = "0.2.0"
+dependencies = [
+ "poet-eval",
+ "proptest",
+ "serde_json",
+]
+
+[[package]]
+name = "poet-proc"
+version = "0.2.0"
+source = "git+https://github.com/chrysopoet/proc?tag=v0.2.0#982c414d1dc7a72bc8d50a7be2ada5905841e55a"
+
+[[package]]
+name = "poet-proc-process"
+version = "0.2.0"
+source = "git+https://github.com/chrysopoet/proc?tag=v0.2.0#982c414d1dc7a72bc8d50a7be2ada5905841e55a"
+dependencies = [
+ "libc",
+ "poet-proc",
+ "tempfile",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "poet-seal"
+version = "0.2.0"
+source = "git+https://github.com/chrysopoet/seal?tag=v0.2.0#f287c84964f3fc6f3ae2e1aabcbeaec3b43bdcb4"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "poet-seal-aws-lc"
+version = "0.2.0"
+source = "git+https://github.com/chrysopoet/seal?tag=v0.2.0#f287c84964f3fc6f3ae2e1aabcbeaec3b43bdcb4"
+dependencies = [
+ "aws-lc-rs",
+ "poet-seal",
+]
+
+[[package]]
+name = "poet-workspace"
+version = "0.2.0"
+source = "git+https://github.com/chrysopoet/workspace?tag=v0.2.0#53c6b45c475bf006e9998bcdef5562508d0518c3"
+
+[[package]]
+name = "poet-workspace-fs"
+version = "0.2.0"
+source = "git+https://github.com/chrysopoet/workspace?tag=v0.2.0#53c6b45c475bf006e9998bcdef5562508d0518c3"
+dependencies = [
+ "poet-workspace",
+ "sha2",
+]
 
 [[package]]
 name = "powerfmt"
@@ -1414,22 +1461,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
-name = "sequester"
-version = "0.1.0"
-source = "git+https://github.com/chrysopoet/sequester?tag=v0.1.0#91f6f657627726c45c62d59577597400aa1a8ec8"
-
-[[package]]
-name = "sequester-process"
-version = "0.1.0"
-source = "git+https://github.com/chrysopoet/sequester?tag=v0.1.0#91f6f657627726c45c62d59577597400aa1a8ec8"
-dependencies = [
- "libc",
- "sequester",
- "tempfile",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "serde"
 version = "1.0.229"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1709,23 +1740,6 @@ name = "toml_write"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d99f8c9a7727884afe522e9bd5edbfc91a3312b36a77b5fb8926e4c31a41801"
-
-[[package]]
-name = "touchmark"
-version = "0.1.0"
-source = "git+https://github.com/chrysopoet/touchmark?tag=v0.1.0#24d2909c45e926071715ca263941cb26e48e8288"
-dependencies = [
- "serde_json",
-]
-
-[[package]]
-name = "touchmark-aws-lc"
-version = "0.1.0"
-source = "git+https://github.com/chrysopoet/touchmark?tag=v0.1.0#24d2909c45e926071715ca263941cb26e48e8288"
-dependencies = [
- "aws-lc-rs",
- "touchmark",
-]
 
 [[package]]
 name = "typenum"
@@ -2035,20 +2049,6 @@ name = "wit-bindgen"
 version = "0.57.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
-
-[[package]]
-name = "workroom"
-version = "0.1.0"
-source = "git+https://github.com/chrysopoet/workroom?tag=v0.1.0#917606409dc699557592444742d0c225c6cf0f66"
-
-[[package]]
-name = "workroom-fs"
-version = "0.1.0"
-source = "git+https://github.com/chrysopoet/workroom?tag=v0.1.0#917606409dc699557592444742d0c225c6cf0f66"
-dependencies = [
- "sha2",
- "workroom",
-]
 
 [[package]]
 name = "x509-parser"

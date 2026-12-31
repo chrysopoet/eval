@@ -7,7 +7,7 @@ import sys
 import tempfile
 import tomllib
 
-CLI = Path("target/debug/ledgerbook").resolve()
+CLI = Path("target/debug/poet-eval").resolve()
 ROOT = Path("../../..").resolve()
 
 

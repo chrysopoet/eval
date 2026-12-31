@@ -1,0 +1,18 @@
+[package]
+name = "poet-eval-run"
+description = "Command adapter of poet-eval: runs a measurement command through poet-proc and reads its run from standard output."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+poet-proc.workspace = true
+poet-eval = { path = "../poet-eval" }
+poet-eval-json = { path = "../poet-eval-json" }
+
+[dev-dependencies]
+poet-proc-process.workspace = true
+poet-eval-testkit = { path = "../poet-eval-testkit" }
+tempfile.workspace = true

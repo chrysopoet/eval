@@ -1,0 +1,18 @@
+spec = 1
+measurement = "poet-eval-small-run-memory"
+command = ["target/release/examples/run_memory", "{limit}"]
+group = "rows-{limit}"
+output = "none"
+repeat = 7
+warmup = 1
+order = "interleaved"
+timeout = "10s"
+
+[grid]
+limit = [1, 1000, 10000, 20000]
+
+[conditions]
+item = "chrysopoet/eval/smaller-run-memory"
+fixture = "20000 synthetic SQLite records, one number, one flag, one short text, one condition, no raw payload"
+[conditions_from]
+revision = ["git", "describe", "--always", "--dirty"]

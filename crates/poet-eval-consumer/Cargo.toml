@@ -1,0 +1,26 @@
+[package]
+name = "poet-eval-consumer"
+description = "A stand-in for a product that depends on poet-eval. Its tests use the library crates, never the CLI, to prove that they are enough."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+
+[dev-dependencies]
+serde_json.workspace = true
+poet-eval-json = { path = "../poet-eval-json" }
+poet-seal.workspace = true
+poet-seal-aws-lc.workspace = true
+poet-proc-process.workspace = true
+poet-eval = { path = "../poet-eval" }
+poet-eval-http = { path = "../poet-eval-http" }
+poet-eval-run = { path = "../poet-eval-run" }
+poet-eval-runner = { path = "../poet-eval-runner" }
+poet-eval-spec = { path = "../poet-eval-spec" }
+poet-eval-sqlite = { path = "../poet-eval-sqlite" }
+poet-workspace.workspace = true
+poet-workspace-fs.workspace = true
+tempfile.workspace = true
