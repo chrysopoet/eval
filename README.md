@@ -1,6 +1,6 @@
-# Chrysopoet Eval (`poet-eval`)
+![eval — Test two paths on common ground.](docs/banner.png)
 
-<p align="center"><img src="docs/emblem.svg" alt="Chrysopoet Eval emblem" width="96" /></p>
+# Chrysopoet Eval (`poet-eval`)
 
 Local A/B benchmarking, declarative measurement grids, and exact statistical comparisons. Compare two shell commands in one line with zero configuration, or run repeatable TOML specs backed by a single-file SQLite store.
 
