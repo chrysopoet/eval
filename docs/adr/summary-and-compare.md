@@ -16,7 +16,7 @@ check = "test crates/poet-eval-cli/tests/record_and_list.rs::the_store_itself_ho
 [[claim]]
 id = "c3"
 text = "A predicted value's error is in percent of the predicted number, and the signed error keeps its sign"
-check = "test crates/poet-eval/src/summary/stats.rs::the_error_is_in_percent_of_the_predicted_number_and_the_signed_error_keeps_its_sign"
+check = "test crates/poet-eval/src/summary/stats/tests.rs::the_error_is_in_percent_of_the_predicted_number_and_the_signed_error_keeps_its_sign"
 
 [[claim]]
 id = "c4"
@@ -46,7 +46,7 @@ check = "test crates/poet-eval-cli/tests/summary.rs::a_group_whose_every_run_fai
 [[claim]]
 id = "c9"
 text = "Comparing a group with no figures is no_figures, not mixed_kinds"
-check = "test crates/poet-eval/src/summary/stats.rs::a_group_with_no_figures_is_refused_as_no_figures_not_as_a_mix"
+check = "test crates/poet-eval/src/summary/stats/tests.rs::a_group_with_no_figures_is_refused_as_no_figures_not_as_a_mix"
 
 [[claim]]
 id = "c10"
@@ -56,7 +56,7 @@ check = "test crates/poet-eval/src/summary/checks.rs::an_observation_carried_onl
 [[claim]]
 id = "c11"
 text = "compare judges flags by counts and Fisher's exact p-value"
-check = "test crates/poet-eval/src/summary/stats.rs::the_exact_test_gives_the_tea_tasting_p_value"
+check = "test crates/poet-eval/src/summary/stats/tests.rs::the_exact_test_gives_the_tea_tasting_p_value"
 
 [[claim]]
 id = "c12"
@@ -71,7 +71,7 @@ check = "test crates/poet-eval/src/summary/aggregate.rs::text_and_a_number_in_on
 [[claim]]
 id = "c14"
 text = "The verdict names a side for numbers, predictions and flags, and none within the noise"
-check = "test crates/poet-eval/src/summary/stats.rs::the_verdict_names_the_better_side_or_the_larger_share_and_otherwise_none"
+check = "test crates/poet-eval/src/summary/stats/tests.rs::the_verdict_names_the_better_side_or_the_larger_share_and_otherwise_none"
 
 [[claim]]
 id = "c15"
@@ -141,22 +141,22 @@ check = "test crates/poet-eval-cli/tests/compare.rs::a_group_that_is_better_or_w
 [[claim]]
 id = "c28"
 text = "The rank test gives the p-value worked out by hand for small groups, with ties sharing their ranks"
-check = "test crates/poet-eval/src/summary/stats.rs::the_rank_test_matches_counts_worked_out_by_hand"
+check = "test crates/poet-eval/src/summary/stats/tests.rs::the_rank_test_matches_counts_worked_out_by_hand"
 
 [[claim]]
 id = "c29"
 text = "Beyond the counts it is exact for, the normal approximation agrees with the exact count to within 0.01"
-check = "test crates/poet-eval/src/summary/stats.rs::the_normal_approximation_agrees_with_the_exact_count_for_groups_of_fifty"
+check = "test crates/poet-eval/src/summary/stats/tests.rs::the_normal_approximation_agrees_with_the_exact_count_for_groups_of_fifty"
 
 [[claim]]
 id = "c30"
 text = "A gain of 6% over 50 runs each whose ranges overlap is beyond the noise, and names the better side"
-check = "test crates/poet-eval/src/summary/stats.rs::a_gain_of_six_percent_over_fifty_runs_overlapping_in_range_is_beyond_the_noise"
+check = "test crates/poet-eval/src/summary/stats/tests.rs::a_gain_of_six_percent_over_fifty_runs_overlapping_in_range_is_beyond_the_noise"
 
 [[claim]]
 id = "c31"
 text = "Groups of three that the rank test cannot tell apart keep the verdict of their ranges"
-check = "test crates/poet-eval/src/summary/stats.rs::groups_of_three_that_the_rank_test_cannot_tell_apart_keep_the_verdict_of_their_ranges"
+check = "test crates/poet-eval/src/summary/stats/tests.rs::groups_of_three_that_the_rank_test_cannot_tell_apart_keep_the_verdict_of_their_ranges"
 
 [[claim]]
 id = "c32"

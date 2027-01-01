@@ -6,12 +6,12 @@ needs = ["chrysopoet/eval/hardening"]
 [[claim]]
 id = "c1"
 text = "Schema v3 separates condition_sets, narrow runs (with promoted batch_id and failed), sparse run_raw, WITHOUT ROWID tags and reserved_batches, and rebuildable derived condition_entries and batches tables."
-check = "test crates/poet-eval-sqlite/src/lib.rs::derived_condition_entries_and_batches_match_full_rebuild_property"
+check = "test crates/poet-eval-sqlite/src/tests.rs::derived_condition_entries_and_batches_match_full_rebuild_property"
 
 [[claim]]
 id = "c2"
 text = "Upgrading a v1 or v2 store to v3 is transactional, preserves exact runs.id and sqlite_sequence values, verifies run/tag/batch parity before swapping tables, and rolls back cleanly on corrupt rows."
-check = "test crates/poet-eval-sqlite/src/lib.rs::v2_to_v3_migration_preserves_ids_sequence_raw_tags_batches_and_creates_0o600_backup"
+check = "test crates/poet-eval-sqlite/src/tests.rs::v2_to_v3_migration_preserves_ids_sequence_raw_tags_batches_and_creates_0o600_backup"
 
 [[claim]]
 id = "c3"
@@ -21,7 +21,7 @@ check = "test crates/poet-eval-cli/tests/store.rs::migrate_previews_and_upgrades
 [[claim]]
 id = "c4"
 text = "EXPLAIN QUERY PLAN confirms index-backed measurement/group/batch/condition_entries lookups, O(1) batches table reads, and zero run_raw reads during scans."
-check = "test crates/poet-eval-sqlite/src/lib.rs::explain_query_plan_confirms_v3_indexes_condition_entries_batches_and_no_raw_reads"
+check = "test crates/poet-eval-sqlite/src/tests.rs::explain_query_plan_confirms_v3_indexes_condition_entries_batches_and_no_raw_reads"
 +++
 # SQLite schema v3 layout and transactional v2-to-v3 migration
 

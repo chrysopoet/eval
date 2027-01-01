@@ -10,9 +10,7 @@ use poet_eval::summary::{self, GroupSummary, Side};
 use crate::cmd::{filter_from, has_figures, which_runs, QueryContext};
 use crate::error::{CliError, Unmet};
 use crate::render::{self, Answer};
-use crate::{
-    selection, verdict, CompareFilter, FilterArgs, ListFilter, MeasurementFilter, SummaryFilter,
-};
+use crate::{selection, verdict, CompareArgs, FilterArgs, ListFilter, ReportArgs, SummaryArgs};
 
 /// How many runs `list` shows unless told otherwise. Listing every run of a large store holds all of
 /// them in memory: 934 MiB at 100,000 runs (ADR j3at).
@@ -92,14 +90,19 @@ pub fn show(ctx: &QueryContext, id: i64) -> Result<Answer, CliError> {
     Ok(render::run(&run, &tags, ctx.machine_output))
 }
 
-pub fn report(
-    ctx: &QueryContext,
-    observation: String,
-    baseline: Option<String>,
-    markdown: bool,
-    filter: MeasurementFilter,
-    include_failed: bool,
-) -> Result<Answer, CliError> {
+pub fn report(ctx: &QueryContext, args: ReportArgs) -> Result<Answer, CliError> {
+    let ReportArgs {
+        observation,
+        baseline,
+        markdown,
+        filter,
+        include_failed,
+    } = args;
+    if markdown && ctx.machine_output {
+        return Err(CliError::Usage(
+            "the argument '--markdown' cannot be used with '--json'; see --help".into(),
+        ));
+    }
     let (store, file) = ctx.read()?;
     let show_selection = filter.selection;
     let filter = ctx.resolve_batch(&store, filter.into())?;
@@ -184,18 +187,17 @@ pub fn report(
     Ok(answer)
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn summary(
-    ctx: &QueryContext,
-    observation: Option<String>,
-    filter: SummaryFilter,
-    include_failed: bool,
-    require_completed: bool,
-    require_coverage: Vec<String>,
-    expect_group: Vec<String>,
-    require_one_value: Option<String>,
-    require_median_at_most: Vec<(String, summary::Bound)>,
-) -> Result<Answer, CliError> {
+pub fn summary(ctx: &QueryContext, args: SummaryArgs) -> Result<Answer, CliError> {
+    let SummaryArgs {
+        observation,
+        filter,
+        include_failed,
+        require_completed,
+        require_coverage,
+        expect_group,
+        require_one_value,
+        require_median_at_most,
+    } = args;
     let (store, file) = ctx.read()?;
     let show_selection = filter.selection;
     let mut filter_args: FilterArgs = filter.into();
@@ -333,20 +335,19 @@ pub fn summary(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn compare(
-    ctx: &QueryContext,
-    observation: String,
-    a: String,
-    b: String,
-    filter: CompareFilter,
-    include_failed: bool,
-    require_better: Option<String>,
-    require_not_worse: Option<String>,
-    tolerance: Option<f64>,
-    pair_by: Option<String>,
-    pair_coverage: bool,
-) -> Result<Answer, CliError> {
+pub fn compare(ctx: &QueryContext, args: CompareArgs) -> Result<Answer, CliError> {
+    let CompareArgs {
+        observation,
+        a,
+        b,
+        filter,
+        include_failed,
+        require_better,
+        require_not_worse,
+        tolerance,
+        pair_by,
+        pair_coverage,
+    } = args;
     if a == b {
         return Err(CliError::Usage("compare needs distinct --a and --b".into()));
     }
@@ -374,18 +375,20 @@ pub fn compare(
     if let Some(key) = pair_by {
         return compare_paired(
             &store,
-            &filter,
-            &runs,
-            &observation,
-            &a,
-            &b,
-            &key,
-            include_failed,
-            pair_coverage,
-            selection.as_ref().map(|sel| (sel, &filter, stats)),
-            rule,
-            wanted,
-            ctx.machine_output,
+            PairedCompare {
+                filter: &filter,
+                runs: &runs,
+                observation: &observation,
+                a: &a,
+                b: &b,
+                key: &key,
+                include_failed,
+                coverage: pair_coverage,
+                selection: selection.as_ref().map(|sel| (sel, stats)),
+                rule,
+                wanted,
+                as_json: ctx.machine_output,
+            },
         );
     }
     summary::check_comparable(&runs, &observation)?;
@@ -440,30 +443,44 @@ pub fn compare(
     }
 }
 
-/// `compare --pair-by KEY` (ADR 3e7w): the runs of `a` and `b` paired by the value of `key`, and
-/// the differences of the pairs tested.
-#[allow(clippy::too_many_arguments)]
-fn compare_paired(
-    store: &impl ReadStore,
-    filter: &FilterArgs,
-    runs: &[Run],
-    observation: &str,
-    a: &str,
-    b: &str,
-    key: &str,
+struct PairedCompare<'a> {
+    filter: &'a FilterArgs,
+    runs: &'a [Run],
+    observation: &'a str,
+    a: &'a str,
+    b: &'a str,
+    key: &'a str,
     include_failed: bool,
     coverage: bool,
-    selection: Option<(&selection::SelectionScan, &FilterArgs, ScanStats)>,
+    selection: Option<(&'a selection::SelectionScan, ScanStats)>,
     rule: render::Rule,
     wanted: Option<String>,
     as_json: bool,
-) -> Result<Answer, CliError> {
+}
+
+/// `compare --pair-by KEY` (ADR 3e7w): the runs of `a` and `b` paired by the value of `key`, and
+/// the differences of the pairs tested.
+fn compare_paired(store: &impl ReadStore, req: PairedCompare<'_>) -> Result<Answer, CliError> {
+    let PairedCompare {
+        filter,
+        runs,
+        observation,
+        a,
+        b,
+        key,
+        include_failed,
+        coverage,
+        selection,
+        rule,
+        wanted,
+        as_json,
+    } = req;
     let measurement = filter.measurement.as_deref().unwrap_or_default();
     poet_eval::overview::check_names(store, measurement, Some(observation))?;
     let analysis = poet_eval::pairing::analyse(runs, observation, a, b, key, include_failed)?;
     let paired = &analysis.test;
     let mut answer = render::paired(observation, key, a, b, &analysis, coverage, as_json);
-    if let Some((selected, filter, stats)) = selection {
+    if let Some((selected, stats)) = selection {
         selected.attach(
             filter,
             stats,

@@ -1074,7 +1074,6 @@ name = "poet-eval-runner"
 version = "0.2.0"
 dependencies = [
  "poet-eval",
- "poet-eval-json",
  "poet-eval-run",
  "poet-eval-spec",
  "poet-eval-testkit",

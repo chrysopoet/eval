@@ -6,22 +6,22 @@ needs = ["chrysopoet/eval/store-and-workspaces", "chrysopoet/eval/observers-and-
 [[claim]]
 id = "c1"
 text = "SQLite open() and inspect() succeed under concurrent read/write contention without SQLITE_BUSY, skip write transactions on up-to-date stores, create Unix store files atomically with mode 0o600, and reject corrupt user_version and invalid tags."
-check = "test crates/poet-eval-sqlite/src/lib.rs::concurrent_inspect_readers_and_writers_succeed_without_busy"
+check = "test crates/poet-eval-sqlite/src/tests.rs::concurrent_inspect_readers_and_writers_succeed_without_busy"
 
 [[claim]]
 id = "c2"
 text = "EXPLAIN QUERY PLAN confirms index-backed measurement, group, batch, and without-tag queries, list avoids N+1 tag queries, and memory/latency benchmarks improve on --batch last, gated summary, and list --all."
-check = "test crates/poet-eval-sqlite/src/lib.rs::tags_of_many_and_delete_cascade_behave_accurately"
+check = "test crates/poet-eval-sqlite/src/tests.rs::tags_of_many_and_delete_cascade_behave_accurately"
 
 [[claim]]
 id = "c3"
 text = "Multi-query inspect() commands execute inside one consistent read-snapshot transaction, oversized scans enforce explicit row/memory bounds with actionable hints, and text/JSON diagnostics surface scanned, matched, and truncation counts."
-check = "test crates/poet-eval-sqlite/src/lib.rs::inspect_pins_consistent_read_snapshot_under_concurrent_writes"
+check = "test crates/poet-eval-sqlite/src/tests.rs::inspect_pins_consistent_read_snapshot_under_concurrent_writes"
 
 [[claim]]
 id = "c4"
 text = "After post-v2 benchmarks justify migration, SQLite schema v3 separates condition_sets, narrow runs with promoted batch_id and failed, sparse run_raw, WITHOUT ROWID tags/reserved_batches, and rebuildable derived condition_entries and batches tables via one tested transactional v2->v3 upgrade and explicit poet-eval migrate workflow."
-check = "test crates/poet-eval-sqlite/src/lib.rs::v2_to_v3_migration_preserves_ids_sequence_raw_tags_batches_and_creates_0o600_backup"
+check = "test crates/poet-eval-sqlite/src/tests.rs::v2_to_v3_migration_preserves_ids_sequence_raw_tags_batches_and_creates_0o600_backup"
 
 [[claim]]
 id = "c5"
@@ -41,7 +41,7 @@ check = "test crates/poet-eval-cli/src/jobs.rs::failed_and_timed_out_launches_le
 [[claim]]
 id = "c8"
 text = "Statistical comparisons refuse mixed units and NaN/zero/overflow edge cases, reconcile expected==0 steps strictly, and match exact numerical results while eliminating multi-pass and quadratic hot paths in report, summary, rank, and pairing."
-check = "test crates/poet-eval/src/summary/stats.rs::optimized_rank_test_matches_reference_dp_with_and_without_ties"
+check = "test crates/poet-eval/src/summary/stats/tests.rs::optimized_rank_test_matches_reference_dp_with_and_without_ties"
 
 [[claim]]
 id = "c9"

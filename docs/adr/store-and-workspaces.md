@@ -5,12 +5,12 @@ area = "product"
 [[claim]]
 id = "c1"
 text = "A store file with a newer schema version is refused and left unchanged"
-check = "test crates/poet-eval-sqlite/src/lib.rs::a_newer_schema_is_refused_not_changed"
+check = "test crates/poet-eval-sqlite/src/tests.rs::a_newer_schema_is_refused_not_changed"
 
 [[claim]]
 id = "c2"
 text = "The SQLite store passes the same store contract as the in-memory store"
-check = "test crates/poet-eval-sqlite/src/lib.rs::the_sqlite_store_passes_the_store_contract"
+check = "test crates/poet-eval-sqlite/src/tests.rs::the_sqlite_store_passes_the_store_contract"
 
 [[claim]]
 id = "c3"
@@ -98,6 +98,6 @@ check = "test crates/poet-eval-consumer/tests/prompt.rs::reconcile_steps"
 
 ## Verification
 
-- Store schema-version refusal, store contract parity, crate dependency boundaries, and library-only consumer flows are verified in `crates/poet-eval-sqlite/src/lib.rs`, `crates/poet-eval-cli/tests/architecture.rs`, and `crates/poet-eval-consumer/tests/consumer.rs`.
+- Store schema-version refusal, store contract parity, crate dependency boundaries, and library-only consumer flows are verified in `crates/poet-eval-sqlite/src/tests.rs`, `crates/poet-eval-cli/tests/architecture.rs`, and `crates/poet-eval-consumer/tests/consumer.rs`.
 - Workspace resolution, `--db` override, rename persistence, argument-secret exclusion, and `0700`/`0600` permissions are verified in `crates/poet-eval-cli/tests/store.rs` and `crates/poet-eval-run/src/lib.rs`.
 - Stream observation and step reconciliation invariants are verified in `crates/poet-eval-consumer/tests/prompt.rs`.

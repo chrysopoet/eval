@@ -1527,7 +1527,9 @@
           "type": "boolean"
         },
         {
-          "conflicts": [],
+          "conflicts": [
+            "dry_run"
+          ],
           "flag": "--backup",
           "help": "Path for the 0o600 pre-migration backup snapshot (defaults to `<db>.v<from>.bak`)",
           "id": "backup",
@@ -1776,7 +1778,9 @@
           "type": "string"
         },
         {
-          "conflicts": [],
+          "conflicts": [
+            "json"
+          ],
           "flag": "--markdown",
           "help": "Print the table as Markdown, ready for a document",
           "id": "markdown",

@@ -679,6 +679,29 @@ fn migrate_previews_and_upgrades_v2_store_with_0o600_backup_and_recovery_hint() 
 }
 
 #[test]
+fn migrate_refuses_dry_run_with_backup() {
+    let store = Store::new("migrate-conflict");
+    let backup_path = store.path.with_extension("custom.bak");
+    let refused = store.run(
+        &[
+            "migrate",
+            "--dry-run",
+            "--backup",
+            backup_path.to_str().unwrap(),
+        ],
+        "",
+    );
+    assert_eq!(code(&refused), Some(2), "{}", stderr(&refused));
+    assert!(stdout(&refused).is_empty());
+    assert!(
+        stderr(&refused).contains("--dry-run") && stderr(&refused).contains("--backup"),
+        "{}",
+        stderr(&refused)
+    );
+    assert!(!backup_path.exists());
+}
+
+#[test]
 fn schema_documents_required_fields_constraints_and_closed_enums() {
     let schema = schema_document();
     let input_run = &schema["input"]["run"];

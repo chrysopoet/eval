@@ -1,55 +1,37 @@
-# Questions the owner decides, open or answered. Each is about one ADR (`adr`) or one plan item
-# (`item`). An answered one has a date (`answered`) and says where the answer is recorded
-# (`answer_in`). Decisions only: what is built or to be built is in docs/plan.toml.
-
 [[question]]
 id = "Q2"
-adr = "chrysopoet/eval/spec-and-runner"
-state = "open"
-text = '''
+text = """
 **Shell commands.** `run` starts a program directly. A pipeline needs `sh -c` written out by the caller, who is then responsible for it. (From ADR spec-and-runner.)
-'''
+"""
 
 [[question]]
 id = "Q3"
-adr = "chrysopoet/eval/store-and-workspaces"
-state = "open"
-text = '''
+text = """
 **Access on Windows.** It is the default of the user's profile. A stricter access list is not set. (From ADR store-and-workspaces.)
-'''
+"""
 
 [[question]]
 id = "Q5"
-adr = "chrysopoet/eval/measurement-workflow"
-state = "open"
-text = '''
+text = """
 **CSV output of `report`,** as hyperfine offers. Markdown and JSON cover what was needed. (From ADR measurement-workflow.)
-'''
+"""
 
 [[question]]
 id = "Q6"
-adr = "chrysopoet/eval/spec-and-runner"
-state = "open"
-text = '''
+text = """
 **Time and memory of a many-run command.** Recording them once for the whole execution would need a place in the store for something that belongs to no run. (From ADR spec-and-runner.)
-'''
+"""
 
 [[question]]
 id = "Q7"
-adr = "chrysopoet/eval/measurement-workflow"
-state = "answered"
-answered = 2026-12-22
-answer_in = "chrysopoet/eval/measurement-workflow"
-text = '''
+text = """
 **Which other workspaces are searched.** All workspaces under the chrysopoet workspaces folder, or only those the poet-workspace lists for the same user. The proposal is the poet-workspace list. (From ADR measurement-workflow.)
-'''
+"""
+answer = "Registered poet-workspace workspaces only (recorded in chrysopoet/eval/measurement-workflow)."
 
 [[question]]
 id = "Q8"
-adr = "chrysopoet/eval/measurement-workflow"
-state = "answered"
-answered = 2026-12-22
-answer_in = "chrysopoet/eval/measurement-workflow"
-text = '''
+text = """
 **Whether `measurement list` shows every batch by default** or only with a flag. The proposal is every batch, since the summary line already hides them. (From ADR measurement-workflow.)
-'''
+"""
+answer = "Every batch is shown by default and omitted with --compact (recorded in chrysopoet/eval/measurement-workflow)."

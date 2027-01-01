@@ -12,5 +12,5 @@ Stage: public.
 - `chrysopoet/eval/summary-and-compare` [interfaces]: Summary, Compare, Bounds, and Paired Tests — `list` returns bounded store queries (newest 1,000 runs by default), while `summary` and `compare` aggregate completed runs across numbers, predictions, flags, and text, evaluat...
 
 ## Open Questions
-- Q2, Q3, Q5, Q6, Q7, Q8
+- Q2, Q3, Q5, Q6
 

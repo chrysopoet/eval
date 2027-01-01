@@ -10,7 +10,6 @@ publish.workspace = true
 [dependencies]
 poet-proc.workspace = true
 poet-eval = { path = "../poet-eval" }
-poet-eval-json = { path = "../poet-eval-json" }
 poet-eval-run = { path = "../poet-eval-run" }
 poet-eval-spec = { path = "../poet-eval-spec" }
 # A predictor prints JSON, and its number is read with a JSON Pointer (ADR 23x5).
