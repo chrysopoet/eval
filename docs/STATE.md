@@ -11,9 +11,6 @@ Stage: public.
 - `chrysopoet/eval/store-and-workspaces` [product]: Measurement Store, Workspaces, Privacy, and Stream Reconciliation — `poet-eval` is a standalone Rust library suite and CLI for recording, running, summarizing, and statistically comparing measurements across machines and conditions. It owns meas...
 - `chrysopoet/eval/summary-and-compare` [interfaces]: Summary, Compare, Bounds, and Paired Tests — `list` returns bounded store queries (newest 1,000 runs by default), while `summary` and `compare` aggregate completed runs across numbers, predictions, flags, and text, evaluat...
 
-## Plan
-- Blocked: chrysopoet/eval/serialized-timing-and-layout-controls
-
 ## Open Questions
 - Q2, Q3, Q5, Q6, Q7, Q8
 

@@ -2,15 +2,6 @@ namespace = "chrysopoet/eval"
 
 # ---- next
 
-[[item]]
-id = "chrysopoet/eval/serialized-timing-and-layout-controls"
-horizon = "next"
-title = "Add serialized-timer verification and code-layout sensitivity controls to poet-eval protocols"
-depends_on = ["materith/cpu/timing-ooo-harness"]
-category = "experiment"
-design = "Grounded on materith/cpu/timing-ooo-harness, harden poet-eval microbenchmark guidelines and validation helpers to check serialized timer monotonicity/resolution metadata (cntvct_el0+isb / rdtsc), record compiler optimization and binary-layout metadata, and detect code-alignment or -O2/-O3 layout jitter before accepting small speedups. Controls: clean interleaved fixture, synthetic layout-shift bias control, and unserialized clock-inversion rejection test. Output: verified eval helper/protocol checks and v2 finding in docs/model.toml."
-acceptance = "Offline unit and fixture tests verify clock-inversion rejection and layout-shift detection without breaking existing poet-eval JSON schemas, passing cargo test, cr8work model check, and cr8work graph check."
-
 # ---- later
 
 # ---- inbox
