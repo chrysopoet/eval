@@ -19,13 +19,7 @@ fn allowed(crate_name: &str) -> &'static [&'static str] {
         // A stand-in for a product that depends on poet-eval: its tests do the using.
         "poet-eval-consumer" => &[],
         "poet-eval-http" => &["poet-eval-runner"],
-        "poet-eval-runner" => &[
-            "poet-proc",
-            "poet-eval",
-            "poet-eval-json",
-            "poet-eval-run",
-            "poet-eval-spec",
-        ],
+        "poet-eval-runner" => &["poet-proc", "poet-eval", "poet-eval-run", "poet-eval-spec"],
         "poet-eval-testkit" => &["poet-eval"],
         "poet-eval-cli" => &[
             "poet-proc",

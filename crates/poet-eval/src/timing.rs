@@ -1,7 +1,7 @@
 //! Serialized timer verification and code-layout sensitivity controls for microbenchmarks.
 //!
 //! Grounded on `materith/cpu/timing-ooo-harness` (`0ebb3b2`) and
-//! `cr8ops/cr8check/bench-serialization-and-layout-controls` (`f2a3411`), this module provides
+//! `cr8ops/cr8lab/bench-serialization-and-layout-controls` (`f2a3411`), this module provides
 //! pure, zero-dependency protocol helpers that:
 //!
 //! 1. Verify monotonic serialized timer samples (`SeqCst` fence + `black_box`) and fail closed on

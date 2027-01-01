@@ -1102,3 +1102,40 @@ fn numeric_report_markdown_escapes_pipe_and_backslash_in_cells() {
     let md = stdout(&report);
     assert!(md.contains(r"a\|b\\c"), "{md}");
 }
+
+#[test]
+fn report_refuses_markdown_with_json() {
+    let store = Store::new("report-markdown-json-conflict");
+    store.record_ms("m", "g", 1.0);
+    for args in [
+        &[
+            "report",
+            "--measurement",
+            "m",
+            "--observation",
+            "prompt_ms",
+            "--markdown",
+            "--json",
+        ][..],
+        &[
+            "--json",
+            "report",
+            "--measurement",
+            "m",
+            "--observation",
+            "prompt_ms",
+            "--markdown",
+        ][..],
+    ] {
+        let refused = store.run(args, "");
+        assert_eq!(code(&refused), Some(2), "{args:?}: {}", stderr(&refused));
+        assert!(stdout(&refused).is_empty());
+        let err = json_of(&stderr(&refused));
+        assert_eq!(err["error"]["code"], "usage", "{args:?}: {err}");
+        let msg = err["error"]["message"].as_str().unwrap_or_default();
+        assert!(
+            msg.contains("--markdown") && msg.contains("--json"),
+            "{args:?}: {msg}"
+        );
+    }
+}
