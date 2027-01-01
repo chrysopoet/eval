@@ -128,4 +128,4 @@ Specs support untimed lifecycle steps (`setup`, `prepare`, `cleanup`), explicit 
 
 ## Verification
 
-Claims `c1`–`c17` cover untimed lifecycle steps, batch selection and ID format, execution orders, cell overrides, baseline reports, drift thresholds and false-positive rate, `measurement list`, known-name errors, empty filtered queries, background job `status`, and the `schema` snapshot. Verify via `cr8work adr verify chrysopoet/eval/measurement-workflow` and the workspace test suite.
+Claims `c1`–`c17` cover untimed lifecycle steps, batch selection and ID format, execution orders, cell overrides, baseline reports, drift thresholds and false-positive rate, `measurement list`, known-name errors, empty filtered queries, background job `status`, and the `schema` snapshot. Verify via `cr8map adr verify chrysopoet/eval/measurement-workflow` and the workspace test suite.

@@ -270,4 +270,4 @@ check = "test crates/poet-eval-consumer/tests/interval.rs::reference_intervals"
 
 ## Verification
 
-Claims `c1`–`c45` cover bounded listing, prediction error spreads, failed-run exclusion, text counting, Fisher's exact test, Mann-Whitney rank test (exact, asymptotic, and property tests), Newcombe-Wilson reference intervals, median bounds with unit conversion, `--tolerance`, `--pair-by` signed-rank tests, and CLI/library requirement gates. Verify via `cr8work adr verify chrysopoet/eval/summary-and-compare` and the workspace test suite.
+Claims `c1`–`c45` cover bounded listing, prediction error spreads, failed-run exclusion, text counting, Fisher's exact test, Mann-Whitney rank test (exact, asymptotic, and property tests), Newcombe-Wilson reference intervals, median bounds with unit conversion, `--tolerance`, `--pair-by` signed-rank tests, and CLI/library requirement gates. Verify via `cr8map adr verify chrysopoet/eval/summary-and-compare` and the workspace test suite.
