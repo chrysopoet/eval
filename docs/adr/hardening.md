@@ -98,4 +98,4 @@ Rather than adding speculative features or replacing SQLite with a server or cus
 
 ## Verification
 
-Each claim (`c1`–`c14`) binds a representative workspace test checked by `cr8work adr verify chrysopoet/eval/hardening`, alongside the full workspace test suite, architecture boundary checks (`crates/poet-eval-cli/tests/architecture.rs`), schema snapshot/drift tests, and post-v2 vs v3 benchmarks recorded in [sqlite-schema-v3.md](sqlite-schema-v3.md).
+Each claim (`c1`–`c14`) binds a representative workspace test checked by `cr8map adr verify chrysopoet/eval/hardening`, alongside the full workspace test suite, architecture boundary checks (`crates/poet-eval-cli/tests/architecture.rs`), schema snapshot/drift tests, and post-v2 vs v3 benchmarks recorded in [sqlite-schema-v3.md](sqlite-schema-v3.md).
