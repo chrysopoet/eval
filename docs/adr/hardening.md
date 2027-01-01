@@ -72,6 +72,11 @@ check = "test crates/poet-eval-runner/tests/runner/workflow_lines.rs::setup_rece
 id = "c14"
 text = "poet-eval-cli splits command dispatch, lazy text/JSON/Markdown renderers, derived schema tables, and per-command integration tests while preserving all CLI, schema, and architecture contracts."
 check = "test crates/poet-eval-cli/src/render/mod.rs::answers_carry_only_the_requested_representation"
+
+[[claim]]
+id = "c15"
+text = "poet-eval::timing verifies serialized monotonic timers fail-closed on clock inversions or unserialized under-measurement, records compiler/layout metadata as schema-compatible condition pairs, and rejects small speedups inside code-layout alignment jitter."
+check = "test crates/poet-eval/src/timing.rs::clean_interleaved_fixture_accepts_real_speedup_and_rejects_layout_shift_bias"
 +++
 # Harden Poet Eval Reliability, Efficiency, Structure, and Ergonomics
 
