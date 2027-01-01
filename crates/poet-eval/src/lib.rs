@@ -13,5 +13,6 @@ pub mod phases;
 pub mod prompt;
 pub mod store;
 pub mod summary;
+pub mod timing;
 pub mod unit;
 pub mod workflow;
