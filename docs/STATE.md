@@ -2,9 +2,6 @@
 
 Stage: public.
 
-## Goals
-- `chrysopoet/eval/llm-serving-methodology-guards`: Harden poet-eval LLM-serving observers against token-counting, cache-leak, and quality-degradation traps (0/2 gates)
-
 ## Architecture
 - `chrysopoet/eval/hardening` [quality]: Harden Poet Eval Reliability, Efficiency, Structure, and Ergonomics — Preserve the single-file serverless SQLite architecture (`store-and-workspaces`) and `0o600` workspace privacy model while keeping all ten workspace crates hardened across five ...
 - `chrysopoet/eval/llm-serving-methodology-guards` [product]: LLM-Serving Measurement Methodology Guards and Quality Gates — `poet-eval` provides interleaved A/B execution, exact non-parametric verdicts, and HTTP/JSON-pointer observers. Practical local-LLM optimization studies (including Sybil Solutio...
