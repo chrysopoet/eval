@@ -13,22 +13,10 @@ gates = ["chrysopoet/eval/llm-serving-methodology-guards/c1", "chrysopoet/eval/l
 # ---- later
 
 [[item]]
-id = "chrysopoet/eval/usage-stats-and-cold-prefill-observers"
-horizon = "later"
-title = "Add server usage-stat token accounting, cold-vs-warm prefill split, and concurrent aggregate throughput observers"
-delivers = ["chrysopoet/eval/llm-serving-methodology-guards/c1"]
-category = "feature"
-impact = "high"
-effort = "medium"
-design = "Port key measurement guards from Sybil Solutions inference-optimisation-skill/references/methodology.md into poet-eval's HTTP/LLM observers: count tokens strictly from server usage statistics or real tokenization (never SSE chunk counts, which under-report speculative/MTP decoding), enforce unique random prefixes before timing starts to separate cold prefill from warm prefix-cache hits, and compute cN aggregate concurrent throughput from total completion tokens over first-start-to-last-finish wall time with concurrency-slot verification."
-acceptance = "Offline unit and negative-control tests verify that multi-token SSE chunks do not skew token counts, prefix-cache hits cannot be reported as cold prefill, non-overlapping streams fail concurrent cN verification, and all observer outputs serialize cleanly into poet-eval SQLite batches."
-
-[[item]]
 id = "chrysopoet/eval/serving-sanity-and-needle-gates"
 horizon = "later"
 title = "Add long-context multi-depth needle retrieval, shingle-loop detection, and AC/drift rejection gates"
 delivers = ["chrysopoet/eval/llm-serving-methodology-guards/c2"]
-after = ["chrysopoet/eval/usage-stats-and-cold-prefill-observers"]
 category = "feature"
 impact = "high"
 effort = "medium"
