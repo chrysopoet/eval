@@ -2,6 +2,9 @@
 
 Stage: public.
 
+## Goals
+- `chrysopoet/eval/tokenizer-invariant-bpb-and-centered-core`: Add raw-byte bits-per-byte and baseline-centered CORE metrics to poet-eval (0/1 gates)
+
 ## Architecture
 - `chrysopoet/eval/hardening` [quality]: Harden Poet Eval Reliability, Efficiency, Structure, and Ergonomics — Preserve the single-file serverless SQLite architecture (`store-and-workspaces`) and `0o600` workspace privacy model while keeping all ten workspace crates hardened across five ...
 - `chrysopoet/eval/llm-serving-methodology-guards` [product]: LLM-Serving Measurement Methodology Guards and Quality Gates — `poet-eval` provides interleaved A/B execution, exact non-parametric verdicts, and HTTP/JSON-pointer observers. Practical local-LLM optimization studies (including Sybil Solutio...
@@ -11,6 +14,7 @@ Stage: public.
 - `chrysopoet/eval/sqlite-schema-v3` [data]: SQLite schema v3 layout — Schema version 3 (`PRAGMA user_version = 3`) organizes `poet-eval-sqlite` into source tables and rebuildable derived tables:
 - `chrysopoet/eval/store-and-workspaces` [product]: Measurement Store, Workspaces, Privacy, and Stream Reconciliation — `poet-eval` is a standalone Rust library suite and CLI for recording, running, summarizing, and statistically comparing measurements across machines and conditions. It owns meas...
 - `chrysopoet/eval/summary-and-compare` [interfaces]: Summary, Compare, Bounds, and Paired Tests — `list` returns bounded store queries (newest 1,000 runs by default), while `summary` and `compare` aggregate completed runs across numbers, predictions, flags, and text, evaluat...
+- `chrysopoet/eval/tokenizer-invariant-bpb-and-centered-core` [interfaces]: Tokenizer-Invariant Bits-Per-Byte and Baseline-Centered CORE Evaluation Metrics — Planned (`2027-01-02`, horizon `later`), informed by `karpathy/nanochat` (`nanochat/loss_eval.py`, raw-byte UTF-8 fix `2ce972a`, and `nanochat/core_eval.py`):
 
 ## Open Questions
 - Q2, Q3, Q5, Q6
