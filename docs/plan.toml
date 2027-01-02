@@ -1,7 +1,26 @@
 namespace = "chrysopoet/eval"
 
+# ---- goals
+
+[[goal]]
+id = "chrysopoet/eval/tokenizer-invariant-bpb-and-centered-core"
+title = "Add raw-byte bits-per-byte and baseline-centered CORE metrics to poet-eval"
+adr = "chrysopoet/eval/tokenizer-invariant-bpb-and-centered-core"
+gates = ["chrysopoet/eval/tokenizer-invariant-bpb-and-centered-core/c1"]
+
 # ---- next
 
 # ---- later
+
+[[item]]
+id = "chrysopoet/eval/add-raw-byte-bpb-and-centered-core-metrics"
+horizon = "later"
+title = "Implement raw-byte bits_per_byte and baseline-centered CORE scoring in poet-eval summaries"
+delivers = ["chrysopoet/eval/tokenizer-invariant-bpb-and-centered-core/c1"]
+category = "feature"
+impact = "medium"
+effort = "small"
+design = "Informed by karpathy/nanochat (loss_eval.py evaluate_bpb, raw-byte UTF-8 fix 2ce972a, and core_eval.py DCLM centered CORE). Add tokenizer-invariant bits_per_byte (total_nats / (ln(2) * total_raw_bytes), masking token_bytes == 0 special/ignored tokens and avoiding lossy U+FFFD 3-byte inflation on non-UTF-8 byte tokens) plus baseline-centered CORE aggregation ((acc - random) / (1 - random) with continuation whitespace-boundary checks) to poet-eval for apples-to-apples cross-tokenizer model and poet-filter compression comparisons."
+acceptance = "Offline unit tests in poet-eval verify exact hand-calculated bpb, non-UTF-8 raw byte accounting (>= 0x80 counted as 1 byte), special-token masking, centered CORE scaling (chance=0.0, perfect=1.0), and continuation whitespace-boundary guards."
 
 # ---- inbox
