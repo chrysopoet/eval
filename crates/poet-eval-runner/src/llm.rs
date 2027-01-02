@@ -23,6 +23,10 @@ use poet_eval::serving::{
     ConcurrentAggregate, ConcurrentStream, PrefillMode, PrefillPolicy, ServingError, StreamMetrics,
     StreamSample, StreamTiming, TokenSource, UsageStats,
 };
+use poet_eval::serving_gates::{
+    grade_needle_suite, NeedlePrompt, NeedleSuiteConfig, NeedleSuiteVerdict, ResponseSample,
+    ResponseSanityPolicy, ServingGateError,
+};
 use serde_json::Value as Json;
 
 use crate::{Body, HttpClient, Method, Request};
@@ -46,6 +50,8 @@ pub enum LlmObserveError {
     InvalidResponse(String),
     /// The response violated an LLM-serving methodology guard.
     Serving(ServingError),
+    /// The response or suite failed a serving sanity, needle, power, or triad gate.
+    Gate(ServingGateError),
 }
 
 impl fmt::Display for LlmObserveError {
@@ -56,6 +62,7 @@ impl fmt::Display for LlmObserveError {
             Self::InvalidRequest(msg) => write!(f, "invalid LLM request: {msg}"),
             Self::InvalidResponse(msg) => write!(f, "invalid LLM response: {msg}"),
             Self::Serving(err) => write!(f, "{err}"),
+            Self::Gate(err) => write!(f, "{err}"),
         }
     }
 }
@@ -71,6 +78,12 @@ impl From<io::Error> for LlmObserveError {
 impl From<ServingError> for LlmObserveError {
     fn from(err: ServingError) -> Self {
         Self::Serving(err)
+    }
+}
+
+impl From<ServingGateError> for LlmObserveError {
+    fn from(err: ServingGateError) -> Self {
+        Self::Gate(err)
     }
 }
 
@@ -196,6 +209,19 @@ pub struct ObservedLlmReply {
     pub completion_text: String,
     /// Unique cold-prefill prefix injected into this request, if any.
     pub cold_prefix: Option<String>,
+    /// Final `finish_reason` reported by the server, when present (for example `"stop"` or `"length"`).
+    pub finish_reason: Option<String>,
+}
+
+impl ObservedLlmReply {
+    /// Converts this observed reply into a [`ResponseSample`] for sanity and needle grading gates.
+    pub fn to_response_sample(&self) -> ResponseSample {
+        ResponseSample::ok(
+            self.completion_text.clone(),
+            self.metrics.completion_tokens,
+            self.finish_reason.clone(),
+        )
+    }
 }
 
 /// Incremental parser for OpenAI/llama.cpp SSE streams and single JSON completion responses.
@@ -208,6 +234,7 @@ pub struct SseAccumulator {
     sse_chunks: u64,
     usage: Option<UsageStats>,
     completion_text: String,
+    finish_reason: Option<String>,
     done: bool,
     parse_error: Option<String>,
 }
@@ -330,6 +357,13 @@ impl SseAccumulator {
                         self.completion_text.push_str(text);
                     }
                 }
+                if let Some(reason) = choice
+                    .get("finish_reason")
+                    .and_then(Json::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    self.finish_reason = Some(reason.to_string());
+                }
             }
         }
         if is_sse && saw_choice {
@@ -356,6 +390,7 @@ impl SseAccumulator {
                     sse_chunks: Some(self.sse_chunks),
                     first_token_at: self.first_token_at,
                     completion_text: self.completion_text,
+                    finish_reason: self.finish_reason,
                 })
             }
             ResponseFormat::Json => {
@@ -368,6 +403,7 @@ impl SseAccumulator {
                     sse_chunks: None,
                     first_token_at: Some(total),
                     completion_text: self.completion_text,
+                    finish_reason: self.finish_reason,
                 })
             }
             ResponseFormat::Unknown => Err(LlmObserveError::InvalidResponse(
@@ -388,6 +424,8 @@ pub struct ParsedLlmResponse {
     pub first_token_at: Option<Duration>,
     /// Concatenated completion text across all chunks/choices.
     pub completion_text: String,
+    /// Server-reported `finish_reason`, when present.
+    pub finish_reason: Option<String>,
 }
 
 /// Sends a prepared LLM request over `http`, parses streaming SSE or JSON output, resolves
@@ -441,7 +479,71 @@ pub fn observe_llm_request(
         metrics,
         completion_text: parsed.completion_text,
         cold_prefix: prepared.cold_prefix.clone(),
+        finish_reason: parsed.finish_reason,
     })
+}
+
+/// Executes a multi-depth needle retrieval suite over `http`, injecting each [`NeedlePrompt`] into
+/// a clone of `base_body` with a unique cold-prefill prefix, and grades all depths via
+/// [`grade_needle_suite`].
+#[allow(clippy::too_many_arguments)]
+pub fn observe_needle_suite(
+    http: &dyn HttpClient,
+    url: &str,
+    base_body: &Json,
+    prompts: &[NeedlePrompt],
+    needle_config: &NeedleSuiteConfig,
+    prefill_policy: &PrefillPolicy,
+    sanity_policy: Option<&ResponseSanityPolicy>,
+    prefix_gen: &mut ColdPrefixGenerator,
+    limit: Duration,
+    tokenizer: Option<&dyn Fn(&str) -> u64>,
+) -> Result<(NeedleSuiteVerdict, Vec<ObservedLlmReply>), LlmObserveError> {
+    let mut replies = Vec::with_capacity(prompts.len());
+    let mut samples = Vec::with_capacity(prompts.len());
+
+    for needle in prompts {
+        let mut body = base_body.clone();
+        set_prompt_body(&mut body, &needle.prompt)?;
+        let cfg = LlmRequestConfig::new(url, body, PrefillMode::Cold);
+        let prepared = prepare_llm_request(&cfg, Some(prefix_gen))?;
+        let reply = observe_llm_request(http, &prepared, prefill_policy, limit, tokenizer)?;
+        samples.push(reply.to_response_sample());
+        replies.push(reply);
+    }
+
+    let verdict = grade_needle_suite(prompts, &samples, needle_config, sanity_policy)?;
+    Ok((verdict, replies))
+}
+
+fn set_prompt_body(body: &mut Json, prompt_text: &str) -> Result<(), LlmObserveError> {
+    let obj = body.as_object_mut().ok_or_else(|| {
+        LlmObserveError::InvalidRequest("needle base_body must be a JSON object".into())
+    })?;
+    if obj.contains_key("prompt") {
+        obj.insert("prompt".to_string(), Json::String(prompt_text.to_string()));
+        return Ok(());
+    }
+    if let Some(Json::Array(messages)) = obj.get_mut("messages") {
+        if let Some(user_msg) = messages
+            .iter_mut()
+            .rev()
+            .find(|m| m.get("role").and_then(Json::as_str) == Some("user"))
+        {
+            if let Some(map) = user_msg.as_object_mut() {
+                map.insert("content".to_string(), Json::String(prompt_text.to_string()));
+                return Ok(());
+            }
+        }
+        messages.push(serde_json::json!({
+            "role": "user",
+            "content": prompt_text,
+        }));
+        return Ok(());
+    }
+    Err(LlmObserveError::InvalidRequest(
+        "needle base_body must contain either 'prompt' or 'messages'".into(),
+    ))
 }
 
 /// Executes `prepared.len()` LLM requests concurrently behind a synchronization barrier and
