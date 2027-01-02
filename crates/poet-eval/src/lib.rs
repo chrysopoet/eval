@@ -11,6 +11,7 @@ pub mod overview;
 pub mod pairing;
 pub mod phases;
 pub mod prompt;
+pub mod serving;
 pub mod store;
 pub mod summary;
 pub mod timing;
