@@ -76,6 +76,15 @@ impl HttpClient for Client {
         execute_request(&self.probe, request, limit, None)
     }
 
+    fn send_streaming(
+        &self,
+        request: &Request,
+        limit: Duration,
+        on_chunk: &mut dyn FnMut(&[u8], Duration) -> io::Result<()>,
+    ) -> io::Result<HttpReply> {
+        execute_request_streaming(&self.timed, request, limit, None, on_chunk)
+    }
+
     fn send_interruptible(
         &self,
         request: &Request,
@@ -131,6 +140,15 @@ impl HttpClient for System {
     ) -> io::Result<HttpReply> {
         shared_client().send_interruptible(request, limit, interrupted)
     }
+
+    fn send_streaming(
+        &self,
+        request: &Request,
+        limit: Duration,
+        on_chunk: &mut dyn FnMut(&[u8], Duration) -> io::Result<()>,
+    ) -> io::Result<HttpReply> {
+        shared_client().send_streaming(request, limit, on_chunk)
+    }
 }
 
 /// Wraps a reader so streaming body drains stop promptly if `cancel` is set.
@@ -155,6 +173,17 @@ fn execute_request(
     request: &Request,
     limit: Duration,
     cancel: Option<&AtomicBool>,
+) -> io::Result<HttpReply> {
+    let mut sink = |_bytes: &[u8], _elapsed: Duration| Ok(());
+    execute_request_streaming(agent, request, limit, cancel, &mut sink)
+}
+
+fn execute_request_streaming(
+    agent: &ureq::Agent,
+    request: &Request,
+    limit: Duration,
+    cancel: Option<&AtomicBool>,
+    on_chunk: &mut dyn FnMut(&[u8], Duration) -> io::Result<()>,
 ) -> io::Result<HttpReply> {
     if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return Err(io::Error::new(io::ErrorKind::Interrupted, "interrupted"));
@@ -194,12 +223,27 @@ fn execute_request(
     };
     let first_byte = start.elapsed();
     let status = response.status().as_u16();
-    // Stream-drain the response body into io::sink() in constant memory with no 10 MiB cap.
+    // Stream the response body in fixed 8 KiB chunks with per-chunk arrival times and no 10 MiB cap.
     let mut reader = CancelReader {
         inner: response.into_body().into_reader(),
         cancel,
     };
-    io::copy(&mut reader, &mut io::sink())?;
+    let mut buf = [0u8; 8192];
+    loop {
+        match io::Read::read(&mut reader, &mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                let at = start.elapsed();
+                on_chunk(&buf[..n], at)?;
+            }
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => {
+                if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                    return Err(err);
+                }
+            }
+            Err(err) => return Err(err),
+        }
+    }
     Ok(HttpReply {
         status,
         first_byte,

@@ -40,6 +40,7 @@ mod catalog;
 mod copies;
 mod hooks;
 mod lines;
+pub mod llm;
 mod service;
 
 use std::fmt;
@@ -189,6 +190,23 @@ pub trait HttpClient {
             return Err(io::Error::new(io::ErrorKind::Interrupted, "interrupted"));
         }
         self.send(request, limit)
+    }
+
+    /// Sends `request` for at most `limit` and invokes `on_chunk(bytes, elapsed)` for each
+    /// response body chunk as it arrives, where `elapsed` is measured from sending the request.
+    ///
+    /// Used by streaming LLM observers to record true time-to-first-token (first non-empty delta)
+    /// and extract server usage statistics without buffering unbounded response bodies.
+    fn send_streaming(
+        &self,
+        _request: &Request,
+        _limit: Duration,
+        _on_chunk: &mut dyn FnMut(&[u8], Duration) -> io::Result<()>,
+    ) -> io::Result<HttpReply> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "streaming HTTP responses are not supported by this client",
+        ))
     }
 }
 
