@@ -498,12 +498,9 @@ fn a_post_has_its_body_filled_per_cell_and_json_as_its_default_type() {
 }
 
 #[test]
-fn the_string_form_of_http_is_refused_and_the_table_form_named() {
+fn the_string_form_of_http_is_refused() {
     let error = Spec::parse(&format!("{BASE}http = \"http://h.test/ready\"\n")).unwrap_err();
-    assert!(
-        matches!(&error, SpecError::Invalid(detail) if detail.contains("url = ")),
-        "{error}"
-    );
+    assert!(matches!(error, SpecError::Invalid(_)), "{error}");
 }
 
 #[test]

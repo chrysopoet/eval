@@ -72,7 +72,7 @@ fn a_product_finds_the_store_of_its_project_runs_a_spec_and_reads_the_results() 
 
     // The project has a workspace, made once with poet-workspace. Any directory below it finds the store,
     // and the workspace is held while the store is used.
-    let room = poet_workspace_fs::workroom(&machine.place());
+    let room = poet_workspace_fs::workspaces(&machine.place());
     room.create("bench", &machine.project, false)
         .expect("create the workspace");
     let found = poet_eval_sqlite::locate_store(&room, &machine.project.join("src"))
@@ -333,7 +333,7 @@ fn a_predictor_of_the_memory_of_a_service_is_checked_with_a_spec_without_a_comma
 #[test]
 fn a_directory_without_a_workspace_has_no_store_and_says_so_without_naming_a_command() {
     let machine = Machine::new("none");
-    let room = poet_workspace_fs::workroom(&machine.place());
+    let room = poet_workspace_fs::workspaces(&machine.place());
     let error = poet_eval_sqlite::locate_store(&room, &machine.project).unwrap_err();
     assert_eq!(error, poet_workspace::Error::NoWorkspace);
     // The library's words are its own: they do not tell a caller to run a command it may not have.

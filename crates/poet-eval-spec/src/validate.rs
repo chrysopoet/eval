@@ -6,7 +6,7 @@ use poet_eval::domain::check_name;
 
 use crate::grid::copies_value;
 use crate::observe::observe_entries;
-use crate::raw::{Raw, RawHttpField, RawOrder, RawPrediction};
+use crate::raw::{Raw, RawHttp, RawOrder, RawPrediction};
 use crate::template::{
     check_url, env_entries_in, is_header_value, is_pointer, parse_timeout, template_in,
     templates_in, Template,
@@ -514,17 +514,8 @@ fn check_placeholders(spec: &Spec, errors: &mut Errors) {
     }
 }
 
-/// The `http` table. The string form is refused, and the table form named (ADR 23x5).
-fn http_spec(field: RawHttpField, errors: &mut Errors) -> Option<HttpSpec> {
-    let raw = match field {
-        RawHttpField::LegacyString(url) => {
-            errors.invalid(format!(
-                "http = \"{url}\" is no longer read; write http = {{ url = \"{url}\" }}, with method, body and content_type if needed"
-            ));
-            return None;
-        }
-        RawHttpField::Table(raw) => raw,
-    };
+/// Validates the `[http]` table.
+fn http_spec(raw: RawHttp, errors: &mut Errors) -> Option<HttpSpec> {
     let mut ok = true;
     if let Err(error) = check_url("http.url", &raw.url) {
         errors.push(error);

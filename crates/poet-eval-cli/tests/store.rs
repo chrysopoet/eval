@@ -1,9 +1,8 @@
-//! End-to-end tests for store resolution, workspaces, migrations, security, schema, and CLI rules.
+//! End-to-end tests for store resolution, workspaces, security, schema, and CLI rules.
 
 mod common;
 
 use std::io::Write;
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use common::*;
@@ -570,8 +569,8 @@ fn help_text_names_no_adr() {
 }
 
 #[test]
-fn migrate_previews_and_upgrades_v2_store_with_0o600_backup_and_recovery_hint() {
-    let store = Store::new("migrate-v2");
+fn pre_v3_store_is_refused_with_store_schema_unsupported() {
+    let store = Store::new("pre-v3");
     {
         let conn = rusqlite::Connection::open(&store.path).expect("create v2 db");
         conn.execute_batch(
@@ -584,121 +583,36 @@ fn migrate_previews_and_upgrades_v2_store_with_0o600_backup_and_recovery_hint() 
                 observations   TEXT NOT NULL,
                 raw            TEXT
             );
-            CREATE TABLE tags (
-                run_id  INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
-                tag     TEXT NOT NULL,
-                PRIMARY KEY (run_id, tag)
-            );
-            CREATE TABLE reserved_batches (
-                id TEXT PRIMARY KEY
-            );
             INSERT INTO runs (id, measurement, grp, recorded_at_ms, conditions, observations, raw) VALUES
               (7, 'm', 'g', 1700000000000, '{\"batch\":\"b1\",\"env\":\"prod\"}',
                '[{\"name\":\"ms\",\"kind\":\"number\",\"value\":12.5,\"unit\":\"ms\",\"better\":\"lower\"}]',
                'raw-payload-7');
-            INSERT INTO tags (run_id, tag) VALUES (7, 'keep');
             PRAGMA user_version = 2;",
         )
         .expect("seed v2 db");
     }
+    let before = std::fs::read(&store.path).expect("read seeded bytes");
 
-    // Read-only commands refuse a v2 store with an actionable recovery hint.
-    let blocked = store.run(&["--json", "list", "--measurement", "m"], "");
-    assert_eq!(code(&blocked), Some(1), "{}", stdout(&blocked));
-    let err = json_of(&stderr(&blocked));
-    assert_eq!(err["error"]["code"], "store_schema_unsupported");
-    assert!(
-        err["error"]["recovery"]
-            .as_str()
-            .unwrap()
-            .contains("poet-eval migrate"),
-        "{err}"
-    );
-
-    // Dry-run previews the migration without modifying user_version or creating a backup.
-    let preview = store.run(&["--json", "migrate", "--dry-run"], "");
-    assert_eq!(code(&preview), Some(0), "{}", stderr(&preview));
-    assert_matches(&schema_document(), "migrate", &stdout(&preview));
-    let preview_doc = json_of(&stdout(&preview));
-    assert_eq!(preview_doc["dry_run"], true);
-    assert_eq!(preview_doc["from_version"], 2);
-    assert_eq!(preview_doc["to_version"], 3);
-    assert_eq!(preview_doc["needs_migration"], true);
-    assert_eq!(preview_doc["runs"], 1);
-    assert_eq!(preview_doc["tags"], 1);
-    assert_eq!(preview_doc["raw_rows"], 1);
-    let backup_path = PathBuf::from(preview_doc["backup"].as_str().unwrap());
-    assert!(!backup_path.exists(), "dry-run must not write backup");
-
-    // Apply migration.
-    let migrated = store.run(&["--json", "migrate"], "");
-    assert_eq!(code(&migrated), Some(0), "{}", stderr(&migrated));
-    assert_matches(&schema_document(), "migrate", &stdout(&migrated));
-    let report = json_of(&stdout(&migrated));
-    assert_eq!(report["dry_run"], false);
-    assert_eq!(report["migrated"], true);
-    assert_eq!(report["from_version"], 2);
-    assert_eq!(report["to_version"], 3);
-    assert_eq!(report["runs"], 1);
-    assert_eq!(report["tags"], 1);
-    assert_eq!(report["raw_rows"], 1);
-    assert_eq!(report["batches"], 1);
-    assert!(backup_path.exists(), "backup snapshot must exist");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(&backup_path)
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(mode, 0o600);
+    for (args, stdin) in [
+        (&["--json", "list", "--measurement", "m"][..], ""),
+        (&["--json", "record"][..], FLAG_RUN),
+    ] {
+        let blocked = store.run(args, stdin);
+        assert_eq!(code(&blocked), Some(1), "{args:?}: {}", stdout(&blocked));
+        let err = json_of(&stderr(&blocked));
+        assert_eq!(err["error"]["code"], "store_schema_unsupported", "{err}");
+        let recovery = err["error"]["recovery"].as_str().unwrap();
+        assert!(
+            !recovery.contains("migrate") && recovery.contains("--db"),
+            "{err}"
+        );
     }
 
-    // Re-running migrate is a clean no-op.
-    let noop = store.run(&["--json", "migrate"], "");
-    assert_eq!(code(&noop), Some(0), "{}", stderr(&noop));
-    assert_matches(&schema_document(), "migrate", &stdout(&noop));
-    let noop_doc = json_of(&stdout(&noop));
-    assert_eq!(noop_doc["migrated"], false);
-    assert_eq!(noop_doc["from_version"], 3);
-
-    // Migrated store serves reads, condition pushdown, tags, and raw payload intact.
-    let shown = store.run(&["--json", "show", "7"], "");
-    assert_eq!(code(&shown), Some(0), "{}", stderr(&shown));
-    let shown_doc = json_of(&stdout(&shown));
-    assert_eq!(shown_doc["id"], 7);
-    assert_eq!(shown_doc["tags"], serde_json::json!(["keep"]));
-    assert_eq!(shown_doc["conditions"]["env"], "prod");
-
-    let conn = rusqlite::Connection::open(&store.path).expect("reopen migrated db");
-    let raw: String = conn
-        .query_row("SELECT raw FROM run_raw WHERE run_id = 7", [], |r| r.get(0))
-        .expect("migrated run_raw row");
-    assert_eq!(raw, "raw-payload-7");
-}
-
-#[test]
-fn migrate_refuses_dry_run_with_backup() {
-    let store = Store::new("migrate-conflict");
-    let backup_path = store.path.with_extension("custom.bak");
-    let refused = store.run(
-        &[
-            "migrate",
-            "--dry-run",
-            "--backup",
-            backup_path.to_str().unwrap(),
-        ],
-        "",
+    assert_eq!(
+        before,
+        std::fs::read(&store.path).expect("read untouched bytes"),
+        "refused store must not be modified"
     );
-    assert_eq!(code(&refused), Some(2), "{}", stderr(&refused));
-    assert!(stdout(&refused).is_empty());
-    assert!(
-        stderr(&refused).contains("--dry-run") && stderr(&refused).contains("--backup"),
-        "{}",
-        stderr(&refused)
-    );
-    assert!(!backup_path.exists());
 }
 
 #[test]
@@ -743,7 +657,11 @@ fn schema_documents_required_fields_constraints_and_closed_enums() {
     assert!(decisions["reason"]["enum"].is_array());
     assert!(decisions["acceptance"]["anyOf"][1]["enum"].is_array());
 
-    // Dead "dir" argument is not documented on any command.
+    // Dead "dir" argument is not documented on any command, and schema descriptions name no ADR.
+    assert!(
+        !schema.to_string().contains("ADR "),
+        "schema output must not contain stale ADR identifiers"
+    );
     let commands = schema["commands"].as_object().unwrap();
     for (name, cmd) in commands {
         if let Some(args) = cmd.get("args").and_then(|v| v.as_array()) {
@@ -775,7 +693,7 @@ mod security {
             .any(|window| window == text.as_bytes())
     }
 
-    /// A secret passed as an argument of `run` is not stored, and no output shows it (ADR tgwx).
+    /// A secret passed as an argument of `run` is not stored, and no output shows it.
     #[test]
     fn a_secret_argument_of_run_is_neither_stored_nor_shown() {
         let store = Store::new("secret-argument");
@@ -876,7 +794,7 @@ mod security {
             real_home: home.clone(),
             working_dir: project.clone(),
         };
-        poet_workspace_fs::workroom(&place)
+        poet_workspace_fs::workspaces(&place)
             .create("anvil", &project, false)
             .expect("create the workspace");
         let recorded = run(&["record"], &run_text("m", "g", 1.0));
@@ -891,11 +809,7 @@ mod security {
                 "the folder of the workspaces",
             ),
             (workspace.clone(), 0o700, "the workspace's folder"),
-            (
-                workspace.join("workroom"),
-                0o700,
-                "the record of the workspace",
-            ),
+            (workspace.join("meta"), 0o700, "the record of the workspace"),
             (workspace.join("poet-eval"), 0o700, "the product's folder"),
             (
                 workspace.join("poet-eval/poet-eval.db"),

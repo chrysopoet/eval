@@ -80,7 +80,7 @@ pub fn write_out(text: &str) -> ExitCode {
     ExitCode::from(write_answer_to(&mut out, &Answer::Text(text.to_owned())))
 }
 
-/// What a comparison may be required to show of a group (ADR j3at).
+/// What a comparison may be required to show of a group.
 #[derive(Clone, Copy)]
 pub enum Rule {
     /// The verdict names the group as better.
@@ -120,22 +120,6 @@ pub fn recorded(id: RunId, as_json: bool) -> Answer {
         Answer::Json(json::recorded(id))
     } else {
         Answer::Text(text::recorded(id))
-    }
-}
-
-pub fn migration_preview(preview: &poet_eval_sqlite::MigrationPreview, as_json: bool) -> Answer {
-    if as_json {
-        Answer::Json(json::migration_preview(preview))
-    } else {
-        Answer::Text(text::migration_preview(preview))
-    }
-}
-
-pub fn migration_report(report: &poet_eval_sqlite::MigrationReport, as_json: bool) -> Answer {
-    if as_json {
-        Answer::Json(json::migration_report(report))
-    } else {
-        Answer::Text(text::migration_report(report))
     }
 }
 

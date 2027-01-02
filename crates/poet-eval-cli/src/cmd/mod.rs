@@ -83,10 +83,6 @@ impl QueryContext {
         Ok(SqliteStore::open(&file)?)
     }
 
-    pub fn hold(&self, held: Option<FsHold>) {
-        *self.hold.borrow_mut() = held;
-    }
-
     pub fn resolve_batch(
         &self,
         store: &impl ReadStore,
@@ -115,7 +111,7 @@ impl QueryContext {
     }
 
     /// Why an answer is empty: a name the store does not hold is an error, with the names it does
-    /// (the core's check); otherwise the filters left no run, which standard error says (ADR yufv).
+    /// (the core's check); otherwise the filters left no run, which standard error says.
     pub fn explain_empty(
         &self,
         store: &impl ReadStore,
@@ -168,7 +164,6 @@ pub fn run(cli: Cli, active_worker: &mut Option<ActiveWorker>) -> Result<Answer,
         Command::Spec { action } => {
             spec::run(action, ctx.db.as_deref(), ctx.machine_output, active_worker)
         }
-        Command::Migrate { dry_run, backup } => status::migrate(&ctx, dry_run, backup),
         Command::Store => status::store_info(&ctx),
         Command::Status { job, all } => status::status(&ctx, job, all),
         Command::Record { file, conditions } => record::record_cmd(&ctx, file, conditions),
@@ -196,7 +191,7 @@ pub fn inspection_file(asked_for: Option<&Path>) -> Result<(PathBuf, Option<FsHo
         return Ok((path.to_owned(), None));
     }
     let place = poet_workspace_fs::here()?;
-    let room = poet_workspace_fs::workroom(&place);
+    let room = poet_workspace_fs::workspaces(&place);
     match poet_eval_sqlite::locate_existing_store(&room, &place.working_dir)? {
         Ok(found) => Ok((found.file, Some(found.hold))),
         Err(file) => Err(poet_eval::error::StoreError::Unreachable(format!(
@@ -211,7 +206,7 @@ pub fn batch_locations(local: &Path, id: &str) -> Vec<(String, String)> {
     let Ok(place) = poet_workspace_fs::here() else {
         return vec![];
     };
-    let Ok(entries) = poet_workspace_fs::workroom(&place).list() else {
+    let Ok(entries) = poet_workspace_fs::workspaces(&place).list() else {
         return vec![];
     };
     entries
@@ -243,7 +238,7 @@ pub fn store_file(asked_for: Option<PathBuf>) -> Result<(PathBuf, Option<FsHold>
         Some(path) => (path, None),
         None => {
             let place = poet_workspace_fs::here()?;
-            let room = poet_workspace_fs::workroom(&place);
+            let room = poet_workspace_fs::workspaces(&place);
             let found = poet_eval_sqlite::locate_store(&room, &place.working_dir)?;
             (found.file, Some(found.hold))
         }
@@ -349,7 +344,7 @@ pub fn measurement_system(interrupted: Arc<AtomicBool>) -> System {
 }
 
 /// A flag that is set when the user interrupts with Ctrl-C (or the process is asked to end). The
-/// commands that start programs watch it, stop what they started, and exit 130 (ADR 23x5).
+/// commands that start programs watch it, stop what they started, and exit 130.
 pub fn interrupt_flag() -> Arc<AtomicBool> {
     let flag = Arc::new(AtomicBool::new(false));
     let set = flag.clone();

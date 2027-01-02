@@ -5,7 +5,7 @@ use poet_eval::summary::spread;
 use poet_eval::unit::convertible;
 use poet_eval_spec::{Lifetime, ObserveKind, PredictionSpec, Spec, SpecError};
 
-/// The condition that records the path of the request's body file (ADR 23x5).
+/// The condition that records the path of the request's body file.
 pub(crate) const HTTP_BODY_FILE: &str = "http_body_file";
 
 /// The observation names the runner records itself.
@@ -39,7 +39,7 @@ pub struct Recorded {
     pub unit: Option<&'static str>,
     /// Which way a number is better, `lower` or `higher`, and `none` for a flag.
     pub better: &'static str,
-    /// Whether it is recorded by a spec with `copies`, by one without, or by both (ADR dz8c).
+    /// Whether it is recorded by a spec with `copies`, by one without, or by both.
     pub copies: CopiesRule,
     /// When the runner records it, for people.
     pub when: &'static str,
@@ -60,7 +60,7 @@ impl Recorded {
 }
 
 /// Whether an observation the runner records is recorded by a spec with `copies`, by one without,
-/// or by both (ADR dz8c).
+/// or by both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CopiesRule {
     /// By a spec with `copies` and by one without.
@@ -130,7 +130,7 @@ pub const RECORDED: &[Recorded] = &[
         unit: Some(MIB),
         better: "lower",
         copies: CopiesRule::Without,
-        when: "Whenever the command ran, without copies, when poet-proc gives the figure: the largest resident memory it used. On macOS the kernel's figure also covers the processes the command waited for (poet-proc ADR k6dh). Not with copies, since one process's memory does not stand for the copies, nor with output lines, since it does not stand for one run.",
+        when: "Whenever the command ran, without copies, when poet-proc gives the figure: the largest resident memory it used. On macOS the kernel's figure also covers the processes the command waited for. Not with copies, since one process's memory does not stand for the copies, nor with output lines, since it does not stand for one run.",
         os: None,
         in_spec: has_command_without_copies,
     },
@@ -140,7 +140,7 @@ pub const RECORDED: &[Recorded] = &[
         unit: Some(MIB),
         better: "lower",
         copies: CopiesRule::Without,
-        when: "On macOS only, whenever the command ran, without copies, when poet-proc gives the figure: the largest, over samples taken every 5 ms while the command ran, of the physical footprint of the command's process and of every process below it by parent id. A lower bound of the tree's peak (poet-proc ADR k6dh; poet-eval ADR 23x5).",
+        when: "On macOS only, whenever the command ran, without copies, when poet-proc gives the figure: the largest, over samples taken every 5 ms while the command ran, of the physical footprint of the command's process and of every process below it by parent id. A lower bound of the tree's peak.",
         os: Some("macos"),
         in_spec: has_command_without_copies,
     },
@@ -236,7 +236,7 @@ pub const RECORDED: &[Recorded] = &[
     },
 ];
 
-/// How the numbers of the copies are combined (ADR dz8c). For each number observation that every
+/// How the numbers of the copies are combined. For each number observation that every
 /// copy that passed gave, in one unit and with one direction, a run with copies records one
 /// observation per row: the observation's name followed by the row's suffix, in that unit and with
 /// that direction. The table is what `poet-eval schema` lists, and a test keeps it equal to what a

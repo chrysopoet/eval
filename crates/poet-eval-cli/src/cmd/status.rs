@@ -1,33 +1,14 @@
-//! `status`, `store`, and `migrate` command handlers.
+//! `status` and `store` command handlers.
 
 use std::fs;
-use std::path::PathBuf;
 
-use poet_eval_sqlite::SqliteStore;
-
-use crate::cmd::{inspection_file, QueryContext};
+use crate::cmd::QueryContext;
 use crate::error::CliError;
 use crate::jobs;
 use crate::render::{self, Answer};
 
 /// How many background jobs `status` lists without `--all`.
 const STATUS_JOBS: usize = 10;
-
-pub fn migrate(
-    ctx: &QueryContext,
-    dry_run: bool,
-    backup: Option<PathBuf>,
-) -> Result<Answer, CliError> {
-    let (file, held) = inspection_file(ctx.db.as_deref())?;
-    ctx.hold(held);
-    if dry_run {
-        let preview = SqliteStore::inspect_migration(&file)?;
-        Ok(render::migration_preview(&preview, ctx.machine_output))
-    } else {
-        let report = SqliteStore::migrate(&file, backup.as_deref())?;
-        Ok(render::migration_report(&report, ctx.machine_output))
-    }
-}
 
 pub fn store_info(ctx: &QueryContext) -> Result<Answer, CliError> {
     let (source, workspace, path) = if let Some(path) = &ctx.db {
@@ -40,7 +21,7 @@ pub fn store_info(ctx: &QueryContext) -> Result<Answer, CliError> {
         ("standalone", None, resolved)
     } else {
         let place = poet_workspace_fs::here()?;
-        let room = poet_workspace_fs::workroom(&place);
+        let room = poet_workspace_fs::workspaces(&place);
         let name = room.locate(&place.working_dir)?.name;
         let path = room
             .show(name.as_str())?
@@ -66,19 +47,6 @@ pub fn status(ctx: &QueryContext, job: Option<String>, all: bool) -> Result<Answ
         )
     })?;
     let dir = jobs::dir(&file);
-    let legacy = file.with_file_name("jobs");
-    if !ctx.machine_output
-        && legacy.read_dir().is_ok_and(|mut entries| {
-            entries.any(|entry| {
-                entry.is_ok_and(|e| e.path().extension().is_some_and(|ext| ext == "json"))
-            })
-        })
-    {
-        eprintln!(
-            "poet-eval: older records in {} have no store identity and are excluded",
-            legacy.display()
-        );
-    }
     let count = |mut job: jobs::Job| -> Result<jobs::Job, CliError> {
         if let Some(batch) = &job.batch {
             let (completed, not_completed) = store.batch_counts(batch)?;

@@ -1,4 +1,4 @@
-//! Background runs of a spec (ADR yufv): `spec run --background` starts the same command as a
+//! Background runs of a spec: `spec run --background` starts the same command as a
 //! process of its own, with its output in a log; `status` reads what the jobs left. Also the batch
 //! identifier of a `spec run`.
 

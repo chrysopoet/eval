@@ -13,7 +13,7 @@ use crate::render::{self, Answer};
 use crate::{selection, verdict, CompareArgs, FilterArgs, ListFilter, ReportArgs, SummaryArgs};
 
 /// How many runs `list` shows unless told otherwise. Listing every run of a large store holds all of
-/// them in memory: 934 MiB at 100,000 runs (ADR j3at).
+/// them in memory (nearly 1 GiB at 100,000 runs).
 const DEFAULT_LIST_LIMIT: usize = 1000;
 
 pub fn measurement_list(
@@ -95,6 +95,7 @@ pub fn report(ctx: &QueryContext, args: ReportArgs) -> Result<Answer, CliError> 
         observation,
         baseline,
         markdown,
+        group,
         filter,
         include_failed,
     } = args;
@@ -105,7 +106,7 @@ pub fn report(ctx: &QueryContext, args: ReportArgs) -> Result<Answer, CliError> 
     }
     let (store, file) = ctx.read()?;
     let show_selection = filter.selection;
-    let filter = ctx.resolve_batch(&store, filter.into())?;
+    let filter = ctx.resolve_batch(&store, filter.into_filter_args(group.into_iter().collect()))?;
     let query = filter_from(&filter)?;
     let which = which_runs(include_failed);
     let mut report_scan = poet_eval::workflow::ReportScan::new(&observation, which);
@@ -190,6 +191,7 @@ pub fn report(ctx: &QueryContext, args: ReportArgs) -> Result<Answer, CliError> 
 pub fn summary(ctx: &QueryContext, args: SummaryArgs) -> Result<Answer, CliError> {
     let SummaryArgs {
         observation,
+        groups,
         filter,
         include_failed,
         require_completed,
@@ -200,10 +202,9 @@ pub fn summary(ctx: &QueryContext, args: SummaryArgs) -> Result<Answer, CliError
     } = args;
     let (store, file) = ctx.read()?;
     let show_selection = filter.selection;
-    let mut filter_args: FilterArgs = filter.into();
     // Deduplicate requested groups while preserving deterministic order.
-    let group_set: BTreeSet<String> = filter_args.groups.iter().cloned().collect();
-    filter_args.groups = group_set.iter().cloned().collect();
+    let group_set: BTreeSet<String> = groups.into_iter().collect();
+    let filter_args = filter.into_filter_args(group_set.iter().cloned().collect());
     let filter = ctx.resolve_batch(&store, filter_args)?;
     let query = filter_from(&filter)?;
     let multi_group = group_set.len() > 1;
@@ -365,7 +366,7 @@ pub fn compare(ctx: &QueryContext, args: CompareArgs) -> Result<Answer, CliError
     }
     let (store, file) = ctx.read()?;
     let show_selection = filter.selection;
-    let filter = ctx.resolve_batch(&store, filter.into())?;
+    let filter = ctx.resolve_batch(&store, filter.into_filter_args(Vec::new()))?;
     let (runs, stats) = store.list_with_stats(&filter_from(&filter)?, ctx.scan_limits)?;
     if runs.is_empty() {
         ctx.check_missing_batch(&store, &file, &filter)?;
@@ -458,7 +459,7 @@ struct PairedCompare<'a> {
     as_json: bool,
 }
 
-/// `compare --pair-by KEY` (ADR 3e7w): the runs of `a` and `b` paired by the value of `key`, and
+/// `compare --pair-by KEY`: the runs of `a` and `b` paired by the value of `key`, and
 /// the differences of the pairs tested.
 fn compare_paired(store: &impl ReadStore, req: PairedCompare<'_>) -> Result<Answer, CliError> {
     let PairedCompare {

@@ -22,7 +22,7 @@ pub fn record_cmd(
     // and domain rules before creating or opening a store.
     if ctx.db.is_none() {
         let place = poet_workspace_fs::here()?;
-        let room = poet_workspace_fs::workroom(&place);
+        let room = poet_workspace_fs::workspaces(&place);
         room.locate(&place.working_dir)?;
     }
     let from_flags = parse_conditions(&conditions)?;

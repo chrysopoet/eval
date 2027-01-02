@@ -189,9 +189,9 @@ impl Machine {
     /// The workspaces of this machine, as poet-workspace keeps them.
     pub fn room(
         &self,
-    ) -> poet_workspace::Workroom<poet_workspace_fs::FsRegistry, poet_workspace_fs::FsDirectories>
+    ) -> poet_workspace::Workspaces<poet_workspace_fs::FsRegistry, poet_workspace_fs::FsDirectories>
     {
-        poet_workspace_fs::workroom(&poet_workspace_fs::Place {
+        poet_workspace_fs::workspaces(&poet_workspace_fs::Place {
             home: self.home.clone(),
             real_home: self.home.clone(),
             working_dir: self.root.clone(),

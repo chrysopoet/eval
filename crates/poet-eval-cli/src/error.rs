@@ -43,7 +43,7 @@ pub enum CliError {
     /// A group to compare has no figures of the observation: its name, and how many of its runs
     /// were left out because they did not pass.
     NoFigures(String, usize),
-    /// What a spec runs once before its first run failed (ADR yufv): the reason.
+    /// What a spec runs once before its first run failed: the reason.
     SetupFailed(String),
     /// Removing runs was not confirmed: no terminal to ask and no `--yes`, or a wrong answer.
     NotConfirmed,
@@ -55,11 +55,11 @@ pub enum CliError {
     BatchMissing(String, Vec<(String, String)>),
     /// `status` was asked about a job that is not there.
     NoSuchJob(String),
-    /// `compare --require-better` or `--require-not-worse` found that the verdict did not hold (ADR
-    /// j3at). It carries the comparison, which is still printed.
+    /// `compare --require-better` or `--require-not-worse` found that the verdict did not hold.
+    /// It carries the comparison, which is still printed.
     VerdictNotMet(Box<Unmet>),
     /// `summary --require-completed` or `--require-one-value` found that what it required did not
-    /// hold (ADR j3at). It carries the summary, which is still printed.
+    /// hold. It carries the summary, which is still printed.
     RequirementNotMet(Box<crate::render::Answer>),
 }
 
@@ -117,7 +117,7 @@ impl CliError {
             | Self::BatchMissing(..)
             | Self::NoSuchJob(_)
             | Self::NoFigures(..) => 2,
-            // Not a wrong request and not a failure outside it: the measurement says no (ADR j3at).
+            // Not a wrong request and not a failure outside it: the measurement says no.
             Self::VerdictNotMet(_) | Self::RequirementNotMet(_) => 3,
         }
     }
@@ -163,11 +163,11 @@ impl CliError {
             | Self::Record(RecordError::Store(StoreError::UnsupportedSchema { found, supported })) => {
                 if found < supported {
                     Cow::Borrowed(
-                        "Run `poet-eval migrate --dry-run` to preview, then `poet-eval migrate` to upgrade the store.",
+                        "Use a schema v3 store or pass --db PATH to initialize a new store file.",
                     )
                 } else {
                     Cow::Borrowed(
-                        "Upgrade poet-eval to a version supporting this store schema or open an older store with --db.",
+                        "Upgrade poet-eval to a version supporting this store schema or open another store with --db.",
                     )
                 }
             }

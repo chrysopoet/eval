@@ -4,7 +4,6 @@
 // Every public item is documented: a product that depends on poet-eval reads this API in rustdoc.
 #![warn(missing_docs)]
 
-mod migrate;
 mod read;
 mod schema;
 mod workspace;
@@ -13,7 +12,6 @@ mod write;
 #[cfg(test)]
 mod tests;
 
-pub use migrate::{MigrationPreview, MigrationReport};
 pub use read::BatchSummary;
 pub use schema::SCHEMA_VERSION;
 pub use workspace::{locate_existing_store, locate_store, WorkspaceStore, FILE_NAME, PRODUCT};
@@ -29,7 +27,7 @@ use rusqlite::{Connection, ErrorCode, TransactionBehavior};
 /// Wait up to five seconds when another reader or writer holds a SQLite lock.
 pub(crate) const BUSY_TIMEOUT: Duration = Duration::from_millis(5_000);
 
-/// Create a new store file atomically with mode `0o600` (ADR tgwx) on Unix before SQLite opens it.
+/// Create a new store file atomically with mode `0o600` on Unix before SQLite opens it.
 /// An existing file is untouched so its permissions stay intact.
 #[cfg(unix)]
 fn create_private_if_missing(path: &Path) -> Result<(), StoreError> {
@@ -85,18 +83,7 @@ pub struct SqliteStore<M = ReadWrite> {
 }
 
 impl SqliteStore<ReadWrite> {
-    /// Inspect an existing store file without modifying it to preview a schema v3 migration.
-    pub fn inspect_migration(path: &Path) -> Result<MigrationPreview, StoreError> {
-        migrate::inspect_migration(path)
-    }
-
-    /// Explicitly migrate an existing store file to schema v3 with a `0o600` pre-migration backup.
-    pub fn migrate(path: &Path, backup: Option<&Path>) -> Result<MigrationReport, StoreError> {
-        migrate::migrate_file(path, backup)
-    }
-
-    /// Opens the file, creating it and its schema when it does not exist, or upgrading v1/v2
-    /// stores transactionally to schema v3.
+    /// Opens the file, creating it and initializing schema v3 when it does not exist.
     pub fn open(path: &Path) -> Result<Self, StoreError> {
         create_private_if_missing(path)?;
         let conn = Connection::open(path).map_err(unreachable)?;
@@ -119,7 +106,7 @@ impl SqliteStore<ReadWrite> {
                 "invalid schema version {found}"
             )));
         }
-        if found > SCHEMA_VERSION {
+        if found != SCHEMA_VERSION && found != 0 {
             return Err(StoreError::UnsupportedSchema {
                 found,
                 supported: SCHEMA_VERSION,
@@ -150,21 +137,30 @@ impl SqliteStore<ReadWrite> {
         let current: i64 = transaction
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .map_err(classify_sqlite_error)?;
-        if current == 1 || current == 2 {
-            migrate::upgrade_legacy_to_v3(&transaction)?;
-        } else {
-            transaction
-                .execute_batch(schema::SCHEMA_V3)
-                .map_err(unreachable)?;
-            if !schema::has_required_schema(&transaction)? {
-                return Err(StoreError::CorruptData(
-                    "store schema v3 verification failed after initialization".into(),
-                ));
-            }
-            transaction
-                .pragma_update(None, "user_version", SCHEMA_VERSION)
-                .map_err(unreachable)?;
+        if current == SCHEMA_VERSION && schema::has_required_schema(&transaction)? {
+            transaction.commit().map_err(unreachable)?;
+            return Ok(Self {
+                conn,
+                _mode: PhantomData,
+            });
         }
+        if current != 0 && current != SCHEMA_VERSION {
+            return Err(StoreError::UnsupportedSchema {
+                found: current,
+                supported: SCHEMA_VERSION,
+            });
+        }
+        transaction
+            .execute_batch(schema::SCHEMA_V3)
+            .map_err(unreachable)?;
+        if !schema::has_required_schema(&transaction)? {
+            return Err(StoreError::CorruptData(
+                "store schema v3 verification failed after initialization".into(),
+            ));
+        }
+        transaction
+            .pragma_update(None, "user_version", SCHEMA_VERSION)
+            .map_err(unreachable)?;
         transaction.commit().map_err(unreachable)?;
         Ok(Self {
             conn,
@@ -174,7 +170,7 @@ impl SqliteStore<ReadWrite> {
 }
 
 impl SqliteStore<ReadOnly> {
-    /// Open an existing store without initialization, migration or permission changes.
+    /// Open an existing store without initialization or permission changes.
     /// One `BEGIN DEFERRED` read transaction pins all subsequent queries to the same snapshot.
     pub fn inspect(path: &Path) -> Result<InspectStore, StoreError> {
         let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)

@@ -28,39 +28,7 @@ pub fn recorded(id: RunId) -> Json {
     json!({ "id": id.0 })
 }
 
-pub fn migration_preview(preview: &poet_eval_sqlite::MigrationPreview) -> Json {
-    json!({
-        "dry_run": true,
-        "store": preview.store.display().to_string(),
-        "from_version": preview.from_version,
-        "to_version": preview.to_version,
-        "needs_migration": preview.needs_migration,
-        "migrated": false,
-        "backup": preview.default_backup.as_ref().map(|p| p.display().to_string()),
-        "runs": preview.runs,
-        "tags": preview.tags,
-        "raw_rows": preview.raw_rows,
-    })
-}
-
-pub fn migration_report(report: &poet_eval_sqlite::MigrationReport) -> Json {
-    json!({
-        "dry_run": false,
-        "store": report.store.display().to_string(),
-        "from_version": report.from_version,
-        "to_version": report.to_version,
-        "needs_migration": false,
-        "migrated": report.migrated,
-        "backup": report.backup.as_ref().map(|p| p.display().to_string()),
-        "runs": report.runs,
-        "tags": report.tags,
-        "condition_sets": report.condition_sets,
-        "batches": report.batches,
-        "raw_rows": report.raw_rows,
-    })
-}
-
-/// A run's JSON with its tags (ADR yufv).
+/// A run's JSON with its tags.
 fn with_tags(run: &Run, tags: &BTreeSet<String>) -> Json {
     let mut value = run_json::run_to_json(run);
     value["tags"] = json!(tags.iter().collect::<Vec<_>>());

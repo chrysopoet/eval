@@ -988,14 +988,14 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "poet-eval"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "poet-eval-testkit",
 ]
 
 [[package]]
 name = "poet-eval-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "clap",
  "ctrlc",
@@ -1019,7 +1019,7 @@ dependencies = [
 
 [[package]]
 name = "poet-eval-consumer"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "poet-eval",
  "poet-eval-http",
@@ -1039,7 +1039,7 @@ dependencies = [
 
 [[package]]
 name = "poet-eval-http"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "poet-eval-runner",
  "rcgen",
@@ -1049,7 +1049,7 @@ dependencies = [
 
 [[package]]
 name = "poet-eval-json"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "jsonschema",
  "poet-eval",
@@ -1059,7 +1059,7 @@ dependencies = [
 
 [[package]]
 name = "poet-eval-run"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "poet-eval",
  "poet-eval-json",
@@ -1071,7 +1071,7 @@ dependencies = [
 
 [[package]]
 name = "poet-eval-runner"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "poet-eval",
  "poet-eval-run",
@@ -1084,7 +1084,7 @@ dependencies = [
 
 [[package]]
 name = "poet-eval-spec"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "jsonschema",
  "poet-eval",
@@ -1097,7 +1097,7 @@ dependencies = [
 
 [[package]]
 name = "poet-eval-sqlite"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "poet-eval",
  "poet-eval-json",
@@ -1111,7 +1111,7 @@ dependencies = [
 
 [[package]]
 name = "poet-eval-testkit"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "poet-eval",
  "proptest",
@@ -1136,16 +1136,16 @@ dependencies = [
 
 [[package]]
 name = "poet-seal"
-version = "0.2.0"
-source = "git+https://github.com/chrysopoet/seal?tag=v0.2.0#f287c84964f3fc6f3ae2e1aabcbeaec3b43bdcb4"
+version = "0.3.0"
+source = "git+https://github.com/chrysopoet/seal?tag=v0.3.0#e9f83e38de3d3ba217e5935a015d364fe384a8a3"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "poet-seal-aws-lc"
-version = "0.2.0"
-source = "git+https://github.com/chrysopoet/seal?tag=v0.2.0#f287c84964f3fc6f3ae2e1aabcbeaec3b43bdcb4"
+version = "0.3.0"
+source = "git+https://github.com/chrysopoet/seal?tag=v0.3.0#e9f83e38de3d3ba217e5935a015d364fe384a8a3"
 dependencies = [
  "aws-lc-rs",
  "poet-seal",
@@ -1153,13 +1153,13 @@ dependencies = [
 
 [[package]]
 name = "poet-workspace"
-version = "0.2.0"
-source = "git+https://github.com/chrysopoet/workspace?tag=v0.2.0#53c6b45c475bf006e9998bcdef5562508d0518c3"
+version = "0.3.0"
+source = "git+https://github.com/chrysopoet/workspace?tag=v0.3.0#de8e3500d8bdb90cccc3c8e6c134c17f13a686a7"
 
 [[package]]
 name = "poet-workspace-fs"
-version = "0.2.0"
-source = "git+https://github.com/chrysopoet/workspace?tag=v0.2.0#53c6b45c475bf006e9998bcdef5562508d0518c3"
+version = "0.3.0"
+source = "git+https://github.com/chrysopoet/workspace?tag=v0.3.0#de8e3500d8bdb90cccc3c8e6c134c17f13a686a7"
 dependencies = [
  "poet-workspace",
  "sha2",

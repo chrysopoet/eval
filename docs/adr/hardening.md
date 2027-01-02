@@ -20,8 +20,8 @@ check = "test crates/poet-eval-sqlite/src/tests.rs::inspect_pins_consistent_read
 
 [[claim]]
 id = "c4"
-text = "After post-v2 benchmarks justify migration, SQLite schema v3 separates condition_sets, narrow runs with promoted batch_id and failed, sparse run_raw, WITHOUT ROWID tags/reserved_batches, and rebuildable derived condition_entries and batches tables via one tested transactional v2->v3 upgrade and explicit poet-eval migrate workflow."
-check = "test crates/poet-eval-sqlite/src/tests.rs::v2_to_v3_migration_preserves_ids_sequence_raw_tags_batches_and_creates_0o600_backup"
+text = "SQLite schema v3 separates condition_sets, narrow runs with promoted batch_id and failed, sparse run_raw, WITHOUT ROWID tags/reserved_batches, and rebuildable derived condition_entries and batches tables, initializing new stores directly at v3 and refusing unsupported schema versions."
+check = "test crates/poet-eval-sqlite/src/tests.rs::schema_v3_stores_raw_tags_batches_and_conditions_across_reopen"
 
 [[claim]]
 id = "c5"
@@ -85,7 +85,7 @@ check = "test crates/poet-eval/src/timing.rs::clean_interleaved_fixture_accepts_
 Preserve the single-file serverless SQLite architecture (`store-and-workspaces`) and `0o600` workspace privacy model while keeping all ten workspace crates hardened across five verified pillars:
 
 1. **SQLite concurrency, indexing, and operational guardrails.** WAL mode, `busy_timeout`, no-op open checks, atomic `0o600` file creation, dynamic measurement/batch/tag indexes, SQL `--batch last` resolution, batched tag queries, single-transaction read snapshots on `inspect()`, explicit scan/memory bounds, and scan diagnostics.
-2. **Measurement-gated SQLite schema v3.** Benchmarked on 20k–200k-run workloads (`sqlite-schema-v3`): narrow source tables (`condition_sets`, `runs` with promoted `batch_id` and `failed`, sparse `run_raw`, `WITHOUT ROWID` `tags` and `reserved_batches`) plus atomically maintained, rebuildable derived tables (`condition_entries` and `batches`) via a single transactional `v2 -> v3` upgrade (`BEGIN IMMEDIATE ... COMMIT`) and explicit `poet-eval migrate` workflow with `0o600` backup snapshots.
+2. **Measurement-gated SQLite schema v3.** Benchmarked on 20k–200k-run workloads (`sqlite-schema-v3`): narrow source tables (`condition_sets`, `runs` with promoted `batch_id` and `failed`, sparse `run_raw`, `WITHOUT ROWID` `tags` and `reserved_batches`) plus atomically maintained, rebuildable derived tables (`condition_entries` and `batches`), initialized directly at schema v3 while refusing unsupported schema versions without mutation.
 3. **Runner, HTTP, background-job, and statistics correctness.** Parameterized `setup` env handling, cell-lifetime service failure and mid-cell crash recovery across standard and `output = "lines"` runs, invalid JSON recorded as `completed = false` without aborting the batch, streaming digests, two-phase copy rendezvous, bounded `LineReader` parsing, reused `ureq::Agent` with constant-memory streaming drains, `launch -> live -> done` background job ordering with `O(limit)` listing, strict mixed-unit/NaN/zero/overflow guards, and optimized rank/summary/report/pairing hot paths.
 4. **Schema accuracy, CLI ergonomics, and lean dev/CI.** `poet-eval schema` matches CLI behavior, multi-error spec validation reports field paths and valid choices, `bring_up` surfaces probe errors and service stderr, `parse_bound` supports real unit strings, `summary` accepts repeatable `--group` and `--require-median-at-most`, `record` validates before creating a store, outputs avoid raw `Debug`/JSON leakage, offline schema dev-dependencies exclude network stacks, and tests leave no temp files behind.
 5. **Internal crate restructuring.** Core analytics, spec, runner, and CLI crates are split into focused stage-oriented modules with centralized `Run::is_failed()` / `Run::group_key()`, compile-time read-only vs writable SQLite handles, a single side-effect-free poet-workspace lookup helper, and per-command integration tests preserving all public APIs and crate dependency boundaries.
@@ -94,7 +94,7 @@ Preserve the single-file serverless SQLite architecture (`store-and-workspaces`)
 
 An audit of all ten workspace crates identified concrete reliability hazards (SQLite lock contention and open-time writes, runner service/setup/lines/gate bugs, background job handoff and flush races, statistical edge cases), avoidable bottlenecks (unindexed SQLite scans, N+1 tag queries, HTTP client setup inside timed windows, quadratic and multi-pass statistics, heavy offline dev-dependencies), usability friction (schema drift, first-error-only spec validation, single-valued summary gates, raw `Debug`/JSON leakage), and monolithic source files.
 
-Rather than adding speculative features or replacing SQLite with a server or custom multi-file storage engine, hardening keeps the single-file serverless architecture intact. Existing SQLite v2 stores migrate losslessly through the transactional v3 upgrade with rebuildable derived tables, without maintaining permanent dual v2/v3 query paths.
+Rather than adding speculative features or replacing SQLite with a server or custom multi-file storage engine, hardening keeps the single-file serverless architecture intact on schema v3 with rebuildable derived tables, without maintaining dual v2/v3 query paths or legacy migration shims.
 
 ## Verification
 

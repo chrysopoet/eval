@@ -81,15 +81,6 @@ pub(crate) enum Command {
     },
     /// Show the selected store path and source without creating a database or running work.
     Store,
-    /// Upgrade an older store file transactionally to the current SQLite schema with a 0o600 backup.
-    Migrate {
-        /// Preview the migration without modifying the store or creating a backup.
-        #[arg(long)]
-        dry_run: bool,
-        /// Path for the 0o600 pre-migration backup snapshot (defaults to `<db>.v<from>.bak`).
-        #[arg(long, value_name = "PATH", conflicts_with = "dry_run")]
-        backup: Option<PathBuf>,
-    },
     /// Record one run from JSON, read from a file or from standard input.
     ///
     /// The format is in `poet-eval schema`, under input.run.
@@ -212,8 +203,11 @@ pub(crate) struct SummaryArgs {
     /// each value, with the runs that gave it.
     #[arg(long)]
     pub(crate) observation: Option<String>,
+    /// Only runs in this group. Can be repeated.
+    #[arg(long = "group", value_name = "GROUP")]
+    pub(crate) groups: Vec<String>,
     #[command(flatten)]
-    pub(crate) filter: SummaryFilter,
+    pub(crate) filter: QueryFilter,
     /// Read every run, including those that failed (`completed` false). Without it, failed runs are
     /// left out of every observation but `completed`, and each group says how many (`not_completed`).
     #[arg(long)]
@@ -255,8 +249,11 @@ pub(crate) struct ReportArgs {
     /// Print the table as Markdown, ready for a document.
     #[arg(long, conflicts_with = "json")]
     pub(crate) markdown: bool,
+    /// Only runs in this group.
+    #[arg(long)]
+    pub(crate) group: Option<String>,
     #[command(flatten)]
-    pub(crate) filter: MeasurementFilter,
+    pub(crate) filter: QueryFilter,
     /// Read every run, including those that failed (`completed` false).
     #[arg(long)]
     pub(crate) include_failed: bool,
@@ -275,7 +272,7 @@ pub(crate) struct CompareArgs {
     #[arg(long)]
     pub(crate) b: String,
     #[command(flatten)]
-    pub(crate) filter: CompareFilter,
+    pub(crate) filter: QueryFilter,
     /// Read every run, including those that failed (`completed` false). Without it, failed runs
     /// are left out of every observation but `completed`, and each group says how many
     /// (`not_completed`).
@@ -381,49 +378,28 @@ pub(crate) struct ListFilter {
     pub(crate) narrow: CommonNarrowArgs,
 }
 
-/// The filters of `report`: one required measurement and optional single group.
+/// Shared filters for `summary`, `report`, and `compare`: one required measurement, optional
+/// selection metadata, and common narrowing flags.
 #[derive(Args, Clone)]
-pub(crate) struct MeasurementFilter {
+pub(crate) struct QueryFilter {
     /// Include resolved filters and per-group evidence counts in the result.
     #[arg(long)]
     pub(crate) selection: bool,
     /// The measurement whose runs are read.
     #[arg(long)]
     pub(crate) measurement: String,
-    /// Only runs in this group.
-    #[arg(long)]
-    pub(crate) group: Option<String>,
     #[command(flatten)]
     pub(crate) narrow: CommonNarrowArgs,
 }
 
-/// The filters of `summary`: one required measurement and repeatable `--group`.
-#[derive(Args, Clone)]
-pub(crate) struct SummaryFilter {
-    /// Include resolved filters and per-group evidence counts in the result.
-    #[arg(long)]
-    pub(crate) selection: bool,
-    /// The measurement whose runs are read.
-    #[arg(long)]
-    pub(crate) measurement: String,
-    /// Only runs in this group. Can be repeated.
-    #[arg(long = "group", value_name = "GROUP")]
-    pub(crate) groups: Vec<String>,
-    #[command(flatten)]
-    pub(crate) narrow: CommonNarrowArgs,
-}
-
-/// The filters of `compare`: `--a` and `--b` choose the two groups, so `--group` is omitted.
-#[derive(Args, Clone)]
-pub(crate) struct CompareFilter {
-    /// Include resolved filters and per-group evidence counts in the result.
-    #[arg(long)]
-    pub(crate) selection: bool,
-    /// The measurement whose runs are read.
-    #[arg(long)]
-    pub(crate) measurement: String,
-    #[command(flatten)]
-    pub(crate) narrow: CommonNarrowArgs,
+impl QueryFilter {
+    pub(crate) fn into_filter_args(self, groups: Vec<String>) -> FilterArgs {
+        FilterArgs {
+            measurement: Some(self.measurement),
+            groups,
+            narrow: self.narrow,
+        }
+    }
 }
 
 #[derive(Args, Clone, Default)]
@@ -458,37 +434,7 @@ impl From<ListFilter> for FilterArgs {
     }
 }
 
-impl From<MeasurementFilter> for FilterArgs {
-    fn from(filter: MeasurementFilter) -> Self {
-        Self {
-            measurement: Some(filter.measurement),
-            groups: filter.group.into_iter().collect(),
-            narrow: filter.narrow,
-        }
-    }
-}
-
-impl From<SummaryFilter> for FilterArgs {
-    fn from(filter: SummaryFilter) -> Self {
-        Self {
-            measurement: Some(filter.measurement),
-            groups: filter.groups,
-            narrow: filter.narrow,
-        }
-    }
-}
-
-impl From<CompareFilter> for FilterArgs {
-    fn from(filter: CompareFilter) -> Self {
-        Self {
-            measurement: Some(filter.measurement),
-            groups: Vec::new(),
-            narrow: filter.narrow,
-        }
-    }
-}
-
-/// `OBSERVATION=NUMBER[UNIT]` for `--require-median-at-most` (ADR 2etn): a name, a finite number
+/// `OBSERVATION=NUMBER[UNIT]` for `--require-median-at-most`: a name, a finite number
 /// parsed from its leading numeric prefix, and an optional unit suffix (such as `GiB`, `tok/s`,
 /// `passes/hour`, or `%`).
 fn parse_bound(text: &str) -> Result<(String, summary::Bound), String> {
@@ -553,7 +499,7 @@ fn parse_bound(text: &str) -> Result<(String, summary::Bound), String> {
     Ok((name.to_string(), summary::Bound { value, unit }))
 }
 
-/// A percent above 0 for `--tolerance` (ADR 2etn).
+/// A percent above 0 for `--tolerance`.
 fn parse_tolerance(text: &str) -> Result<f64, String> {
     match text.parse::<f64>() {
         Ok(percent) if percent.is_finite() && percent > 0.0 => Ok(percent),
@@ -669,30 +615,25 @@ mod tests {
     }
 
     #[test]
-    fn migrate_dry_run_conflicts_with_backup_and_report_markdown_conflicts_with_json() {
-        for argv in [
-            &["poet-eval", "migrate", "--dry-run", "--backup", "out.bak"][..],
-            &["poet-eval", "migrate", "--backup", "out.bak", "--dry-run"][..],
-            &[
-                "poet-eval",
-                "report",
-                "--measurement",
-                "m",
-                "--observation",
-                "x",
-                "--markdown",
-                "--json",
-            ][..],
-        ] {
-            let err = Cli::try_parse_from(argv).err().unwrap_or_else(|| {
-                panic!("expected argument conflict for {argv:?}");
-            });
-            assert_eq!(
-                err.kind(),
-                clap::error::ErrorKind::ArgumentConflict,
-                "unexpected error for {argv:?}: {err}"
-            );
-        }
+    fn report_markdown_conflicts_with_json() {
+        let argv = &[
+            "poet-eval",
+            "report",
+            "--measurement",
+            "m",
+            "--observation",
+            "x",
+            "--markdown",
+            "--json",
+        ][..];
+        let err = Cli::try_parse_from(argv).err().unwrap_or_else(|| {
+            panic!("expected argument conflict for {argv:?}");
+        });
+        assert_eq!(
+            err.kind(),
+            clap::error::ErrorKind::ArgumentConflict,
+            "unexpected error for {argv:?}: {err}"
+        );
     }
 
     #[test]
