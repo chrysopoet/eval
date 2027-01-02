@@ -91,7 +91,7 @@ impl fmt::Display for StoreError {
             Self::CorruptData(detail) => write!(f, "the store holds data this version cannot read: {detail}"),
             Self::UnsupportedSchema { found, supported } if found < supported => write!(
                 f,
-                "store schema {found} is uninitialized or needs migration to schema {supported}. Inspection makes no changes; run `poet-eval migrate --dry-run` to preview and `poet-eval migrate` to upgrade"
+                "store schema {found} is uninitialized or unsupported; this version requires schema {supported}"
             ),
             Self::UnsupportedSchema { found, supported } => write!(
                 f,
@@ -174,7 +174,7 @@ pub enum SummaryError {
     /// none carries it. Not a mix of kinds.
     NoFigures(String),
     /// The observation is not numeric (text, flags, or predictions) where numeric figures are
-    /// required (ADR dz8c, ADR 2etn).
+    /// required.
     NotNumeric {
         /// The observation name.
         observation: String,
@@ -184,17 +184,16 @@ pub enum SummaryError {
         group: Option<String>,
     },
     /// A tolerance in percent of a median was asked for an observation of flags, which have no
-    /// median (ADR 2etn).
+    /// median.
     NoTolerance(String),
-    /// A bound on a memory observation was given without a unit, so its unit would be a guess
-    /// (ADR 2etn).
+    /// A bound on a memory observation was given without a unit, so its unit would be a guess.
     UnitRequired {
         /// The observation name.
         observation: String,
         /// The memory unit of the observation.
         unit: String,
     },
-    /// A bound's unit does not convert to the observation's unit (ADR 2etn).
+    /// A bound's unit does not convert to the observation's unit.
     UnitMismatch {
         /// The observation name.
         observation: String,
@@ -272,7 +271,7 @@ impl fmt::Display for SummaryError {
 
 impl std::error::Error for SummaryError {}
 
-/// A name a caller gave that the store does not hold (ADR yufv). Each case carries the names that
+/// A name a caller gave that the store does not hold. Each case carries the names that
 /// are there, sorted, so the caller can choose one.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LookupError {

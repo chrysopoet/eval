@@ -96,7 +96,7 @@ pub fn schema() -> Json {
                 "type": "object",
                 "required": ["command", "ready", "ready_timeout"],
                 "additionalProperties": false,
-                "description": "A service the runner starts before the command and stops after it (ADR 23x5). It must stay in the foreground.",
+                "description": "A service the runner starts before the command and stops after it. It must stay in the foreground.",
                 "properties": {
                     "command": {
                         "type": "array", "minItems": 1, "items": { "type": "string" },
@@ -120,12 +120,12 @@ pub fn schema() -> Json {
                 "type": "object",
                 "required": ["url"],
                 "additionalProperties": false,
-                "description": "A request the runner sends after each command that passes, or, without a command, once the service is ready; its timings are recorded (ADR 23x5, ADR 23x5).",
+                "description": "A request the runner sends after each command that passes, or, without a command, once the service is ready; its timings are recorded.",
                 "properties": {
                     "url": { "type": "string", "pattern": URL_PATTERN, "description": "The URL; literal, no placeholders." },
                     "method": { "enum": METHOD_NAMES, "description": "GET (default) or POST." },
                     "body": { "type": "string", "description": "The body, only with POST. Placeholders as in command, so a literal brace is {{ or }}. Not with body_file." },
-                    "body_file": { "type": "string", "minLength": 1, "description": "The path of a file whose bytes are the body, only with POST, relative to the folder the spec is run from. Placeholders as in command. Read when the request is sent, up to 64 MiB; a file that cannot be read, or is larger, fails the run. The path, not the contents, is recorded as the condition http_body_file (ADR 23x5). Not with body." },
+                    "body_file": { "type": "string", "minLength": 1, "description": "The path of a file whose bytes are the body, only with POST, relative to the folder the spec is run from. Placeholders as in command. Read when the request is sent, up to 64 MiB; a file that cannot be read, or is larger, fails the run. The path, not the contents, is recorded as the condition http_body_file. Not with body." },
                     "content_type": { "type": "string", "pattern": HEADER_VALUE_PATTERN, "description": "The type of the body; only with body or body_file. Default: application/json." },
                 },
                 "not": { "required": ["body", "body_file"] },
@@ -137,7 +137,7 @@ pub fn schema() -> Json {
             },
             "prediction": {
                 "type": "array",
-                "description": "Predictors (ADR 23x5). Each runs before every run, prints JSON, and its number is recorded as a predicted observation against the run's value of `of`.",
+                "description": "Predictors. Each runs before every run, prints JSON, and its number is recorded as a predicted observation against the run's value of `of`.",
                 "items": {
                     "type": "object",
                     "required": ["name", "of", "command", "value", "unit"],
@@ -168,15 +168,15 @@ pub fn schema() -> Json {
             },
             "copies": {
                 "type": "integer", "minimum": 1, "maximum": MAX_COPIES,
-                "description": "How many copies of the command each run starts at once, released together (ADR dz8c). One run is recorded for them, and copies is a condition of it. Not with a grid parameter named copies, a service, http or a prediction; copies is not also a condition.",
+                "description": "How many copies of the command each run starts at once, released together. One run is recorded for them, and copies is a condition of it. Not with a grid parameter named copies, a service, http or a prediction; copies is not also a condition.",
             },
             "output": {
                 "enum": OUTPUT_NAMES,
-                "description": format!("What the command prints on standard output (ADR dz8c). none: it is not read but discarded; a run passes when the command exits 0 in time, and holds only what the runner records (wall_time, peak_memory, completed, and an http request's timings); not with [[observe]]. one (default): one run, or one JSON document for the [[observe]] entries. lines: JSON Lines, one such document on each non-empty line, each recorded as a run of its own as soon as it is read (with a service of lifetime cell, once the cell's service has stopped, so that each carries its peak memory), with the cell's group and conditions and the batch; recorded_at_ms is when the line was read unless the line gives its own. A line that is not valid JSON, or in which a pointer finds no value of its kind, is a run that did not pass, and the lines after it are still read. A command that exits other than 0, or runs past its time limit, adds one run that did not pass; the runs before it stay, also when it is interrupted. A prepare or cleanup that fails, and a command that prints no line, add one such run too. repeat and warmup count executions; warm-up lines are not recorded; prepare and cleanup run once per execution. No wall_time or peak_memory is recorded: they belong to the process, not to one run. At most {MAX_LINES} lines per execution and {MAX_LINE_BYTES} bytes per line; past either, the output stops being read and one run that did not pass names the limit. Not with copies, a service of lifetime run, http or a prediction. With a service of lifetime cell, one service serves the cell's lines, and its peak memory is recorded on each."),
+                "description": format!("What the command prints on standard output. none: it is not read but discarded; a run passes when the command exits 0 in time, and holds only what the runner records (wall_time, peak_memory, completed, and an http request's timings); not with [[observe]]. one (default): one run, or one JSON document for the [[observe]] entries. lines: JSON Lines, one such document on each non-empty line, each recorded as a run of its own as soon as it is read (with a service of lifetime cell, once the cell's service has stopped, so that each carries its peak memory), with the cell's group and conditions and the batch; recorded_at_ms is when the line was read unless the line gives its own. A line that is not valid JSON, or in which a pointer finds no value of its kind, is a run that did not pass, and the lines after it are still read. A command that exits other than 0, or runs past its time limit, adds one run that did not pass; the runs before it stay, also when it is interrupted. A prepare or cleanup that fails, and a command that prints no line, add one such run too. repeat and warmup count executions; warm-up lines are not recorded; prepare and cleanup run once per execution. No wall_time or peak_memory is recorded: they belong to the process, not to one run. At most {MAX_LINES} lines per execution and {MAX_LINE_BYTES} bytes per line; past either, the output stops being read and one run that did not pass names the limit. Not with copies, a service of lifetime run, http or a prediction. With a service of lifetime cell, one service serves the cell's lines, and its peak memory is recorded on each."),
             },
             "observe": {
                 "type": "array",
-                "description": "Values read from the command's standard output, a JSON document of any shape (ADR dz8c). With them, the output is not read as a run. A run passes only when the command exits 0 in time, its output is JSON, every pointer finds a value of its entry's kind, and each entry with equals finds that value (ADR dz8c). Not without a command.",
+                "description": "Values read from the command's standard output, a JSON document of any shape. With them, the output is not read as a run. A run passes only when the command exits 0 in time, its output is JSON, every pointer finds a value of its entry's kind, and each entry with equals finds that value. Not without a command.",
                 "items": {
                     "type": "object",
                     "required": ["name", "pointer"],
@@ -217,24 +217,24 @@ pub fn schema() -> Json {
             "group": { "type": "string", "pattern": group_pattern, "description": "An explicit template overrides the default group. Join grid values with `_` or use the measurement name when there are no parameters." },
             "setup": {
                 "type": "array", "minItems": 1, "items": { "type": "string", "pattern": NO_PLACEHOLDER_PATTERN },
-                "description": "A command run once, before the first run, and not timed (ADR yufv). No placeholders. A setup that fails stops the spec with setup_failed."
+                "description": "A command run once, before the first run, and not timed. No placeholders. A setup that fails stops the spec with setup_failed."
             },
             "prepare": {
                 "type": "array", "minItems": 1, "items": { "type": "string" },
-                "description": "A command run before every run, warm-up runs included, and not timed (ADR yufv). Placeholders as in command. One that fails makes its run not pass."
+                "description": "A command run before every run, warm-up runs included, and not timed. Placeholders as in command. One that fails makes its run not pass."
             },
             "cleanup": {
                 "type": "array", "minItems": 1, "items": { "type": "string" },
-                "description": "A command run after every run, completed or not, and not timed (ADR yufv). Placeholders as in command. One that fails makes its run not completed."
+                "description": "A command run after every run, completed or not, and not timed. Placeholders as in command. One that fails makes its run not completed."
             },
             "env": {
                 "type": "object", "additionalProperties": { "type": "string" },
                 "propertyNames": { "pattern": ENV_NAME_PATTERN },
-                "description": "Variables given to the command, prepare and cleanup (ADR yufv). Values may hold placeholders. A cell's env wins.",
+                "description": "Variables given to the command, prepare and cleanup. Values may hold placeholders. A cell's env wins.",
             },
             "cell": {
                 "type": "array", "minItems": 1,
-                "description": "Named variants (ADR yufv): each name is a value of the parameter `cell`, usable as {cell} and in the default group; with a grid, crossed with it. A cell may have its own command, env, prepare and conditions. Names are unique; a grid parameter named cell is not allowed with them.",
+                "description": "Named variants: each name is a value of the parameter `cell`, usable as {cell} and in the default group; with a grid, crossed with it. A cell may have its own command, env, prepare and conditions. Names are unique; a grid parameter named cell is not allowed with them.",
                 "items": {
                     "type": "object", "required": ["name"], "additionalProperties": false,
                     "properties": {
@@ -248,18 +248,18 @@ pub fn schema() -> Json {
             },
             "order": {
                 "enum": ORDER_NAMES,
-                "description": "cells (default): every run of a cell, then the next. interleaved: round after round, each round every cell once. shuffled: as interleaved, each round in an order drawn from the seed (ADR yufv). Recorded as the condition order. Not interleaved or shuffled with a service of lifetime cell."
+                "description": "cells (default): every run of a cell, then the next. interleaved: round after round, each round every cell once. shuffled: as interleaved, each round in an order drawn from the seed. Recorded as the condition order. Not interleaved or shuffled with a service of lifetime cell."
             },
             "seed": { "type": "integer", "minimum": 0, "description": "The seed of a shuffled order; without it the runner draws one. Recorded as the condition order_seed. Only with order = \"shuffled\"." },
             "conditions_from": {
                 "type": "object", "propertyNames": { "pattern": name_pattern },
                 "additionalProperties": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": NO_PLACEHOLDER_PATTERN } },
-                "description": "Conditions read once at the start (ADR yufv): each command's standard output, trimmed, is the value of the condition of its name. No placeholders. One that fails stops the spec with setup_failed.",
+                "description": "Conditions read once at the start: each command's standard output, trimmed, is the value of the condition of its name. No placeholders. One that fails stops the spec with setup_failed.",
             },
             "digests": {
                 "type": "object", "propertyNames": { "pattern": digest_name_pattern },
                 "additionalProperties": { "type": "string", "minLength": 1 },
-                "description": "Files whose SHA-256 is read at the start (ADR yufv): the condition NAME_sha256 for each. A file that cannot be read stops the spec with setup_failed.",
+                "description": "Files whose SHA-256 is read at the start: the condition NAME_sha256 for each. A file that cannot be read stops the spec with setup_failed.",
             },
             "conditions": {
                 "type": "object", "additionalProperties": { "type": "string" },
@@ -272,7 +272,7 @@ pub fn schema() -> Json {
                 "properties": {
                     COPIES: {
                         "type": "array", "minItems": 1, "items": { "type": "integer", "minimum": 1, "maximum": MAX_COPIES },
-                        "description": "A grid parameter named copies sets the copies of each cell, as the spec's copies does (ADR dz8c)."
+                        "description": "A grid parameter named copies sets the copies of each cell, as the spec's copies does."
                     },
                 },
                 "additionalProperties": { "type": "array", "minItems": 1, "items": scalar },

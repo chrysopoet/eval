@@ -25,61 +25,6 @@ pub fn recorded(id: RunId) -> String {
     format!("recorded run {}\n", id.0)
 }
 
-pub fn migration_preview(preview: &poet_eval_sqlite::MigrationPreview) -> String {
-    if preview.needs_migration {
-        format!(
-            "migrate preview: {} schema v{} -> v{} (runs={}, tags={}, raw_rows={}, backup={})\n",
-            preview.store.display(),
-            preview.from_version,
-            preview.to_version,
-            preview.runs,
-            preview.tags,
-            preview.raw_rows,
-            preview
-                .default_backup
-                .as_ref()
-                .map_or_else(|| "-".into(), |p| p.display().to_string())
-        )
-    } else {
-        format!(
-            "migrate preview: {} already at schema v{} (runs={}, tags={}, raw_rows={})\n",
-            preview.store.display(),
-            preview.from_version,
-            preview.runs,
-            preview.tags,
-            preview.raw_rows
-        )
-    }
-}
-
-pub fn migration_report(report: &poet_eval_sqlite::MigrationReport) -> String {
-    if report.migrated {
-        format!(
-            "migrated {} from schema v{} to v{} (runs={}, tags={}, condition_sets={}, batches={}, raw_rows={}, backup={})\n",
-            report.store.display(),
-            report.from_version,
-            report.to_version,
-            report.runs,
-            report.tags,
-            report.condition_sets,
-            report.batches,
-            report.raw_rows,
-            report
-                .backup
-                .as_ref()
-                .map_or_else(|| "-".into(), |p| p.display().to_string())
-        )
-    } else {
-        format!(
-            "store {} is already at schema v{} (runs={}, tags={})\n",
-            report.store.display(),
-            report.to_version,
-            report.runs,
-            report.tags
-        )
-    }
-}
-
 pub fn runs(runs: &[Run]) -> String {
     let mut text = String::new();
     for run in runs {
@@ -649,7 +594,7 @@ fn group_line(observation: &str, group: &GroupSummary) -> String {
     format!("{}\n", parts.join("\t"))
 }
 
-/// The most texts the text output shows in a group (ADR j3at); `--json` has all of them.
+/// The most texts the text output shows in a group; `--json` has all of them.
 const TEXTS_SHOWN: usize = 10;
 
 /// A group's counted texts for people: `values="fault":3,"exited":1`, each text quoted as in JSON,

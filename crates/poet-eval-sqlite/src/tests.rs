@@ -146,24 +146,6 @@ mod suite {
     }
 
     #[test]
-    fn a_failed_schema_upgrade_is_rolled_back() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("rollback.db");
-        let conn = Connection::open(&path).unwrap();
-        conn.execute_batch("CREATE TABLE runs (id INTEGER PRIMARY KEY); PRAGMA user_version=1;")
-            .unwrap();
-        drop(conn);
-        assert!(SqliteStore::open(&path).is_err());
-        let conn = Connection::open(&path).unwrap();
-        assert_eq!(
-            conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
-                .unwrap(),
-            1
-        );
-        assert!(conn.prepare("SELECT id FROM reserved_batches").is_err());
-    }
-
-    #[test]
     fn two_writers_cannot_claim_the_same_batch_even_before_recording() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("reserve.db");
@@ -181,39 +163,40 @@ mod suite {
     }
 
     #[test]
-    fn a_store_of_version_1_is_upgraded_and_keeps_its_runs() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("upgrade-test.db");
-        {
-            let conn = Connection::open(&path).unwrap();
-            conn.execute_batch(
-                "CREATE TABLE runs (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT, measurement TEXT NOT NULL, grp TEXT,
-                    recorded_at_ms INTEGER NOT NULL, conditions TEXT NOT NULL,
-                    observations TEXT NOT NULL, raw TEXT);
-                 INSERT INTO runs (measurement, grp, recorded_at_ms, conditions, observations)
-                 VALUES ('m', 'g', 1, '{}', '[{\"name\":\"x\",\"kind\":\"flag\",\"value\":true}]');",
-            )
-            .unwrap();
-            conn.pragma_update(None, "user_version", 1).unwrap();
+    fn pre_v3_stores_are_refused_without_modification() {
+        for version in [1i64, 2i64] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(format!("legacy-v{version}.db"));
+            {
+                let conn = Connection::open(&path).unwrap();
+                conn.execute_batch(
+                    "CREATE TABLE runs (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT, measurement TEXT NOT NULL, grp TEXT,
+                        recorded_at_ms INTEGER NOT NULL, conditions TEXT NOT NULL,
+                        observations TEXT NOT NULL, raw TEXT);
+                     INSERT INTO runs (measurement, grp, recorded_at_ms, conditions, observations)
+                     VALUES ('m', 'g', 1, '{}', '[{\"name\":\"x\",\"kind\":\"flag\",\"value\":true}]');",
+                )
+                .unwrap();
+                conn.pragma_update(None, "user_version", version).unwrap();
+            }
+            let before = std::fs::read(&path).unwrap();
+            assert!(matches!(
+                SqliteStore::inspect(&path),
+                Err(StoreError::UnsupportedSchema {
+                    found,
+                    supported: SCHEMA_VERSION,
+                }) if found == version
+            ));
+            assert!(matches!(
+                SqliteStore::open(&path),
+                Err(StoreError::UnsupportedSchema {
+                    found,
+                    supported: SCHEMA_VERSION,
+                }) if found == version
+            ));
+            assert_eq!(before, std::fs::read(&path).unwrap());
         }
-        let before = std::fs::read(&path).unwrap();
-        assert!(matches!(
-            SqliteStore::inspect(&path),
-            Err(StoreError::UnsupportedSchema {
-                found: 1,
-                supported: 3
-            })
-        ));
-        assert_eq!(before, std::fs::read(&path).unwrap());
-        let mut store = SqliteStore::open(&path).unwrap();
-        assert_eq!(store.list(&Filter::default()).unwrap().len(), 1);
-        assert_eq!(store.tag(&[RunId(1)], "kept").unwrap(), 1);
-        let version: i64 = store
-            .conn
-            .query_row("PRAGMA user_version", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(version, SCHEMA_VERSION);
     }
 
     #[test]
@@ -328,115 +311,58 @@ mod suite {
     }
 
     #[test]
-    fn schema_v2_missing_reserved_batches_is_upgraded_on_open() {
+    fn schema_v3_stores_raw_tags_batches_and_conditions_across_reopen() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("missing-reserved.db");
-        {
-            let conn = Connection::open(&path).unwrap();
-            conn.execute_batch(
-                "CREATE TABLE runs (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT, measurement TEXT NOT NULL, grp TEXT,
-                    recorded_at_ms INTEGER NOT NULL, conditions TEXT NOT NULL,
-                    observations TEXT NOT NULL, raw TEXT);
-                 CREATE TABLE tags (
-                    run_id INTEGER NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
-                    tag TEXT NOT NULL, PRIMARY KEY (run_id, tag));
-                 PRAGMA user_version = 2;",
-            )
-            .unwrap();
-        }
-        let mut store = SqliteStore::open(&path).unwrap();
-        let candidate = poet_eval::workflow::new_batch(100, 1);
-        assert!(store.reserve_batch(100, &candidate).is_ok());
-    }
+        let path = dir.path().join("schema-v3.db");
+        let (id1, id2, id3) = {
+            let mut store = SqliteStore::open(&path).unwrap();
+            let mut r1 = poet_eval_testkit::number_run("bench", Some("a"), 12.5);
+            r1.recorded_at_ms = 1000;
+            r1.conditions.insert("batch".into(), "b1".into());
+            r1.conditions.insert("env".into(), "prod".into());
+            r1.observations.push(poet_eval::domain::Observation {
+                name: "completed".into(),
+                value: poet_eval::domain::Value::Flag(true),
+            });
+            r1.raw = Some("{\"raw\":\"keep-me\"}".into());
+            let id1 = store.insert(r1).unwrap();
 
-    #[test]
-    fn v2_to_v3_migration_preserves_ids_sequence_raw_tags_batches_and_creates_0o600_backup() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("legacy-v2.db");
-        {
-            let conn = Connection::open(&path).unwrap();
-            conn.execute_batch(
-                "CREATE TABLE reserved_batches (id TEXT PRIMARY KEY NOT NULL);
-                 CREATE TABLE runs (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT, measurement TEXT NOT NULL, grp TEXT,
-                    recorded_at_ms INTEGER NOT NULL, conditions TEXT NOT NULL,
-                    observations TEXT NOT NULL, raw TEXT);
-                 CREATE TABLE tags (
-                    run_id INTEGER NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
-                    tag TEXT NOT NULL, PRIMARY KEY (run_id, tag));
-                 INSERT INTO reserved_batches (id) VALUES ('b-reserved');
-                 INSERT INTO runs (id, measurement, grp, recorded_at_ms, conditions, observations, raw) VALUES
-                   (10, 'bench', 'a', 1000, '{\"batch\":\"b1\",\"env\":\"prod\"}',
-                    '[{\"name\":\"wall_time\",\"kind\":\"number\",\"value\":12.5,\"unit\":\"ms\",\"better\":\"lower\"},{\"name\":\"completed\",\"kind\":\"flag\",\"value\":true}]',
-                    '{\"raw\":\"keep-me\"}'),
-                   (15, 'bench', 'b', 2000, '{\"batch\":\"b1\",\"env\":\"prod\"}',
-                    '[{\"name\":\"wall_time\",\"kind\":\"number\",\"value\":99.0,\"unit\":\"ms\",\"better\":\"lower\"},{\"name\":\"completed\",\"kind\":\"flag\",\"value\":false}]',
-                    NULL),
-                   (22, 'bench', 'a', 3000, '{\"batch\":\"b2\",\"env\":\"dev\"}',
-                    '[{\"name\":\"wall_time\",\"kind\":\"number\",\"value\":11.0,\"unit\":\"ms\",\"better\":\"lower\"}]',
-                    NULL);
-                 INSERT INTO tags (run_id, tag) VALUES (10, 'baseline'), (15, 'flaky');
-                 UPDATE sqlite_sequence SET seq = 42 WHERE name = 'runs';
-                 PRAGMA user_version = 2;",
-            )
-            .unwrap();
-        }
+            let mut r2 = poet_eval_testkit::number_run("bench", Some("b"), 99.0);
+            r2.recorded_at_ms = 2000;
+            r2.conditions.insert("batch".into(), "b1".into());
+            r2.conditions.insert("env".into(), "prod".into());
+            r2.observations.push(poet_eval::domain::Observation {
+                name: "completed".into(),
+                value: poet_eval::domain::Value::Flag(false),
+            });
+            let id2 = store.insert(r2).unwrap();
 
-        // inspect() refuses unmigrated v2 cleanly and hints `poet-eval migrate`.
-        let err = SqliteStore::inspect(&path).err().unwrap();
-        assert!(matches!(
-            err,
-            StoreError::UnsupportedSchema {
-                found: 2,
-                supported: 3
-            }
-        ));
-        assert!(err.to_string().contains("poet-eval migrate"), "{err}");
+            let mut r3 = poet_eval_testkit::number_run("bench", Some("a"), 11.0);
+            r3.recorded_at_ms = 3000;
+            r3.conditions.insert("batch".into(), "b2".into());
+            r3.conditions.insert("env".into(), "dev".into());
+            let id3 = store.insert(r3).unwrap();
 
-        // Preview does not mutate the v2 store.
-        let before = std::fs::read(&path).unwrap();
-        let preview = SqliteStore::inspect_migration(&path).unwrap();
-        assert!(preview.needs_migration);
-        assert_eq!((preview.from_version, preview.to_version), (2, 3));
-        assert_eq!((preview.runs, preview.tags, preview.raw_rows), (3, 2, 1));
-        assert_eq!(before, std::fs::read(&path).unwrap());
+            store.tag(&[id1], "baseline").unwrap();
+            store.tag(&[id2], "flaky").unwrap();
+            (id1, id2, id3)
+        };
 
-        // Migrate explicitly and check backup permissions and post-migration parity.
-        let report = SqliteStore::migrate(&path, None).unwrap();
-        assert!(report.migrated);
-        assert_eq!((report.from_version, report.to_version), (2, 3));
-        assert_eq!(
-            (
-                report.runs,
-                report.tags,
-                report.condition_sets,
-                report.batches,
-                report.raw_rows
-            ),
-            (3, 2, 2, 2, 1)
-        );
-        let backup = report.backup.as_ref().expect("backup path created");
-        assert!(backup.is_file());
-        #[cfg(unix)]
-        assert_eq!(mode(backup), 0o600);
-
-        // Verify exact IDs, raw payload, tags, batches, and sqlite_sequence preservation.
         let reader = SqliteStore::inspect(&path).unwrap();
         let runs = reader.list(&Filter::default()).unwrap();
-        let ids: Vec<i64> = runs.iter().map(|r| r.id.0).collect();
-        assert_eq!(ids, [10, 15, 22]);
+        let ids: Vec<RunId> = runs.iter().map(|r| r.id).collect();
+        assert_eq!(ids, [id1, id2, id3]);
         assert_eq!(
-            reader.get(RunId(10)).unwrap().data.raw.as_deref(),
+            reader.get(id1).unwrap().data.raw.as_deref(),
             Some("{\"raw\":\"keep-me\"}")
         );
-        assert_eq!(reader.get(RunId(15)).unwrap().data.raw, None);
+        assert_eq!(reader.get(id2).unwrap().data.raw, None);
         assert_eq!(
-            reader.tags_of(RunId(10)).unwrap(),
+            reader.tags_of(id1).unwrap(),
             BTreeSet::from(["baseline".to_string()])
         );
         assert_eq!(
-            reader.tags_of(RunId(15)).unwrap(),
+            reader.tags_of(id2).unwrap(),
             BTreeSet::from(["flaky".to_string()])
         );
         assert_eq!(reader.batch_counts("b1").unwrap(), (1, 1));
@@ -451,62 +377,6 @@ mod suite {
                 .as_deref(),
             Some("b2")
         );
-        drop(reader);
-
-        // New insert must allocate id > 42 (preserved sqlite_sequence).
-        let mut store = SqliteStore::open(&path).unwrap();
-        let next_id = store
-            .insert(poet_eval_testkit::number_run("bench", Some("a"), 5.0))
-            .unwrap();
-        assert!(
-            next_id.0 > 42,
-            "expected id > 42 from preserved sqlite_sequence, got {}",
-            next_id.0
-        );
-
-        // Re-running migrate on an up-to-date v3 store is a no-op.
-        drop(store);
-        let noop = SqliteStore::migrate(&path, None).unwrap();
-        assert!(!noop.migrated);
-        assert!(noop.backup.is_none());
-    }
-
-    #[test]
-    fn v2_to_v3_migration_rolls_back_atomically_on_corrupt_row() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("corrupt-v2.db");
-        {
-            let conn = Connection::open(&path).unwrap();
-            conn.execute_batch(
-                "CREATE TABLE runs (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT, measurement TEXT NOT NULL, grp TEXT,
-                    recorded_at_ms INTEGER NOT NULL, conditions TEXT NOT NULL,
-                    observations TEXT NOT NULL, raw TEXT);
-                 CREATE TABLE tags (
-                    run_id INTEGER NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
-                    tag TEXT NOT NULL, PRIMARY KEY (run_id, tag));
-                 INSERT INTO runs (id, measurement, grp, recorded_at_ms, conditions, observations) VALUES
-                   (1, 'm', 'a', 100, '{\"batch\":\"b1\"}', '[{\"name\":\"x\",\"kind\":\"flag\",\"value\":true}]'),
-                   (2, 'm', 'a', 200, '{corrupt', '[{\"name\":\"x\",\"kind\":\"flag\",\"value\":true}]');
-                 PRAGMA user_version = 2;",
-            )
-            .unwrap();
-        }
-        assert!(matches!(
-            SqliteStore::open(&path),
-            Err(StoreError::CorruptData(_))
-        ));
-        // Database must remain completely untouched at v2 with both original rows.
-        let conn = Connection::open(&path).unwrap();
-        let ver: i64 = conn
-            .query_row("PRAGMA user_version", [], |r| r.get(0))
-            .unwrap();
-        let count: i64 = conn
-            .query_row("SELECT count(*) FROM runs", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(ver, 2);
-        assert_eq!(count, 2);
-        assert!(conn.prepare("SELECT id FROM condition_sets").is_err());
     }
 
     #[test]

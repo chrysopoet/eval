@@ -354,7 +354,7 @@ fn spec_errors_have_their_own_codes_and_exit_2() {
         stderr(&large)
     );
 
-    // The string form of http was removed; the error names the table form (ADR 23x5).
+    // The string form of http is rejected; `[http]` must be a table.
     let string_form = dir.join("string-http.toml");
     std::fs::write(
         &string_form,

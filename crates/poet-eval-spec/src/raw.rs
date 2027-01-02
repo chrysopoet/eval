@@ -1,14 +1,8 @@
 //! Raw TOML deserialization types for measurement specs.
-//!
-//! `[http]` is deserialized directly via a custom visitor rather than through an intermediate
-//! `toml::Value` so TOML line/column spans and exact field errors are preserved while still
-//! rejecting the legacy `http = "https://..."` string form with a clear upgrade message.
 
 use std::collections::BTreeMap;
-use std::fmt;
 
-use serde::de::{self, MapAccess, Visitor};
-use serde::{Deserialize, Deserializer};
+use serde::Deserialize;
 use serde_json::Value as Json;
 
 use crate::{Lifetime, Method, Output};
@@ -25,7 +19,7 @@ pub(crate) struct Raw {
     #[serde(default)]
     pub(crate) warmup: u32,
     pub(crate) group: Option<String>,
-    pub(crate) http: Option<RawHttpField>,
+    pub(crate) http: Option<RawHttp>,
     pub(crate) service: Option<RawService>,
     #[serde(default)]
     pub(crate) prediction: Vec<RawPrediction>,
@@ -51,54 +45,6 @@ pub(crate) struct Raw {
     pub(crate) conditions_from: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub(crate) digests: BTreeMap<String, String>,
-}
-
-/// Accepts either the `[http]` table (deserialized directly to preserve TOML spans) or the
-/// retired `http = "http://..."` string form (so validation can emit the migration message).
-pub(crate) enum RawHttpField {
-    Table(RawHttp),
-    LegacyString(String),
-}
-
-impl<'de> Deserialize<'de> for RawHttpField {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        struct HttpFieldVisitor;
-
-        impl<'de> Visitor<'de> for HttpFieldVisitor {
-            type Value = RawHttpField;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("an [http] table")
-            }
-
-            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(RawHttpField::LegacyString(value.to_string()))
-            }
-
-            fn visit_string<E>(self, value: String) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(RawHttpField::LegacyString(value))
-            }
-
-            fn visit_map<A>(self, map: A) -> Result<Self::Value, A::Error>
-            where
-                A: MapAccess<'de>,
-            {
-                RawHttp::deserialize(de::value::MapAccessDeserializer::new(map))
-                    .map(RawHttpField::Table)
-            }
-        }
-
-        deserializer.deserialize_any(HttpFieldVisitor)
-    }
 }
 
 #[derive(Deserialize)]

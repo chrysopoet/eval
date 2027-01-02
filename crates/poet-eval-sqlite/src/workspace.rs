@@ -1,9 +1,9 @@
 //! Where the store of a project is: in poet-eval's folder of the project's workspace, which
-//! poet-workspace gives (ADR tgwx).
+//! poet-workspace provides.
 
 use std::path::{Path, PathBuf};
 
-use poet_workspace::{Directories, Product, Registry, Workroom};
+use poet_workspace::{Directories, Product, Registry, Workspaces};
 
 /// poet-eval's folder in a workspace folder.
 pub const PRODUCT: &str = "poet-eval";
@@ -24,13 +24,13 @@ pub struct WorkspaceStore<H> {
 /// Finds the workspace that `dir` belongs to, holds it for poet-eval, and gives its store file.
 /// `poet_workspace::Error::NoWorkspace` when `dir` belongs to none.
 pub fn locate_store<R: Registry, D: Directories>(
-    room: &Workroom<R, D>,
+    workspaces: &Workspaces<R, D>,
     dir: &Path,
 ) -> Result<WorkspaceStore<R::Hold>, poet_workspace::Error> {
     // Keep an unregistered lookup free of side effects, then resolve again under the lock.
-    room.locate(dir)?;
+    workspaces.locate(dir)?;
     let product = Product::parse(PRODUCT)?;
-    let opened = room.open(dir, &product)?;
+    let opened = workspaces.open(dir, &product)?;
     Ok(WorkspaceStore {
         file: opened.data_dir.join(FILE_NAME),
         hold: opened.hold,
@@ -41,11 +41,11 @@ pub fn locate_store<R: Registry, D: Directories>(
 /// database files. Returns `Ok(Ok(store))` when the store file exists, or `Ok(Err(expected_path))`
 /// when the workspace exists but has no store file yet.
 pub fn locate_existing_store<R: Registry, D: Directories>(
-    room: &Workroom<R, D>,
+    workspaces: &Workspaces<R, D>,
     dir: &Path,
 ) -> Result<Result<WorkspaceStore<R::Hold>, PathBuf>, poet_workspace::Error> {
-    let workspace = room.locate(dir)?;
-    let expected = room
+    let workspace = workspaces.locate(dir)?;
+    let expected = workspaces
         .show(workspace.name.as_str())?
         .folder
         .join(PRODUCT)
@@ -54,7 +54,7 @@ pub fn locate_existing_store<R: Registry, D: Directories>(
         return Ok(Err(expected));
     }
     let product = Product::parse(PRODUCT)?;
-    match room.hold(&workspace.name, &product) {
+    match workspaces.hold(&workspace.name, &product) {
         Ok(hold) => {
             if expected.is_file() {
                 Ok(Ok(WorkspaceStore {
@@ -67,8 +67,8 @@ pub fn locate_existing_store<R: Registry, D: Directories>(
         }
         Err(poet_workspace::Error::NoSuchWorkspace(_)) => {
             // The workspace was renamed concurrently between locate and hold; retry once.
-            let workspace = room.locate(dir)?;
-            let expected = room
+            let workspace = workspaces.locate(dir)?;
+            let expected = workspaces
                 .show(workspace.name.as_str())?
                 .folder
                 .join(PRODUCT)
@@ -76,7 +76,7 @@ pub fn locate_existing_store<R: Registry, D: Directories>(
             if !expected.is_file() {
                 return Ok(Err(expected));
             }
-            let hold = room.hold(&workspace.name, &product)?;
+            let hold = workspaces.hold(&workspace.name, &product)?;
             Ok(Ok(WorkspaceStore {
                 file: expected,
                 hold,
@@ -101,15 +101,16 @@ mod tests {
             real_home: base.join("home"),
             working_dir: base.join("home/project/src"),
         };
-        let room = poet_workspace_fs::workroom(&place);
+        let workspaces = poet_workspace_fs::workspaces(&place);
         assert_eq!(
-            locate_store(&room, &place.working_dir).map(|s| s.file),
+            locate_store(&workspaces, &place.working_dir).map(|s| s.file),
             Err(poet_workspace::Error::NoWorkspace)
         );
-        room.create("anvil", &base.join("home/project"), false)
+        workspaces
+            .create("anvil", &base.join("home/project"), false)
             .unwrap();
         // Existing-only lookup has no side effects before a database file is created.
-        let missing = locate_existing_store(&room, &place.working_dir)
+        let missing = locate_existing_store(&workspaces, &place.working_dir)
             .unwrap()
             .unwrap_err();
         assert_eq!(
@@ -118,28 +119,28 @@ mod tests {
         );
         assert!(!missing.parent().unwrap().exists());
 
-        let store = locate_store(&room, &place.working_dir).unwrap();
+        let store = locate_store(&workspaces, &place.working_dir).unwrap();
         assert_eq!(
             store.file,
             base.join("home/.chrysopoet/workspaces/anvil/poet-eval/poet-eval.db")
         );
         assert!(store.file.parent().unwrap().is_dir());
         assert!(matches!(
-            room.delete("anvil"),
+            workspaces.delete("anvil"),
             Err(poet_workspace::Error::InUse { .. })
         ));
         // Once the file exists, locate_existing_store acquires a hold and returns it.
         fs::write(&store.file, b"").unwrap();
         drop(store);
-        let existing = locate_existing_store(&room, &place.working_dir)
+        let existing = locate_existing_store(&workspaces, &place.working_dir)
             .unwrap()
             .unwrap();
         assert_eq!(existing.file, missing);
         assert!(matches!(
-            room.delete("anvil"),
+            workspaces.delete("anvil"),
             Err(poet_workspace::Error::InUse { .. })
         ));
         drop(existing);
-        room.delete("anvil").unwrap();
+        workspaces.delete("anvil").unwrap();
     }
 }

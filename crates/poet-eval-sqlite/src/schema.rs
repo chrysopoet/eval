@@ -65,14 +65,6 @@ pub(crate) const SCHEMA_V3: &str = "
     CREATE INDEX IF NOT EXISTS batches_by_measurement_last ON batches (measurement, last_ms DESC, last_run_id DESC);
 ";
 
-pub(crate) const V3_INDEXES: &str = "
-    CREATE INDEX IF NOT EXISTS runs_by_measurement ON runs (measurement, grp, id);
-    CREATE INDEX IF NOT EXISTS runs_by_measurement_id ON runs (measurement, id);
-    CREATE INDEX IF NOT EXISTS runs_by_batch ON runs (batch_id, id) WHERE batch_id IS NOT NULL;
-    CREATE INDEX IF NOT EXISTS runs_by_condition_set ON runs (condition_set_id, id);
-    CREATE INDEX IF NOT EXISTS batches_by_measurement_last ON batches (measurement, last_ms DESC, last_run_id DESC);
-";
-
 /// Verify that all required v3 tables, columns, and indexes exist.
 pub(crate) fn has_required_schema(conn: &Connection) -> Result<bool, StoreError> {
     for sql in [
@@ -106,15 +98,6 @@ pub(crate) fn has_required_schema(conn: &Connection) -> Result<bool, StoreError>
         )
         .map_err(classify_sqlite_error)?;
     Ok(indexes == 5)
-}
-
-pub(crate) fn table_exists(conn: &Connection, name: &str) -> Result<bool, StoreError> {
-    conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
-        [name],
-        |row| row.get(0),
-    )
-    .map_err(classify_sqlite_error)
 }
 
 /// Intern canonical `conditions` into `condition_sets` and populate `condition_entries` on insert.

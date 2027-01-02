@@ -10,20 +10,20 @@ check = "test crates/poet-eval-sqlite/src/tests.rs::derived_condition_entries_an
 
 [[claim]]
 id = "c2"
-text = "Upgrading a v1 or v2 store to v3 is transactional, preserves exact runs.id and sqlite_sequence values, verifies run/tag/batch parity before swapping tables, and rolls back cleanly on corrupt rows."
-check = "test crates/poet-eval-sqlite/src/tests.rs::v2_to_v3_migration_preserves_ids_sequence_raw_tags_batches_and_creates_0o600_backup"
+text = "New stores initialize directly at schema v3 with full run/raw/tag/batch/condition persistence, while any store with a different user_version (including pre-v3 files) is refused without modifying the file."
+check = "test crates/poet-eval-sqlite/src/tests.rs::pre_v3_stores_are_refused_without_modification"
 
 [[claim]]
 id = "c3"
-text = "poet-eval migrate previews and executes explicit upgrades with a 0o600 WAL-safe VACUUM INTO backup snapshot before mutating the store, while read-only commands fail with store_schema_unsupported and an actionable migration hint."
-check = "test crates/poet-eval-cli/tests/store.rs::migrate_previews_and_upgrades_v2_store_with_0o600_backup_and_recovery_hint"
+text = "CLI read and write commands refuse non-v3 stores with store_schema_unsupported and an actionable recovery hint while leaving the store file untouched."
+check = "test crates/poet-eval-cli/tests/store.rs::pre_v3_store_is_refused_with_store_schema_unsupported"
 
 [[claim]]
 id = "c4"
 text = "EXPLAIN QUERY PLAN confirms index-backed measurement/group/batch/condition_entries lookups, O(1) batches table reads, and zero run_raw reads during scans."
 check = "test crates/poet-eval-sqlite/src/tests.rs::explain_query_plan_confirms_v3_indexes_condition_entries_batches_and_no_raw_reads"
 +++
-# SQLite schema v3 layout and transactional v2-to-v3 migration
+# SQLite schema v3 layout
 
 ## Current State
 
@@ -38,7 +38,7 @@ Schema version 3 (`PRAGMA user_version = 3`) organizes `poet-eval-sqlite` into s
 
 Both `condition_entries` and `batches` are pure derived tables that `SqliteStore::rebuild_derived_tables` can reconstruct deterministically from `runs` and `condition_sets`.
 
-Existing v1/v2 stores are upgraded explicitly via `poet-eval migrate [--dry-run] [--backup PATH]` (or programmatically via `SqliteStore::migrate` / `SqliteStore::open`). Before mutating the store, `migrate` creates a WAL-safe `0o600` backup snapshot using `VACUUM INTO` inside a private `0o700` staging directory and atomically links it into place, runs the single-transaction table rebuild + parity check + `sqlite_sequence` preservation, and compacts the file with `VACUUM` + `PRAGMA wal_checkpoint(TRUNCATE)`. Read-only `SqliteStore::inspect` refuses pre-v3 stores with `StoreError::UnsupportedSchema` (`store_schema_unsupported`) and a recovery hint pointing to `poet-eval migrate --dry-run` and `poet-eval migrate`.
+New store files (`PRAGMA user_version = 0`) initialize directly at schema v3 on `SqliteStore::open`. Both `SqliteStore::open` and `SqliteStore::inspect` refuse any existing store whose `user_version` differs from 3 with `StoreError::UnsupportedSchema` (`store_schema_unsupported`) before opening a write transaction or modifying the file.
 
 ## Rationale & Trade-offs
 
@@ -51,11 +51,10 @@ Post-v2 benchmarks (`crates/poet-eval-sqlite/measurements/memory/schema_v3.toml`
 
 **Rejected alternatives:**
 - *Keeping JSON extraction indexes on v2:* could not index arbitrary `--condition key=value` keys without full candidate scans, and still scanned overflow pages when `raw` sat inline in `runs`.
-- *Online backup via `rusqlite` `backup` feature:* avoided adding a new feature flag by using SQLite's built-in `VACUUM INTO`, which produces a compact, WAL-consistent single-file snapshot with zero extra dependencies.
-- *Silent migration inside `inspect()`:* rejected because read-only commands must never mutate store files or surprise concurrent readers.
+- *Retaining permanent in-place v1/v2 migration code and a `migrate` subcommand:* removed in `v0.3.0` to avoid carrying ~1,000 lines of schema-upgrade and backup machinery for retired pre-v3 formats; pre-v3 files fail fast and cleanly without mutation.
 
 ## Verification
 
-- `c1`, `c2`: `cargo test --offline -p poet-eval-sqlite` — `v2_to_v3_migration_preserves_ids_sequence_raw_tags_batches_and_creates_0o600_backup`, `v2_to_v3_migration_rolls_back_atomically_on_corrupt_row`, `derived_condition_entries_and_batches_match_full_rebuild_property`, `the_sqlite_store_passes_the_store_contract`.
-- `c3`: `cargo test --offline -p poet-eval-cli --test store migrate_previews_and_upgrades_v2_store_with_0o600_backup_and_recovery_hint` and `the_schema_document_matches_its_snapshot`.
+- `c1`, `c2`: `cargo test --offline -p poet-eval-sqlite` — `derived_condition_entries_and_batches_match_full_rebuild_property`, `pre_v3_stores_are_refused_without_modification`, `schema_v3_stores_raw_tags_batches_and_conditions_across_reopen`, `the_sqlite_store_passes_the_store_contract`.
+- `c3`: `cargo test --offline -p poet-eval-cli --test store pre_v3_store_is_refused_with_store_schema_unsupported` and `the_schema_document_matches_its_snapshot`.
 - `c4`: `cargo test --offline -p poet-eval-sqlite explain_query_plan_confirms_v3_indexes_condition_entries_batches_and_no_raw_reads` and `crates/poet-eval-sqlite/measurements/memory/schema_v3.toml` batches `20261230T163548-1bd1` (v2) vs `20261230T164515-15f6` (v3).

@@ -261,7 +261,7 @@
             },
             {
               "additionalProperties": false,
-              "description": "For a text observation (ADR j3at): how many runs gave a text, and every distinct text with the runs that gave it, the largest count first, then by text.",
+              "description": "For a text observation: how many runs gave a text, and every distinct text with the count of runs that gave it, sorted by largest count first, then by text.",
               "properties": {
                 "total": {
                   "type": "integer"
@@ -309,7 +309,7 @@
     },
     "job": {
       "additionalProperties": false,
-      "description": "A job of `spec run --background` (ADR yufv).",
+      "description": "A background job started by `spec run --background`.",
       "properties": {
         "batch": {
           "anyOf": [
@@ -561,7 +561,7 @@
           "type": "integer"
         },
         "tags": {
-          "description": "The run's tags (ADR yufv), in order. Always present in list and show.",
+          "description": "The run's tags, sorted. Always present in list and show.",
           "items": {
             "type": "string"
           },
@@ -833,7 +833,7 @@
                     "type": "null"
                   },
                   {
-                    "description": "The untimed step after each run (ADR yufv); arguments after index 0 are shown as <redacted>.",
+                    "description": "The untimed step after each run; arguments after index 0 are shown as <redacted>.",
                     "items": {
                       "type": "string"
                     },
@@ -906,7 +906,7 @@
                     "type": "null"
                   },
                   {
-                    "description": "The untimed step before each run (ADR yufv); arguments after index 0 are shown as <redacted>.",
+                    "description": "The untimed step before each run; arguments after index 0 are shown as <redacted>.",
                     "items": {
                       "type": "string"
                     },
@@ -1003,7 +1003,7 @@
           "type": "string"
         },
         "output": {
-          "description": "What the command prints: one run (one), one run per line (lines), or discarded output with only runner measurements recorded (none) (ADR dz8c).",
+          "description": "What the command prints: one run (one), one run per line (lines), or discarded output with only runner measurements recorded (none).",
           "enum": [
             "one",
             "lines",
@@ -1039,7 +1039,7 @@
       "additionalProperties": false,
       "properties": {
         "batch": {
-          "description": "The batch of these runs (ADR yufv), the condition batch of each; --batch selects them.",
+          "description": "The batch of these runs, recorded as the condition `batch` on each run; `--batch` selects them.",
           "type": "string"
         },
         "completed": {
@@ -1515,82 +1515,6 @@
       "prompt": null,
       "writes": false
     },
-    "migrate": {
-      "arguments": [
-        {
-          "conflicts": [],
-          "flag": "--dry-run",
-          "help": "Preview the migration without modifying the store or creating a backup",
-          "id": "dry_run",
-          "repeatable": false,
-          "required": false,
-          "type": "boolean"
-        },
-        {
-          "conflicts": [
-            "dry_run"
-          ],
-          "flag": "--backup",
-          "help": "Path for the 0o600 pre-migration backup snapshot (defaults to `<db>.v<from>.bak`)",
-          "id": "backup",
-          "repeatable": false,
-          "required": false,
-          "type": "path"
-        },
-        {
-          "conflicts": [],
-          "flag": "--db",
-          "help": "The store file. By default: ~/.chrysopoet/workspaces/<workspace>/poet-eval/poet-eval.db, for the workspace this directory belongs to. Create a workspace with `poet-workspace init`",
-          "id": "db",
-          "repeatable": false,
-          "required": false,
-          "type": "path"
-        },
-        {
-          "conflicts": [],
-          "flag": "--json",
-          "help": "Print the result, or the error, as JSON",
-          "id": "json",
-          "repeatable": false,
-          "required": false,
-          "type": "boolean"
-        },
-        {
-          "conflicts": [],
-          "flag": "--non-interactive",
-          "help": "Refuse any operation requiring terminal confirmation unless --yes was supplied",
-          "id": "non_interactive",
-          "repeatable": false,
-          "required": false,
-          "type": "boolean"
-        },
-        {
-          "conflicts": [],
-          "flag": "--max-scan-rows",
-          "help": "Maximum candidate rows a read command may scan before refusing (0 for unlimited)",
-          "id": "max_scan_rows",
-          "repeatable": false,
-          "required": false,
-          "type": "integer"
-        },
-        {
-          "conflicts": [],
-          "flag": "--max-memory",
-          "help": "Maximum approximate memory a read command may retain, such as 256MiB or 64KiB (0 for unlimited)",
-          "id": "max_memory",
-          "repeatable": false,
-          "required": false,
-          "type": "string"
-        }
-      ],
-      "constraints": [],
-      "effect": "Upgrade an older store file transactionally to the current SQLite schema with a 0o600 backup",
-      "outputs": [
-        "migrate"
-      ],
-      "prompt": null,
-      "writes": true
-    },
     "quick": {
       "arguments": [
         {
@@ -1790,6 +1714,15 @@
         },
         {
           "conflicts": [],
+          "flag": "--group",
+          "help": "Only runs in this group",
+          "id": "group",
+          "repeatable": false,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
           "flag": "--selection",
           "help": "Include resolved filters and per-group evidence counts in the result",
           "id": "selection",
@@ -1804,15 +1737,6 @@
           "id": "measurement",
           "repeatable": false,
           "required": true,
-          "type": "string"
-        },
-        {
-          "conflicts": [],
-          "flag": "--group",
-          "help": "Only runs in this group",
-          "id": "group",
-          "repeatable": false,
-          "required": false,
           "type": "string"
         },
         {
@@ -2520,6 +2444,15 @@
         },
         {
           "conflicts": [],
+          "flag": "--group",
+          "help": "Only runs in this group. Can be repeated",
+          "id": "groups",
+          "repeatable": true,
+          "required": false,
+          "type": "string"
+        },
+        {
+          "conflicts": [],
           "flag": "--selection",
           "help": "Include resolved filters and per-group evidence counts in the result",
           "id": "selection",
@@ -2534,15 +2467,6 @@
           "id": "measurement",
           "repeatable": false,
           "required": true,
-          "type": "string"
-        },
-        {
-          "conflicts": [],
-          "flag": "--group",
-          "help": "Only runs in this group. Can be repeated",
-          "id": "groups",
-          "repeatable": true,
-          "required": false,
           "type": "string"
         },
         {
@@ -3246,7 +3170,7 @@
       "description": "A TOML file. `poet-eval spec run FILE` runs it over its grid; each run is recorded. Rules across fields are checked when the spec is read and are not in this schema: placeholders name grid parameters, batch, order and order_seed are neither a condition nor a grid parameter, a cell's name is used once and a condition of a cell is not a grid parameter, conditions_from and digests names are not conditions or grid parameters, a service of lifetime cell needs order cells, a grid parameter is not also a condition, the grid has at most 1000 cells, prediction names are unique and are neither an observation the runner records nor any prediction's `of`, `of` is a number this spec's runs record on this system, the units of a prediction and its `of` are the same or both memory units, and observe names are unique and are neither an observation the runner records nor a prediction's name (with copies, nor is NAME_median, NAME_max or NAME_sum of a number).",
       "properties": {
         "cell": {
-          "description": "Named variants (ADR yufv): each name is a value of the parameter `cell`, usable as {cell} and in the default group; with a grid, crossed with it. A cell may have its own command, env, prepare and conditions. Names are unique; a grid parameter named cell is not allowed with them.",
+          "description": "Named variants: each name is a value of the parameter `cell`, usable as {cell} and in the default group; with a grid, crossed with it. A cell may have its own command, env, prepare and conditions. Names are unique; a grid parameter named cell is not allowed with them.",
           "items": {
             "additionalProperties": false,
             "properties": {
@@ -3298,7 +3222,7 @@
           "type": "array"
         },
         "cleanup": {
-          "description": "A command run after every run, completed or not, and not timed (ADR yufv). Placeholders as in command. One that fails makes its run not completed.",
+          "description": "A command run after every run, completed or not, and not timed. Placeholders as in command. One that fails makes its run not completed.",
           "items": {
             "type": "string"
           },
@@ -3332,14 +3256,14 @@
             "minItems": 1,
             "type": "array"
           },
-          "description": "Conditions read once at the start (ADR yufv): each command's standard output, trimmed, is the value of the condition of its name. No placeholders. One that fails stops the spec with setup_failed.",
+          "description": "Conditions read once at the start: each command's standard output, trimmed, is the value of the condition of its name. No placeholders. One that fails stops the spec with setup_failed.",
           "propertyNames": {
             "pattern": "^[A-Za-z0-9_.-]{1,128}$"
           },
           "type": "object"
         },
         "copies": {
-          "description": "How many copies of the command each run starts at once, released together (ADR dz8c). One run is recorded for them, and copies is a condition of it. Not with a grid parameter named copies, a service, http or a prediction; copies is not also a condition.",
+          "description": "How many copies of the command each run starts at once, released together. One run is recorded for them, and copies is a condition of it. Not with a grid parameter named copies, a service, http or a prediction; copies is not also a condition.",
           "maximum": 64,
           "minimum": 1,
           "type": "integer"
@@ -3349,7 +3273,7 @@
             "minLength": 1,
             "type": "string"
           },
-          "description": "Files whose SHA-256 is read at the start (ADR yufv): the condition NAME_sha256 for each. A file that cannot be read stops the spec with setup_failed.",
+          "description": "Files whose SHA-256 is read at the start: the condition NAME_sha256 for each. A file that cannot be read stops the spec with setup_failed.",
           "propertyNames": {
             "pattern": "^[A-Za-z0-9_.-]{1,121}$"
           },
@@ -3359,7 +3283,7 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Variables given to the command, prepare and cleanup (ADR yufv). Values may hold placeholders. A cell's env wins.",
+          "description": "Variables given to the command, prepare and cleanup. Values may hold placeholders. A cell's env wins.",
           "propertyNames": {
             "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
           },
@@ -3381,7 +3305,7 @@
           "description": "The parameters. The runner runs every combination; at most 1000 cells.",
           "properties": {
             "copies": {
-              "description": "A grid parameter named copies sets the copies of each cell, as the spec's copies does (ADR dz8c).",
+              "description": "A grid parameter named copies sets the copies of each cell, as the spec's copies does.",
               "items": {
                 "maximum": 64,
                 "minimum": 1,
@@ -3439,7 +3363,7 @@
               ]
             }
           },
-          "description": "A request the runner sends after each command that passes, or, without a command, once the service is ready; its timings are recorded (ADR 23x5, ADR 23x5).",
+          "description": "A request the runner sends after each command that passes, or, without a command, once the service is ready; its timings are recorded.",
           "not": {
             "required": [
               "body",
@@ -3452,7 +3376,7 @@
               "type": "string"
             },
             "body_file": {
-              "description": "The path of a file whose bytes are the body, only with POST, relative to the folder the spec is run from. Placeholders as in command. Read when the request is sent, up to 64 MiB; a file that cannot be read, or is larger, fails the run. The path, not the contents, is recorded as the condition http_body_file (ADR 23x5). Not with body.",
+              "description": "The path of a file whose bytes are the body, only with POST, relative to the folder the spec is run from. Placeholders as in command. Read when the request is sent, up to 64 MiB; a file that cannot be read, or is larger, fails the run. The path, not the contents, is recorded as the condition http_body_file. Not with body.",
               "minLength": 1,
               "type": "string"
             },
@@ -3484,7 +3408,7 @@
           "type": "string"
         },
         "observe": {
-          "description": "Values read from the command's standard output, a JSON document of any shape (ADR dz8c). With them, the output is not read as a run. A run passes only when the command exits 0 in time, its output is JSON, every pointer finds a value of its entry's kind, and each entry with equals finds that value (ADR dz8c). Not without a command.",
+          "description": "Values read from the command's standard output, a JSON document of any shape. With them, the output is not read as a run. A run passes only when the command exits 0 in time, its output is JSON, every pointer finds a value of its entry's kind, and each entry with equals finds that value. Not without a command.",
           "items": {
             "additionalProperties": false,
             "allOf": [
@@ -3641,7 +3565,7 @@
           "type": "array"
         },
         "order": {
-          "description": "cells (default): every run of a cell, then the next. interleaved: round after round, each round every cell once. shuffled: as interleaved, each round in an order drawn from the seed (ADR yufv). Recorded as the condition order. Not interleaved or shuffled with a service of lifetime cell.",
+          "description": "cells (default): every run of a cell, then the next. interleaved: round after round, each round every cell once. shuffled: as interleaved, each round in an order drawn from the seed. Recorded as the condition order. Not interleaved or shuffled with a service of lifetime cell.",
           "enum": [
             "cells",
             "interleaved",
@@ -3649,7 +3573,7 @@
           ]
         },
         "output": {
-          "description": "What the command prints on standard output (ADR dz8c). none: it is not read but discarded; a run passes when the command exits 0 in time, and holds only what the runner records (wall_time, peak_memory, completed, and an http request's timings); not with [[observe]]. one (default): one run, or one JSON document for the [[observe]] entries. lines: JSON Lines, one such document on each non-empty line, each recorded as a run of its own as soon as it is read (with a service of lifetime cell, once the cell's service has stopped, so that each carries its peak memory), with the cell's group and conditions and the batch; recorded_at_ms is when the line was read unless the line gives its own. A line that is not valid JSON, or in which a pointer finds no value of its kind, is a run that did not pass, and the lines after it are still read. A command that exits other than 0, or runs past its time limit, adds one run that did not pass; the runs before it stay, also when it is interrupted. A prepare or cleanup that fails, and a command that prints no line, add one such run too. repeat and warmup count executions; warm-up lines are not recorded; prepare and cleanup run once per execution. No wall_time or peak_memory is recorded: they belong to the process, not to one run. At most 10000 lines per execution and 1048576 bytes per line; past either, the output stops being read and one run that did not pass names the limit. Not with copies, a service of lifetime run, http or a prediction. With a service of lifetime cell, one service serves the cell's lines, and its peak memory is recorded on each.",
+          "description": "What the command prints on standard output. none: it is not read but discarded; a run passes when the command exits 0 in time, and holds only what the runner records (wall_time, peak_memory, completed, and an http request's timings); not with [[observe]]. one (default): one run, or one JSON document for the [[observe]] entries. lines: JSON Lines, one such document on each non-empty line, each recorded as a run of its own as soon as it is read (with a service of lifetime cell, once the cell's service has stopped, so that each carries its peak memory), with the cell's group and conditions and the batch; recorded_at_ms is when the line was read unless the line gives its own. A line that is not valid JSON, or in which a pointer finds no value of its kind, is a run that did not pass, and the lines after it are still read. A command that exits other than 0, or runs past its time limit, adds one run that did not pass; the runs before it stay, also when it is interrupted. A prepare or cleanup that fails, and a command that prints no line, add one such run too. repeat and warmup count executions; warm-up lines are not recorded; prepare and cleanup run once per execution. No wall_time or peak_memory is recorded: they belong to the process, not to one run. At most 10000 lines per execution and 1048576 bytes per line; past either, the output stops being read and one run that did not pass names the limit. Not with copies, a service of lifetime run, http or a prediction. With a service of lifetime cell, one service serves the cell's lines, and its peak memory is recorded on each.",
           "enum": [
             "one",
             "lines",
@@ -3657,7 +3581,7 @@
           ]
         },
         "prediction": {
-          "description": "Predictors (ADR 23x5). Each runs before every run, prints JSON, and its number is recorded as a predicted observation against the run's value of `of`.",
+          "description": "Predictors. Each runs before every run, prints JSON, and its number is recorded as a predicted observation against the run's value of `of`.",
           "items": {
             "additionalProperties": false,
             "properties": {
@@ -3702,7 +3626,7 @@
           "type": "array"
         },
         "prepare": {
-          "description": "A command run before every run, warm-up runs included, and not timed (ADR yufv). Placeholders as in command. One that fails makes its run not pass.",
+          "description": "A command run before every run, warm-up runs included, and not timed. Placeholders as in command. One that fails makes its run not pass.",
           "items": {
             "type": "string"
           },
@@ -3721,7 +3645,7 @@
         },
         "service": {
           "additionalProperties": false,
-          "description": "A service the runner starts before the command and stops after it (ADR 23x5). It must stay in the foreground.",
+          "description": "A service the runner starts before the command and stops after it. It must stay in the foreground.",
           "properties": {
             "command": {
               "description": "The program and its arguments; no shell. Placeholders as in the spec's command.",
@@ -3757,7 +3681,7 @@
           "type": "object"
         },
         "setup": {
-          "description": "A command run once, before the first run, and not timed (ADR yufv). No placeholders. A setup that fails stops the spec with setup_failed.",
+          "description": "A command run once, before the first run, and not timed. No placeholders. A setup that fails stops the spec with setup_failed.",
           "items": {
             "pattern": "^([^{}]|\\{\\{|\\}\\})*$",
             "type": "string"
@@ -3823,7 +3747,7 @@
         "kind": "number",
         "name": "peak_memory",
         "os": null,
-        "recorded": "Whenever the command ran, without copies, when poet-proc gives the figure: the largest resident memory it used. On macOS the kernel's figure also covers the processes the command waited for (poet-proc ADR k6dh). Not with copies, since one process's memory does not stand for the copies, nor with output lines, since it does not stand for one run.",
+        "recorded": "Whenever the command ran, without copies, when poet-proc gives the figure: the largest resident memory it used. On macOS the kernel's figure also covers the processes the command waited for. Not with copies, since one process's memory does not stand for the copies, nor with output lines, since it does not stand for one run.",
         "unit": "MiB"
       },
       {
@@ -3832,7 +3756,7 @@
         "kind": "number",
         "name": "tree_peak_footprint",
         "os": "macos",
-        "recorded": "On macOS only, whenever the command ran, without copies, when poet-proc gives the figure: the largest, over samples taken every 5 ms while the command ran, of the physical footprint of the command's process and of every process below it by parent id. A lower bound of the tree's peak (poet-proc ADR k6dh; poet-eval ADR 23x5).",
+        "recorded": "On macOS only, whenever the command ran, without copies, when poet-proc gives the figure: the largest, over samples taken every 5 ms while the command ran, of the physical footprint of the command's process and of every process below it by parent id. A lower bound of the tree's peak.",
         "unit": "MiB"
       },
       {
@@ -3921,7 +3845,7 @@
   "outputs": {
     "compare": {
       "additionalProperties": false,
-      "description": "Numbers and predictions are compared by their medians and the Mann-Whitney rank test, two-sided, with the ranges of the groups as a second rule for groups too small for it (ADR j3at); flags by their counts, with Fisher's exact test, two-sided, which takes each run as independent (ADR dz8c). The fields of the other kind are null.",
+      "description": "Numbers and predictions are compared by their medians and the two-sided Mann-Whitney rank test, falling back to non-overlapping ranges for groups too small for the rank test; flags are compared by their counts using Fisher's two-sided exact test, treating each run as independent. Fields belonging to the other kind are null.",
       "properties": {
         "a": {
           "$ref": "#/$defs/group"
@@ -4001,7 +3925,7 @@
               ]
             },
             "tolerance_percent": {
-              "description": "--tolerance, with not_worse (ADR 2etn): the group may be worse than the other by at most this percent of the other's median. Null when not given.",
+              "description": "--tolerance, with not_worse: the group may be worse than the other by at most this percent of the other's median. Null when not given.",
               "exclusiveMinimum": 0,
               "type": [
                 "number",
@@ -4057,7 +3981,7 @@
     },
     "compare_paired": {
       "additionalProperties": false,
-      "description": "compare --pair-by KEY (ADR 3e7w): the runs of a and b with the same value of KEY are paired, and the differences of the pairs are tested by the signed-rank test, two-sided and exact. Numbers only. median_difference is b minus a. better is null when the difference is within the noise or the observation has no direction.",
+      "description": "Output of `compare --pair-by KEY`: runs of a and b with the same value of KEY are paired, and the paired differences are tested with the exact two-sided Wilcoxon signed-rank test. Numbers only. median_difference is b minus a. better is null when the difference is within the noise or the observation has no direction.",
       "properties": {
         "a": {
           "type": "string"
@@ -4111,7 +4035,7 @@
               ]
             },
             "tolerance_percent": {
-              "description": "--tolerance, with not_worse (ADR 2etn): the group may be worse than the other by at most this percent of the other's median. Null when not given.",
+              "description": "--tolerance, with not_worse: the group may be worse than the other by at most this percent of the other's median. Null when not given.",
               "exclusiveMinimum": 0,
               "type": [
                 "number",
@@ -4153,7 +4077,7 @@
     },
     "compare_paired_coverage": {
       "additionalProperties": false,
-      "description": "compare --pair-by KEY (ADR 3e7w): the runs of a and b with the same value of KEY are paired, and the differences of the pairs are tested by the signed-rank test, two-sided and exact. Numbers only. median_difference is b minus a. better is null when the difference is within the noise or the observation has no direction.",
+      "description": "Output of `compare --pair-by KEY`: runs of a and b with the same value of KEY are paired, and the paired differences are tested with the exact two-sided Wilcoxon signed-rank test. Numbers only. median_difference is b minus a. better is null when the difference is within the noise or the observation has no direction.",
       "properties": {
         "a": {
           "type": "string"
@@ -4288,7 +4212,7 @@
               ]
             },
             "tolerance_percent": {
-              "description": "--tolerance, with not_worse (ADR 2etn): the group may be worse than the other by at most this percent of the other's median. Null when not given.",
+              "description": "--tolerance, with not_worse: the group may be worse than the other by at most this percent of the other's median. Null when not given.",
               "exclusiveMinimum": 0,
               "type": [
                 "number",
@@ -4512,68 +4436,6 @@
       ],
       "type": "object"
     },
-    "migrate": {
-      "additionalProperties": false,
-      "properties": {
-        "backup": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "batches": {
-          "minimum": 0,
-          "type": "integer"
-        },
-        "condition_sets": {
-          "minimum": 0,
-          "type": "integer"
-        },
-        "dry_run": {
-          "type": "boolean"
-        },
-        "from_version": {
-          "type": "integer"
-        },
-        "migrated": {
-          "type": "boolean"
-        },
-        "needs_migration": {
-          "type": "boolean"
-        },
-        "raw_rows": {
-          "minimum": 0,
-          "type": "integer"
-        },
-        "runs": {
-          "minimum": 0,
-          "type": "integer"
-        },
-        "store": {
-          "type": "string"
-        },
-        "tags": {
-          "minimum": 0,
-          "type": "integer"
-        },
-        "to_version": {
-          "type": "integer"
-        }
-      },
-      "required": [
-        "dry_run",
-        "store",
-        "from_version",
-        "to_version",
-        "needs_migration",
-        "migrated",
-        "backup",
-        "runs",
-        "tags",
-        "raw_rows"
-      ],
-      "type": "object"
-    },
     "mutation_preview": {
       "additionalProperties": false,
       "properties": {
@@ -4639,7 +4501,7 @@
     },
     "report": {
       "additionalProperties": false,
-      "description": "One row per group (ADR yufv): the group's summary as summary gives it, and against the baseline the difference of medians in percent of the baseline's median and whether it may be noise (within_spread, as compare says); null for the baseline, without a baseline, or without numbers. drifted: whether the earlier and later halves of the group's numbers, by time, differ beyond the noise; null with fewer than eight numbers, too few to tell. drift_percent: the later half's median minus the earlier half's, in percent of the earlier median; null when drifted is, or the earlier median is 0.",
+      "description": "One row per group: the group's summary as `summary` gives it, and against the baseline the difference of medians in percent of the baseline's median and whether it may be noise (`within_spread`, as `compare` reports); null for the baseline, without a baseline, or without numbers. `drifted`: whether the earlier and later halves of the group's numbers, ordered by time, differ beyond the noise; null with fewer than eight numbers. `drift_percent`: the later half's median minus the earlier half's, in percent of the earlier median; null when `drifted` is null or the earlier median is 0.",
       "properties": {
         "baseline": {
           "anyOf": [
@@ -4927,7 +4789,7 @@
                   "type": "array"
                 }
               ],
-              "description": "--require-median-at-most (ADR 2etn): null when not given, one check object when given once, or an array of check objects when repeated."
+              "description": "--require-median-at-most: null when not given, one check object when given once, or an array of check objects when repeated."
             },
             "one_value": {
               "additionalProperties": false,
@@ -5034,7 +4896,7 @@
       "type": "object"
     }
   },
-  "product_version": "0.2.0",
+  "product_version": "0.3.0",
   "streams": {
     "progress": "stderr in text mode, spec_run.progress_tail in JSON",
     "recovery": "error.recovery",

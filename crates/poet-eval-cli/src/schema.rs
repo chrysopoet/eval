@@ -25,7 +25,7 @@ fn commands() -> Json {
             let args:Vec<_>=command.get_arguments().filter(|a|!a.is_hide_set() && !matches!(a.get_id().as_str(),"help"|"version")).map(|arg|{
                 let id=arg.get_id().as_str();
                 let kind=if !arg.get_action().takes_values(){"boolean"}else{match id{
-                    "db"|"file"|"expect"|"backup"=>"path","ids"|"id"|"limit"|"max_scan_rows"|"runs"|"warmup"=>"integer","tolerance"=>"percent",_=>"string"
+                    "db"|"file"|"expect"=>"path","ids"|"id"|"limit"|"max_scan_rows"|"runs"|"warmup"=>"integer","tolerance"=>"percent",_=>"string"
                 }};
                 let conflicts:Vec<_>=command.get_arg_conflicts_with(arg).iter().filter(|a|!a.is_hide_set()).map(|a|a.get_id().to_string()).collect();
                 json!({"id":id,"flag":arg.get_long().map(|s|format!("--{s}")),"type":kind,"required":arg.is_required_set(),
@@ -56,7 +56,7 @@ fn commands() -> Json {
             };
             result[&name] = json!({"arguments":args,"constraints":constraints,"outputs":outputs,
                 "effect":command.get_about().map(ToString::to_string),
-                "writes":matches!(name.as_str(),"run"|"record"|"spec run"|"rm"|"tag"|"migrate"),
+                "writes":matches!(name.as_str(),"run"|"record"|"spec run"|"rm"|"tag"),
                 "prompt":if name=="rm"{Some("Type the count on a terminal or pass --yes. Dry runs skip confirmation.")}else{None}});
         }
     }
@@ -84,22 +84,6 @@ pub fn document() -> Json {
         "outputs": {
             "store":{"type":"object","additionalProperties":false,"required":["source","workspace","path","exists"],
                 "properties":{"source":{"enum":STORE_SOURCES},"workspace":{"type":["string","null"]},"path":{"type":"string"},"exists":{"type":"boolean"}}},
-            "migrate":{"type":"object","additionalProperties":false,
-                "required":["dry_run","store","from_version","to_version","needs_migration","migrated","backup","runs","tags","raw_rows"],
-                "properties":{
-                    "dry_run":{"type":"boolean"},
-                    "store":{"type":"string"},
-                    "from_version":{"type":"integer"},
-                    "to_version":{"type":"integer"},
-                    "needs_migration":{"type":"boolean"},
-                    "migrated":{"type":"boolean"},
-                    "backup":{"type":["string","null"]},
-                    "runs":{"type":"integer","minimum":0},
-                    "tags":{"type":"integer","minimum":0},
-                    "condition_sets":{"type":"integer","minimum":0},
-                    "batches":{"type":"integer","minimum":0},
-                    "raw_rows":{"type":"integer","minimum":0},
-                }},
             "record": { "$ref": "#/$defs/recorded" },
             "run": { "$ref": "#/$defs/recorded" },
             "show": { "$ref": "#/$defs/run" },
@@ -124,7 +108,7 @@ pub fn document() -> Json {
             "measurement_list": measurement_list(),
             "compare": { "type": "object", "required": ["observation", "a", "b", "kind", "difference", "within_spread", "better", "signed_difference", "rate_a", "rate_b", "p_value", "larger", "required"],
                 "additionalProperties": false,
-                "description": "Numbers and predictions are compared by their medians and the Mann-Whitney rank test, two-sided, with the ranges of the groups as a second rule for groups too small for it (ADR j3at); flags by their counts, with Fisher's exact test, two-sided, which takes each run as independent (ADR dz8c). The fields of the other kind are null.",
+                "description": "Numbers and predictions are compared by their medians and the two-sided Mann-Whitney rank test, falling back to non-overlapping ranges for groups too small for the rank test; flags are compared by their counts using Fisher's two-sided exact test, treating each run as independent. Fields belonging to the other kind are null.",
                 "properties": {
                     "observation": { "type": "string" },
                     "a": { "$ref": "#/$defs/group" },
@@ -142,7 +126,7 @@ pub fn document() -> Json {
                 } },
             "compare_paired": { "type": "object", "required": ["observation", "paired_by", "a", "b", "pairs", "median_difference", "p_value", "within_noise", "better", "required"],
                 "additionalProperties": false,
-                "description": "compare --pair-by KEY (ADR 3e7w): the runs of a and b with the same value of KEY are paired, and the differences of the pairs are tested by the signed-rank test, two-sided and exact. Numbers only. median_difference is b minus a. better is null when the difference is within the noise or the observation has no direction.",
+                "description": "Output of `compare --pair-by KEY`: runs of a and b with the same value of KEY are paired, and the paired differences are tested with the exact two-sided Wilcoxon signed-rank test. Numbers only. median_difference is b minus a. better is null when the difference is within the noise or the observation has no direction.",
                 "properties": {
                     "observation": { "type": "string" },
                     "paired_by": { "type": "string", "description": "The condition the runs were paired by." },
@@ -156,7 +140,7 @@ pub fn document() -> Json {
                     "required": required_verdict(),
                 } },
             "report": { "type": "object", "required": ["observation", "baseline", "rows"], "additionalProperties": false,
-                "description": "One row per group (ADR yufv): the group's summary as summary gives it, and against the baseline the difference of medians in percent of the baseline's median and whether it may be noise (within_spread, as compare says); null for the baseline, without a baseline, or without numbers. drifted: whether the earlier and later halves of the group's numbers, by time, differ beyond the noise; null with fewer than eight numbers, too few to tell. drift_percent: the later half's median minus the earlier half's, in percent of the earlier median; null when drifted is, or the earlier median is 0.",
+                "description": "One row per group: the group's summary as `summary` gives it, and against the baseline the difference of medians in percent of the baseline's median and whether it may be noise (`within_spread`, as `compare` reports); null for the baseline, without a baseline, or without numbers. `drifted`: whether the earlier and later halves of the group's numbers, ordered by time, differ beyond the noise; null with fewer than eight numbers. `drift_percent`: the later half's median minus the earlier half's, in percent of the earlier median; null when `drifted` is null or the earlier median is 0.",
                 "properties": {
                     "observation": { "type": "string" },
                     "baseline": nullable(json!({ "type": "string" })),
@@ -258,7 +242,7 @@ pub fn document() -> Json {
     document
 }
 
-/// The `required` field of a comparison (ADR j3at): what `--require-better` asked for, or null.
+/// The `required` field of a comparison: what `--require-better` or `--require-not-worse` asked for, or null.
 fn required_verdict() -> Json {
     json!({
         "type": ["object", "null"],
@@ -269,13 +253,13 @@ fn required_verdict() -> Json {
             "group": { "type": "string", "description": "The group the rule is about: for better, the one the verdict was to name (for numbers and predictions the better side, for flags the side with the larger share of true); for not_worse, the one the verdict must not name the other side better than." },
             "rule": { "enum": RULE_NAMES, "description": "What was required: the verdict names the group as better, or does not name the other group as better." },
             "met": { "type": "boolean", "description": "Whether the verdict held the rule. When false the exit code is 3." },
-            "tolerance_percent": { "type": ["number", "null"], "exclusiveMinimum": 0, "description": "--tolerance, with not_worse (ADR 2etn): the group may be worse than the other by at most this percent of the other's median. Null when not given." }
+            "tolerance_percent": { "type": ["number", "null"], "exclusiveMinimum": 0, "description": "--tolerance, with not_worse: the group may be worse than the other by at most this percent of the other's median. Null when not given." }
         }
     })
 }
 
-/// The `required` field of a summary: what --require-completed, --require-one-value (ADR j3at) and
-/// --require-median-at-most (ADR 2etn) found, or null when none was given.
+/// The `required` field of a summary: what `--require-completed`, `--require-one-value`, and
+/// `--require-median-at-most` found, or null when none was given.
 fn required_summary() -> Json {
     json!({
         "type": ["object", "null"],
@@ -299,7 +283,7 @@ fn required_summary() -> Json {
                     "values": { "type": "integer", "minimum": 0, "description": "The distinct values they gave." }
                 } },
             "median_at_most": {
-                "description": "--require-median-at-most (ADR 2etn): null when not given, one check object when given once, or an array of check objects when repeated.",
+                "description": "--require-median-at-most: null when not given, one check object when given once, or an array of check objects when repeated.",
                 "anyOf": [
                     { "type": "null" },
                     { "type": "object", "required": ["observation", "bound", "met", "groups", "over"], "additionalProperties": false,
@@ -325,7 +309,7 @@ fn required_summary() -> Json {
     })
 }
 
-/// The output of `measurement list` (ADR yufv).
+/// The output of `measurement list`.
 fn measurement_list() -> Json {
     let nullable = |schema: Json| json!({ "anyOf": [{ "type": "null" }, schema] });
     json!({ "type": "object", "required": ["measurements"], "additionalProperties": false,
@@ -395,7 +379,7 @@ fn definitions() -> Json {
                 "measurement": { "type": "string" },
                 "warmup": { "type": "integer" },
                 "repeat": { "type": "integer" },
-                "output": { "enum": SPEC_OUTPUTS, "description": "What the command prints: one run (one), one run per line (lines), or discarded output with only runner measurements recorded (none) (ADR dz8c)." },
+                "output": { "enum": SPEC_OUTPUTS, "description": "What the command prints: one run (one), one run per line (lines), or discarded output with only runner measurements recorded (none)." },
                 "execution":{"type":"object","additionalProperties":false,
                     "required":["working_directory","spec_sha256","order","timeout_ms","warmups","recorded_executions","setup_once","service","http","group_matches"],
                     "properties":{"working_directory":{"type":"string"},"spec_sha256":{"type":"string"},"order":{"type":"string"},
@@ -414,8 +398,8 @@ fn definitions() -> Json {
                         "copies": nullable(json!({ "type": "integer", "minimum": 1, "description": "How many copies of the command each run of the cell starts at once; null without copies." })),
                         "predictions": { "type": "object", "description": "Each prediction's predictor, by its name; arguments after index 0 are shown as <redacted>.",
                             "additionalProperties": { "type": "array", "items": { "type": "string" } } },
-                        "prepare": nullable(json!({ "type": "array", "items": { "type": "string" }, "description": "The untimed step before each run (ADR yufv); arguments after index 0 are shown as <redacted>." })),
-                        "cleanup": nullable(json!({ "type": "array", "items": { "type": "string" }, "description": "The untimed step after each run (ADR yufv); arguments after index 0 are shown as <redacted>." })),
+                        "prepare": nullable(json!({ "type": "array", "items": { "type": "string" }, "description": "The untimed step before each run; arguments after index 0 are shown as <redacted>." })),
+                        "cleanup": nullable(json!({ "type": "array", "items": { "type": "string" }, "description": "The untimed step after each run; arguments after index 0 are shown as <redacted>." })),
                         "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "The variables of the cell's command and steps; values are shown as <redacted>." },
                     } } },
             } },
@@ -426,10 +410,10 @@ fn definitions() -> Json {
                     "properties": { "id": { "type": "integer" }, "cell": { "type": "integer" }, "completed": { "type": "boolean" } } } },
                 "completed": { "type": "integer" },
                 "not_completed": { "type": "integer" },
-                "batch": { "type": "string", "description": "The batch of these runs (ADR yufv), the condition batch of each; --batch selects them." },
+                "batch": { "type": "string", "description": "The batch of these runs, recorded as the condition `batch` on each run; `--batch` selects them." },
             } },
         "job": { "type": "object", "required": ["id", "spec", "log", "started_ms", "state", "recovery", "exit", "last", "batch", "completed", "not_completed"], "additionalProperties": false,
-            "description": "A job of `spec run --background` (ADR yufv).",
+            "description": "A background job started by `spec run --background`.",
             "properties": {
                 "id": { "type": "string" },
                 "spec": { "type": "string", "description": "The spec file's path." },
@@ -468,7 +452,7 @@ fn definitions() -> Json {
                 "recorded_at_ms": { "type": "integer" },
                 "conditions": { "type": "object", "additionalProperties": { "type": "string" } },
                 "observations": { "type": "array", "items": { "$ref": "#/$defs/observation" } },
-                "tags": { "type": "array", "items": { "type": "string" }, "description": "The run's tags (ADR yufv), in order. Always present in list and show." },
+                "tags": { "type": "array", "items": { "type": "string" }, "description": "The run's tags, sorted. Always present in list and show." },
             } },
         "error_spread": { "type": "object", "required": ["min", "median", "max"], "additionalProperties": false,
             "properties": { "min": { "type": "number" }, "median": { "type": "number" }, "max": { "type": "number" } } },
@@ -484,7 +468,7 @@ fn definitions() -> Json {
                 "flags": nullable(json!({ "type": "object", "required": ["completed", "total"], "additionalProperties": false,
                     "properties": { "completed": { "type": "integer" }, "total": { "type": "integer" } } })),
                 "texts": nullable(json!({ "type": "object", "required": ["total", "values"], "additionalProperties": false,
-                    "description": "For a text observation (ADR j3at): how many runs gave a text, and every distinct text with the runs that gave it, the largest count first, then by text.",
+                    "description": "For a text observation: how many runs gave a text, and every distinct text with the count of runs that gave it, sorted by largest count first, then by text.",
                     "properties": {
                         "total": { "type": "integer" },
                         "values": { "type": "array", "items": { "type": "object", "required": ["value", "count"], "additionalProperties": false,

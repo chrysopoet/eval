@@ -64,7 +64,7 @@ fn main() -> ExitCode {
             ExitCode::from(code)
         }
         Err(error) => {
-            // A required verdict or summary that did not hold still has its answer to show (ADR j3at).
+            // A required verdict or summary that did not hold still has its answer to show.
             let unmet_answer = match &error {
                 CliError::VerdictNotMet(unmet) => Some(&unmet.answer),
                 CliError::RequirementNotMet(answer) => Some(answer.as_ref()),
@@ -152,7 +152,7 @@ fn parse_failure(error: clap::Error, as_json: bool) -> ExitCode {
 }
 
 /// clap's message as one line: every line before its `Usage:` and its hints, joined, so the
-/// argument it names is kept (ADR yufv).
+/// argument it names is kept.
 fn usage_message(rendered: &str) -> String {
     let lines: Vec<&str> = rendered
         .lines()
