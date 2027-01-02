@@ -1,0 +1,6 @@
+id = "2027-01-02-llm-serving-methodology-guards-c2"
+date = "2027-01-02"
+rev = "0cc1bb8bd1fd028f1b2c09196958513980e79afe"
+claim = "chrysopoet/eval/llm-serving-methodology-guards/c2"
+check = "command cargo test --quiet --manifest-path Cargo.toml -p poet-eval serving_gates::tests && cargo test --quiet --manifest-path Cargo.toml -p poet-eval-consumer --test serving_gates"
+status = "pass"

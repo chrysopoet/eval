@@ -1,26 +1,7 @@
 namespace = "chrysopoet/eval"
 
-# ---- goals
-
-[[goal]]
-id = "chrysopoet/eval/llm-serving-methodology-guards"
-title = "Harden poet-eval LLM-serving observers against token-counting, cache-leak, and quality-degradation traps"
-adr = "chrysopoet/eval/llm-serving-methodology-guards"
-gates = ["chrysopoet/eval/llm-serving-methodology-guards/c1", "chrysopoet/eval/llm-serving-methodology-guards/c2"]
-
 # ---- next
 
 # ---- later
-
-[[item]]
-id = "chrysopoet/eval/serving-sanity-and-needle-gates"
-horizon = "later"
-title = "Add long-context multi-depth needle retrieval, shingle-loop detection, and AC/drift rejection gates"
-delivers = ["chrysopoet/eval/llm-serving-methodology-guards/c2"]
-category = "feature"
-impact = "high"
-effort = "medium"
-design = "Add reusable grading and gating primitives to poet-eval for LLM-serving evaluations: 3-depth random-code needle retrieval checks across full target context, repeated-shingle output loop detection, failed/truncated request rejection, power-source (AC vs battery) confounder checks, and serialized control-candidate-control neighboring acceptance with configurable secondary-metric regression caps (e.g., <=3%)."
-acceptance = "Offline positive and negative controls prove needle-miss detection, shingle-loop detection, battery-confounder refusal, and neighboring-control drift rejection in poet-eval with zero external dependencies added to core crates."
 
 # ---- inbox
