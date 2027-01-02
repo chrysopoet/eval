@@ -34,5 +34,5 @@ Porting these methodology guards directly into `poet-eval` preserves a single Ru
 
 ## Verification
 
-- `c1`: verified by offline unit and negative-control tests in `crates/poet-eval/src/serving.rs`, `crates/poet-eval-runner/src/llm.rs`, and end-to-end local HTTP/SSE + SQLite tests in `crates/poet-eval-consumer/tests/serving.rs`.
-- `c2`: verified by offline positive and negative control tests in `crates/poet-eval/src/serving_gates.rs` and end-to-end HTTP/SSE + SQLite tests in `crates/poet-eval-consumer/tests/serving_gates.rs`.
+- `c1`: verified by offline unit and negative-control tests in `crates/poet-eval/src/serving/`, `crates/poet-eval-runner/src/llm.rs`, and end-to-end local HTTP/SSE + SQLite tests in `crates/poet-eval-consumer/tests/serving.rs`.
+- `c2`: verified by offline positive and negative control tests in `crates/poet-eval/src/serving_gates/` and end-to-end HTTP/SSE + SQLite tests in `crates/poet-eval-consumer/tests/serving_gates.rs`.
